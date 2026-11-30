@@ -80,38 +80,46 @@ test('agent-browser wrapper stops navigation when loading storage state fails', 
   assert.equal(fixture.calls()[1].at(-3), 'state');
 });
 
-test('desktop resolves packaged Python wrappers without falling back to absent development scripts', (t) => {
-  const fixture = browserFixture(t);
-  const main = fs.readFileSync(path.resolve(__dirname, '..', 'main.cjs'), 'utf8');
-  const start = main.indexOf('function buildRuntimeEnv(');
-  const end = main.indexOf('\nasync function bootXueqiuBrowserBridge', start);
-  assert.ok(start >= 0 && end > start);
-  const resourcesRoot = path.join(fixture.root, 'resources');
-  const wrapperDir = path.join(resourcesRoot, 'agent-browser');
-  fs.mkdirSync(wrapperDir, { recursive: true });
-  fs.writeFileSync(path.join(wrapperDir, 'agent-browser.py'), '# packaged fixture');
-  fs.copyFileSync(fakeBrowser, path.join(wrapperDir, process.platform === 'win32' ? 'agent-browser-real.exe' : 'agent-browser-real'));
-  const appDirectory = path.join(fixture.root, 'app.asar');
-  const bundledZsxq = path.join(resourcesRoot, 'zsxq-runtime', 'bin', process.platform === 'win32' ? 'zsxq-cli.exe' : 'zsxq-cli');
-  const buildRuntimeEnv = vm.runInNewContext('(' + main.slice(start, end) + ')', {
-    fs, path, process: { env: {}, platform: process.platform }, __dirname: appDirectory,
-    app: { getPath: () => path.join(fixture.root, 'user'), getVersion: () => 'test', isPackaged: true },
-    runtimeLogDirectory: path.join(fixture.root, 'logs'), resolveHermesRuntimeRoot: () => path.join(resourcesRoot, 'hermes-runtime'),
-    resolveZsxqCliPath: (options) => {
-      assert.equal(options.resourcesRoot, resourcesRoot);
-      assert.equal(options.isPackaged, true);
-      return bundledZsxq;
-    },
-    xueqiuBrowserBridgeConfig: null, taogubaBrowserBridgeConfig: null,
-    xBrowserBridgeConfig: { baseURL: 'http://127.0.0.1:54321', token: 'test-x-bridge' },
-    eastmoneySessionBridgeConfig: null, eastmoneyPush2BridgeConfig: null,
-    agentBrowserBinaryName: () => 'unused',
+for (const isPackaged of [true, false]) {
+  test(isPackaged
+    ? 'desktop resolves packaged Python wrappers without falling back to absent development scripts'
+    : 'desktop development uses source browser runtime even when old packaged resources exist', (t) => {
+    const fixture = browserFixture(t);
+    const main = fs.readFileSync(path.resolve(__dirname, '..', 'main.cjs'), 'utf8');
+    const start = main.indexOf('function buildRuntimeEnv(');
+    const end = main.indexOf('\nasync function bootXueqiuBrowserBridge', start);
+    assert.ok(start >= 0 && end > start);
+    const resourcesRoot = path.join(fixture.root, 'resources');
+    const wrapperDir = path.join(resourcesRoot, 'agent-browser');
+    fs.mkdirSync(wrapperDir, { recursive: true });
+    fs.writeFileSync(path.join(wrapperDir, 'agent-browser.py'), '# packaged fixture');
+    fs.copyFileSync(fakeBrowser, path.join(wrapperDir, process.platform === 'win32' ? 'agent-browser-real.exe' : 'agent-browser-real'));
+    const appDirectory = isPackaged ? path.join(fixture.root, 'app.asar') : path.resolve(__dirname, '..');
+    const bundledZsxq = path.join(resourcesRoot, 'zsxq-runtime', 'bin', process.platform === 'win32' ? 'zsxq-cli.exe' : 'zsxq-cli');
+    const buildRuntimeEnv = vm.runInNewContext('(' + main.slice(start, end) + ')', {
+      fs, path, process: { env: {}, platform: process.platform }, __dirname: appDirectory,
+      app: { getPath: () => path.join(fixture.root, 'user'), getVersion: () => 'test', isPackaged },
+      runtimeLogDirectory: path.join(fixture.root, 'logs'), resolveHermesRuntimeRoot: () => path.join(resourcesRoot, 'hermes-runtime'),
+      resolveZsxqCliPath: (options) => {
+        assert.equal(options.resourcesRoot, resourcesRoot);
+        assert.equal(options.isPackaged, isPackaged);
+        return bundledZsxq;
+      },
+      xueqiuBrowserBridgeConfig: null, taogubaBrowserBridgeConfig: null,
+      xBrowserBridgeConfig: { baseURL: 'http://127.0.0.1:54321', token: 'test-x-bridge' },
+      eastmoneySessionBridgeConfig: null, eastmoneyPush2BridgeConfig: null,
+      agentBrowserBinaryName: () => 'fixture-browser',
+    });
+    const env = buildRuntimeEnv(resourcesRoot);
+    assert.equal(env.A_STOCK_AGENT_BROWSER_WRAPPER_DIR, isPackaged
+      ? wrapperDir : path.join(appDirectory, 'scripts', 'browser-bin'));
+    assert.equal(env.A_STOCK_AGENT_BROWSER_REAL, isPackaged
+      ? path.join(wrapperDir, process.platform === 'win32' ? 'agent-browser-real.exe' : 'agent-browser-real')
+      : path.resolve(appDirectory, '..', 'node_modules', 'agent-browser', 'bin', 'fixture-browser'));
+    assert.equal(env.A_STOCK_ZSXQ_CLI, bundledZsxq);
+    assert.equal(env.A_STOCK_X_BROWSER_BRIDGE_URL, 'http://127.0.0.1:54321');
+    assert.equal(env.A_STOCK_X_BROWSER_BRIDGE_TOKEN, 'test-x-bridge');
+    assert.equal(env.PYTHONDONTWRITEBYTECODE, '1');
+    if (isPackaged) assert.equal(fs.existsSync(path.join(appDirectory, 'scripts')), false);
   });
-  const env = buildRuntimeEnv(resourcesRoot);
-  assert.equal(env.A_STOCK_AGENT_BROWSER_WRAPPER_DIR, wrapperDir);
-  assert.equal(env.A_STOCK_ZSXQ_CLI, bundledZsxq);
-  assert.equal(env.A_STOCK_X_BROWSER_BRIDGE_URL, 'http://127.0.0.1:54321');
-  assert.equal(env.A_STOCK_X_BROWSER_BRIDGE_TOKEN, 'test-x-bridge');
-  assert.equal(env.PYTHONDONTWRITEBYTECODE, '1');
-  assert.equal(fs.existsSync(path.join(appDirectory, 'scripts')), false);
-});
+}

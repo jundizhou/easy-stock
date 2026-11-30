@@ -291,12 +291,11 @@ function buildRuntimeEnv(resourcesRoot) {
   const bundledRuntime = path.join(resourcesRoot, 'hermes-runtime');
   const packagedBrowserWrapperDir = path.join(resourcesRoot, 'agent-browser');
   const developmentBrowserWrapperDir = path.join(__dirname, 'scripts', 'browser-bin');
-  const browserWrapperDir = ['agent-browser.py', 'agent-browser'].some((name) => fs.existsSync(path.join(packagedBrowserWrapperDir, name)))
-    ? packagedBrowserWrapperDir
-    : developmentBrowserWrapperDir;
+  // Generated package resources can outlive source changes during development.
+  const browserWrapperDir = app.isPackaged ? packagedBrowserWrapperDir : developmentBrowserWrapperDir;
   const packagedBrowserReal = path.join(packagedBrowserWrapperDir, process.platform === 'win32' ? 'agent-browser-real.exe' : 'agent-browser-real');
   const developmentBrowserReal = path.resolve(__dirname, '..', 'node_modules', 'agent-browser', 'bin', agentBrowserBinaryName());
-  const browserReal = fs.existsSync(packagedBrowserReal) ? packagedBrowserReal : developmentBrowserReal;
+  const browserReal = app.isPackaged ? packagedBrowserReal : developmentBrowserReal;
   const hermesRuntimeRoot = resolveHermesRuntimeRoot({
     configuredRoot: process.env.A_STOCK_HERMES_RUNTIME_ROOT,
     bundledRoot: resourcesRoot,
