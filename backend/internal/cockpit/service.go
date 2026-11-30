@@ -52,7 +52,40 @@ type Service struct {
 }
 
 func NewService(store *Store, feed Feed, narrator Narrator, logger *log.Logger, settings *appsettings.Store) *Service {
-	return &Service{store: store, feed: feed, narrator: narrator, logger: logger, settings: settings, timeout: 6 * time.Minute, now: time.Now}
+	// A 20–30 KiB brief can legitimately take several minutes on a slow
+	// provider. The effective deadline follows the configured model response
+	// budget at run time; defaultPatrolTimeout is only the fallback when
+	// settings are unavailable.
+	return &Service{store: store, feed: feed, narrator: narrator, logger: logger, settings: settings, timeout: defaultPatrolTimeout, now: time.Now}
+}
+
+const (
+	defaultPatrolTimeout = 12 * time.Minute
+	minPatrolTimeout     = 6 * time.Minute
+	patrolTimeoutMargin  = 2 * time.Minute
+)
+
+// patrolTimeout follows the configured model response budget, so raising the
+// LLM timeout also gives the patrol room to finish. The model call still has
+// its own response timeout; this only prevents the patrol context from
+// cancelling a healthy but slow narrative first.
+func (s *Service) patrolTimeout() time.Duration {
+	responseSeconds := 0
+	if s.settings != nil {
+		responseSeconds = s.settings.Snapshot().LLM.ResponseTimeoutSeconds
+	}
+	return patrolTimeout(s.timeout, responseSeconds)
+}
+
+func patrolTimeout(configured time.Duration, responseSeconds int) time.Duration {
+	timeout := configured
+	if responseSeconds > 0 {
+		timeout = time.Duration(responseSeconds)*time.Second + patrolTimeoutMargin
+	}
+	if timeout < minPatrolTimeout {
+		timeout = minPatrolTimeout
+	}
+	return timeout
 }
 
 // SetAutoPatrolEnabled 与启动巡查共用锁：保存成功后不再启动新的定时巡查。
@@ -171,7 +204,7 @@ func (s *Service) launch(slot Slot, trigger string, now time.Time) (Brief, error
 
 func (s *Service) execute(brief Brief) {
 	defer s.release()
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), s.patrolTimeout())
 	defer cancel()
 
 	brief.Facts = CollectFacts(ctx, brief.Phase, s.feed)
