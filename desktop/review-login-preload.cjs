@@ -2,6 +2,9 @@ const { ipcRenderer } = require('electron');
 
 function sourceInfo() {
   const hostname = location.hostname.toLowerCase();
+  if (/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(hostname)) {
+    return { id: 'x', label: 'X', verification: '登录或安全验证' };
+  }
   if (hostname === 'xueqiu.com' || hostname.endsWith('.xueqiu.com')) {
     return { id: 'xueqiu', label: '雪球', verification: '登录和滑块验证' };
   }

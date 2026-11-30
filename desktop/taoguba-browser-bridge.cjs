@@ -1,79 +1,21 @@
-const crypto = require('node:crypto');
-const http = require('node:http');
+const { createReviewBrowserBridge } = require('./review-browser-bridge.cjs');
 
-const MAX_REQUEST_BYTES = 32 << 10;
 const DEFAULT_PAGE_TIMEOUT_MS = 30_000;
 
-function createTaogubaBrowserBridge({ BrowserWindow, partitionForProfile, collector, logger = console }) {
+function createTaogubaBrowserBridge({ BrowserWindow, partitionForProfile, collector, logger }) {
   if (typeof BrowserWindow !== 'function' && typeof collector !== 'function') {
     throw new Error('BrowserWindow is required');
   }
   if (typeof partitionForProfile !== 'function' && typeof collector !== 'function') {
     throw new Error('partitionForProfile is required');
   }
-
-  const token = crypto.randomBytes(24).toString('hex');
-  const collect = collector || ((input) => collectTaogubaWithElectron({
-    BrowserWindow,
-    partitionForProfile,
-    ...input,
-  }));
-  let server;
-  let baseURL = '';
-
-  async function start() {
-    if (server) return { baseURL, token };
-    server = http.createServer(async (request, response) => {
-      try {
-        if (!authorized(request, token)) {
-          writeJSON(response, 401, { ok: false, error: 'unauthorized' });
-          return;
-        }
-        const requestURL = new URL(request.url || '/', 'http://127.0.0.1');
-        if (request.method === 'GET' && requestURL.pathname === '/health') {
-          writeJSON(response, 200, { ok: true });
-          return;
-        }
-        if (request.method !== 'POST' || requestURL.pathname !== '/v1/taoguba/collect') {
-          writeJSON(response, 404, { ok: false, error: 'not_found' });
-          return;
-        }
-        const body = await readJSON(request);
-        const profileId = String(body.profile_id || '').trim();
-        const homepageURL = validTaogubaURL(body.homepage_url);
-        const limit = Math.max(1, Math.min(Number(body.limit) || 5, 5));
-        if (!profileId) throw new Error('淘股吧配置 ID 不能为空');
-        const data = await collect({ profileId, homepageURL, limit });
-        writeJSON(response, 200, { ok: true, data });
-      } catch (error) {
-        logger.warn?.(`taoguba browser bridge failed: ${error.message}`);
-        writeJSON(response, 502, { ok: false, error: error.message || '淘股吧浏览器采集失败' });
-      }
-    });
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
-    });
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('淘股吧浏览器桥接端口不可用');
-    baseURL = `http://127.0.0.1:${address.port}`;
-    return { baseURL, token };
-  }
-
-  async function close() {
-    const active = server;
-    server = undefined;
-    baseURL = '';
-    if (!active) return;
-    await new Promise((resolve) => active.close(() => resolve()));
-  }
-
-  return {
-    start,
-    close,
-    get baseURL() { return baseURL; },
-    token,
-  };
+  return createReviewBrowserBridge({
+    source: 'taoguba',
+    label: '淘股吧',
+    validateURL: validTaogubaURL,
+    collect: collector || ((input) => collectTaogubaWithElectron({ BrowserWindow, partitionForProfile, ...input })),
+    logger,
+  });
 }
 
 async function collectTaogubaWithElectron({ BrowserWindow, partitionForProfile, profileId, homepageURL, limit = 5 }) {
@@ -224,46 +166,6 @@ function validTaogubaArticleURL(value) {
   } catch {
     return '';
   }
-}
-
-function authorized(request, token) {
-  const supplied = String(request.headers['x-a-stock-browser-token'] || '');
-  if (supplied.length !== token.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(token));
-}
-
-function readJSON(request) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    request.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > MAX_REQUEST_BYTES) {
-        reject(new Error('浏览器桥接请求过大'));
-        request.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    request.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
-      } catch {
-        reject(new Error('浏览器桥接请求格式无效'));
-      }
-    });
-    request.on('error', reject);
-  });
-}
-
-function writeJSON(response, status, value) {
-  const body = Buffer.from(JSON.stringify(value));
-  response.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': body.length,
-    'Cache-Control': 'no-store',
-  });
-  response.end(body);
 }
 
 function cleanText(value, limit) {

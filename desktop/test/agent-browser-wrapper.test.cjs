@@ -103,12 +103,15 @@ test('desktop resolves packaged Python wrappers without falling back to absent d
       return bundledZsxq;
     },
     xueqiuBrowserBridgeConfig: null, taogubaBrowserBridgeConfig: null,
+    xBrowserBridgeConfig: { baseURL: 'http://127.0.0.1:54321', token: 'test-x-bridge' },
     eastmoneySessionBridgeConfig: null, eastmoneyPush2BridgeConfig: null,
     agentBrowserBinaryName: () => 'unused',
   });
   const env = buildRuntimeEnv(resourcesRoot);
   assert.equal(env.A_STOCK_AGENT_BROWSER_WRAPPER_DIR, wrapperDir);
   assert.equal(env.A_STOCK_ZSXQ_CLI, bundledZsxq);
+  assert.equal(env.A_STOCK_X_BROWSER_BRIDGE_URL, 'http://127.0.0.1:54321');
+  assert.equal(env.A_STOCK_X_BROWSER_BRIDGE_TOKEN, 'test-x-bridge');
   assert.equal(env.PYTHONDONTWRITEBYTECODE, '1');
   assert.equal(fs.existsSync(path.join(appDirectory, 'scripts')), false);
 });

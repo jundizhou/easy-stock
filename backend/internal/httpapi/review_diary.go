@@ -24,6 +24,8 @@ func (s *Server) reviewSources(w http.ResponseWriter, r *http.Request) {
 		switch profile.Source {
 		case "xueqiu", "taoguba":
 			ready[profile.Source] = s.reviewAutomation != nil && s.reviewAutomation.BrowserAuthReady(profile.ID, profile.Source)
+		case review.XSource:
+			ready[profile.Source] = ready[profile.Source] || (s.reviewAutomation != nil && s.reviewAutomation.XBrowserAvailable() && s.reviewAutomation.BrowserAuthReady(profile.ID, profile.Source))
 		default:
 			ready[profile.Source] = true
 		}
@@ -40,6 +42,7 @@ func (s *Server) reviewSources(w http.ResponseWriter, r *http.Request) {
 		{ID: "official", Name: "每日复盘", Status: "configured", Message: "收盘后每30分钟刷新远程大V清单；每位作者本地已有当日文章后不再重复下载", ImportReady: false, SyncReady: s.remoteDailySync != nil},
 		{ID: "xueqiu", Name: "雪球", Status: map[bool]string{true: "configured", false: "limited"}[ready["xueqiu"]], Message: map[bool]string{true: "内置浏览器登录态有效，Hermes 可复用会话采集", false: "请在设置中打开雪球登录窗口并完成登录验证"}[ready["xueqiu"]], ImportReady: true, SyncReady: ready["xueqiu"]},
 		{ID: "taoguba", Name: "淘股吧", Status: map[bool]string{true: "configured", false: "limited"}[ready["taoguba"]], Message: map[bool]string{true: "内置浏览器登录态有效，Hermes 可复用会话采集", false: "请在设置中打开淘股吧登录窗口并完成登录验证"}[ready["taoguba"]], ImportReady: true, SyncReady: ready["taoguba"]},
+		{ID: review.XSource, Name: "X", Status: map[bool]string{true: "configured", false: "limited"}[ready[review.XSource]], Message: map[bool]string{true: "可导入单条帖子，也可同步已关注的 X 账号", false: "可导入公开帖子；同步关注清单需在桌面设置中添加 X 配置并登录"}[ready[review.XSource]], ImportReady: true, SyncReady: ready[review.XSource]},
 		{ID: review.ZsxqSource, Name: "知识星球", Status: map[bool]string{true: "configured", false: "limited"}[zsxqStatus.LoggedIn], Message: zsxqMessage, ImportReady: false, SyncReady: zsxqStatus.LoggedIn},
 		{ID: "wechat", Name: "微信公众号", Status: "limited", Message: "仅支持具体文章链接导入；微信已停用历史文章列表接口，不提供自动订阅", ImportReady: true, SyncReady: false},
 	}})
@@ -240,7 +243,23 @@ func (s *Server) reviewImport(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextWithTimeout(r, 35*time.Second)
 	defer cancel()
-	post, err := s.reviewImporter.ImportURL(ctx, request.URL)
+	var post review.Post
+	var err error
+	if s.reviewAutomation != nil && s.reviewAutomation.XBrowserAvailable() && review.IsXStatusURL(request.URL) {
+		importCtx, stopImport := context.WithTimeout(ctx, 12*time.Second)
+		post, err = s.reviewImporter.ImportURL(importCtx, request.URL)
+		stopImport()
+		if err != nil {
+			browserPost, browserErr := s.reviewAutomation.ImportXWithBrowser(ctx, request.URL)
+			if browserErr == nil {
+				post, err = browserPost, nil
+			} else {
+				err = errors.Join(err, browserErr)
+			}
+		}
+	} else {
+		post, err = s.reviewImporter.ImportURL(ctx, request.URL)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -326,11 +345,11 @@ func (s *Server) reviewSyncOne(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := contextWithTimeout(r, 10*time.Minute)
 	defer cancel()
 	result := s.reviewAutomation.SyncOne(ctx, strings.TrimSpace(r.PathValue("id")))
-	status := http.StatusOK
 	if result.Error != "" {
-		status = http.StatusBadGateway
+		writeJSON(w, http.StatusBadGateway, map[string]any{"data": result, "error": result.Error})
+		return
 	}
-	writeJSON(w, status, map[string]any{"data": result})
+	writeJSON(w, http.StatusOK, map[string]any{"data": result})
 }
 
 func (s *Server) reviewAnalyzePost(w http.ResponseWriter, r *http.Request) {

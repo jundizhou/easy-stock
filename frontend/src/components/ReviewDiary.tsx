@@ -52,6 +52,7 @@ const sourceTabs: Array<{ id: string; name: string }> = [
 	{ id: 'official', name: '每日复盘' },
 	{ id: 'xueqiu', name: '雪球' },
 	{ id: 'taoguba', name: '淘股吧' },
+	{ id: 'x', name: 'X' },
 	{ id: 'zsxq', name: '知识星球' },
 	{ id: 'wechat', name: '微信公众号' },
 ];
@@ -66,7 +67,8 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 	const [total, setTotal] = useState(0);
 	const [activeSource, setActiveSource] = useState('all');
 	const [activeAuthor, setActiveAuthor] = useState('all');
-	const [selectedID, setSelectedID] = useState('');
+	const [selection, setSelection] = useState<{ id: string; imported?: ReviewPost }>({ id: '' });
+	const diaryLoadSequence = useRef(0);
 	const [query, setQuery] = useState('');
 	const [appliedQuery, setAppliedQuery] = useState('');
 	const [importURL, setImportURL] = useState('');
@@ -105,6 +107,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 	validationDateRef.current = validationSummaryDate;
 
 	const loadDiary = useCallback(async () => {
+		const loadID = ++diaryLoadSequence.current;
 		if (!config || activeSource === 'personal') return;
 		setState('loading');
 		setError('');
@@ -122,6 +125,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 				requestJSON<{ data: ReviewDailySummary | null }>(config, '/api/v1/reviews/daily-summary'),
 				requestJSON<{ data: ReviewDailySummaryJob }>(config, '/api/v1/reviews/daily-summary/status'),
 			]);
+			if (loadID !== diaryLoadSequence.current) return;
 			setSources(sourcePayload.data || []);
 			setAuthors(authorPayload.data || []);
 			setPosts(postPayload.data || []);
@@ -130,9 +134,10 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 			setReviewProfiles((settingsPayload.data.review_automation?.profiles || []).filter((profile) => profile.enabled));
 			setDailySummary(dailySummaryPayload.data || null);
 			setDailySummaryJob(dailySummaryJobPayload.data || null);
-			setSelectedID((current) => postPayload.data.some((post) => post.id === current) ? current : postPayload.data[0]?.id || '');
+			setSelection((current) => current.imported || postPayload.data.some((post) => post.id === current.id) ? current : { id: postPayload.data[0]?.id || '' });
 			setState('ready');
 		} catch (loadError) {
+			if (loadID !== diaryLoadSequence.current) return;
 			setState('error');
 			setError(loadError instanceof Error ? loadError.message : '复盘日记加载失败');
 		}
@@ -251,15 +256,14 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 		}
 	}, [config, dailyValidation, validationSummaryDate, loadDailyValidationResult]);
 
-	const selectedPost = useMemo(
-		() => posts.find((post) => post.id === selectedID) || posts[0] || null,
-		[posts, selectedID],
-	);
+	const selectedPost = posts.find((post) => post.id === selection.id) || selection.imported || posts[0];
+	const clearImportedSelection = () => setSelection((current) => current.imported ? { id: current.id } : current);
 
 	const sourceMap = useMemo(() => new Map(sources.map((source) => [source.id, source])), [sources]);
 
 	const submitSearch = (event: FormEvent) => {
 		event.preventDefault();
+		clearImportedSelection();
 		setAppliedQuery(query.trim());
 	};
 
@@ -292,10 +296,13 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 			const results = Array.isArray(payload.data) ? payload.data : [payload.data];
 			const imported = results.reduce((sum, item) => sum + (item.imported || 0), 0); const analyzed = results.reduce((sum, item) => sum + (item.analyzed || 0), 0);
 			const syncErrors = results.map((item) => item.error).filter(Boolean);
+			await loadDiary();
 			if (syncErrors.length) setError(`同步未完成：${syncErrors.join('；')}${imported ? `；已新增 ${imported} 篇` : ''}`);
 			else setNotice(`同步完成：新增 ${imported} 篇，AI 提炼 ${analyzed} 篇`);
+		} catch (cause) {
 			await loadDiary();
-		} catch (cause) { setError(cause instanceof Error ? readableAPIError(cause.message) : '同步失败'); } finally { setSyncing(''); }
+			setError(cause instanceof Error ? readableAPIError(cause.message) : '同步失败');
+		} finally { setSyncing(''); }
 	};
 
 	const deleteSubscription = async (id: string) => {
@@ -305,7 +312,11 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 
 	const analyzePost = async (id: string) => {
 		if (!config) return; setAnalyzing(id); setError('');
-		try { const payload = await requestJSON<{ data: ReviewPost }>(config, `/api/v1/reviews/posts/${id}/analyze`, { method: 'POST' }); setPosts((current) => current.map((post) => post.id === id ? payload.data : post)); } catch (cause) { setError(cause instanceof Error ? readableAPIError(cause.message) : 'AI 提炼失败'); } finally { setAnalyzing(''); }
+		try {
+			const payload = await requestJSON<{ data: ReviewPost }>(config, `/api/v1/reviews/posts/${id}/analyze`, { method: 'POST' });
+			setSelection((current) => current.imported?.id === id ? { id, imported: payload.data } : current);
+			setPosts((current) => current.map((post) => post.id === id ? payload.data : post));
+		} catch (cause) { setError(cause instanceof Error ? readableAPIError(cause.message) : 'AI 提炼失败'); } finally { setAnalyzing(''); }
 	};
 
 	const deletePost = async (post: ReviewPost) => {
@@ -320,6 +331,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 		setDeletingPost(post.id); setError(''); setNotice('');
 		try {
 			await requestJSON(config, `/api/v1/reviews/posts/${post.id}`, { method: 'DELETE' });
+			setSelection((current) => current.id === post.id ? { id: '' } : current);
 			await loadDiary();
 			setNotice('文章内容和本地缓存已删除');
 		} catch (cause) {
@@ -342,6 +354,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 		setDeletingAuthor(authorKey); setError(''); setNotice('');
 		try {
 			const payload = await requestJSON<{ data: ReviewAuthorDeleteResult }>(config, `/api/v1/reviews/authors/${encodeURIComponent(author.id)}?source=${encodeURIComponent(author.source)}`, { method: 'DELETE' });
+			setSelection((current) => current.imported?.author_id === author.id && current.imported.source === author.source ? { id: '' } : current);
 			setDailySummary(null);
 			setDailySummaryJob(null);
 			summaryHistory.reset();
@@ -491,8 +504,9 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 			setActiveAuthor('all');
 			setAppliedQuery('');
 			setQuery('');
+			setSelection({ id: payload.data.id, imported: payload.data });
+			setReviewView('library');
 			await loadDiary();
-			setSelectedID(payload.data.id);
 		} catch (importError) {
 			setError(importError instanceof Error ? readableAPIError(importError.message) : '文章导入失败');
 		} finally {
@@ -512,7 +526,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 				<div className="review-hero-actions">
 					<form className="review-import" onSubmit={submitImport}>
 						<FileInput size={16} aria-hidden="true" />
-						<input value={importURL} onChange={(event) => setImportURL(event.target.value)} placeholder="粘贴具体的微信文章链接，或雪球/淘股吧文章链接" aria-label="文章链接" />
+						<input value={importURL} onChange={(event) => setImportURL(event.target.value)} placeholder="粘贴微信、雪球、淘股吧文章或 X 帖子链接" aria-label="文章链接" />
 						<button type="submit" disabled={importing || !importURL.trim()}>{importing ? <RefreshCw className="spin" size={15} /> : <span>导入文章</span>}</button>
 					</form>
 					<button type="button" className="daily-summary-cta" disabled={summarizingDaily || loadingSummaryWindow} onClick={() => void openSummaryWindow()}>
@@ -560,7 +574,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 					<nav className="review-source-tabs" aria-label="复盘内容平台">
 						{sourceTabs.map((tab) => {
 							const status = sourceMap.get(tab.id);
-							return <button type="button" className={activeSource === tab.id ? 'active' : ''} onClick={() => { setActiveSource(tab.id); setActiveAuthor('all'); }} key={tab.id}><span>{tab.name}</span>{status && <i className={`source-dot ${status.status}`} title={status.message} />}</button>;
+							return <button type="button" className={activeSource === tab.id ? 'active' : ''} onClick={() => { clearImportedSelection(); setActiveSource(tab.id); setActiveAuthor('all'); if (tab.id === 'x') setSubscriptionSource('x'); }} key={tab.id}><span>{tab.name}</span>{status && <i className={`source-dot ${status.status}`} title={status.message} />}</button>;
 						})}
 					</nav>
 				</div>
@@ -571,18 +585,35 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 					<div className="review-automation-body">
 						<div className="review-wechat-import-hint"><FileInput size={16} /><span><strong>微信公众号仅支持链接导入</strong><small>将具体文章链接粘贴到上方“导入文章”；不提供公众号自动订阅。</small></span></div>
 						<form className="review-subscription-form" onSubmit={addSubscription}>
-							<select value={subscriptionSource} onChange={(event) => { const next = event.target.value; setSubscriptionSource(next); setSubscriptionConfigID(reviewProfiles.find((profile) => profile.source === next)?.id || ''); }}><option value="xueqiu">雪球</option><option value="taoguba">淘股吧</option><option value="zsxq">知识星球</option></select>
+							<select aria-label="订阅平台" value={subscriptionSource} onChange={(event) => { const next = event.target.value; setSubscriptionSource(next); setSubscriptionConfigID(reviewProfiles.find((profile) => profile.source === next)?.id || ''); }}><option value="xueqiu">雪球</option><option value="taoguba">淘股吧</option><option value="zsxq">知识星球</option><option value="x">X</option></select>
 							<select value={subscriptionConfigID} onChange={(event) => setSubscriptionConfigID(event.target.value)} aria-label="采集配置">{reviewProfiles.filter((profile) => profile.source === subscriptionSource).map((profile) => <option value={profile.id} key={profile.id}>{profile.name}</option>)}</select>
 							<input value={subscriptionName} onChange={(event) => setSubscriptionName(event.target.value)} placeholder={subscriptionSource === 'zsxq' ? '星球名称（可选）' : '作者名称（可选）'} />
-							<input value={homepageURL} onChange={(event) => setHomepageURL(event.target.value)} placeholder={subscriptionSource === 'zsxq' ? '粘贴知识星球链接或 group_id' : '粘贴大V主页地址'} />
+							<input value={homepageURL} onChange={(event) => setHomepageURL(event.target.value)} placeholder={subscriptionSource === 'x' ? '输入 @账号或 X 主页链接' : subscriptionSource === 'zsxq' ? '粘贴知识星球链接或 group_id' : '粘贴大V主页地址'} />
 							<button type="submit" disabled={!homepageURL.trim() || !subscriptionConfigID || savingSubscription}>{savingSubscription ? <RefreshCw className="spin" size={14} /> : <Plus size={14} />}添加订阅</button>
 						</form>
+						{subscriptionSource === 'x' && !sourceMap.get('x')?.sync_ready && <small>在桌面设置的「大V复盘自动化」中添加 X 配置、登录并保存，即可同步关注账号。</small>}
 						{subscriptionSource === 'zsxq' && <div className="review-zsxq-groups">
 							<div className="review-zsxq-groups-head"><span><strong>知识星球需要星主开通 Skill 权限</strong><small>已加入不等于可同步。添加前先探测一下，避免同步后才看到失败。</small></span><button type="button" onClick={() => void loadZsxqGroups()} disabled={zsxqGroupsLoading}>{zsxqGroupsLoading ? <RefreshCw className="spin" size={14} /> : <RadioTower size={14} />}{zsxqGroupsLoading ? '探测中' : '检测我的星球'}</button></div>
 							{zsxqGroups.length > 0 && <div className="review-zsxq-group-list">{zsxqGroups.map((group) => <button type="button" key={group.id} className={`review-zsxq-group ${group.readable ? 'ready' : 'limited'}`} title={group.message} onClick={() => { setHomepageURL(`https://wx.zsxq.com/group/${group.id}`); setSubscriptionName(group.name); }}><span>{group.name}</span><i>{group.readable ? '可同步' : '需星主开通'}</i></button>)}</div>}
 							{zsxqGroupsError && <small className="review-zsxq-error" role="alert">{zsxqGroupsError}</small>}
 						</div>}
-						<div className="review-subscription-list">{subscriptions.map((sub) => <div key={sub.id}><span className={`author-avatar ${sub.source}`}>{sub.name.slice(0, 1)}</span><span><strong>{sub.name}</strong><small>{sourceLabel(sub.source)} · {sub.source === 'wechat' ? '旧订阅已停用，请通过链接导入文章' : `${reviewProfiles.find((profile) => profile.id === sub.config_id)?.name || '默认配置'} · ${sub.last_sync_at ? `上次 ${formatDateTime(sub.last_sync_at)}` : '等待首次同步'}`}{sub.last_error ? ` · ${sub.last_error}` : ''}</small></span><i className={`source-dot ${sub.source === 'wechat' ? 'limited' : sub.last_status === 'ok' ? 'ready' : sub.last_status === 'error' ? 'limited' : 'experimental'}`} /><button type="button" title="立即同步该主页" disabled={!!syncing || sub.source === 'wechat'} onClick={() => void syncSubscriptions(sub.id)}>{syncing === sub.id ? <RefreshCw className="spin" size={14} /> : <RefreshCw size={14} />}</button><button type="button" title="删除订阅" onClick={() => void deleteSubscription(sub.id)}><Trash2 size={14} /></button></div>)}</div>
+						<div className="review-subscription-list">{subscriptions.map((sub) => {
+							const lastSyncAt = new Date(sub.last_sync_at || '');
+							const syncLabel = sub.last_sync_at && lastSyncAt.getUTCFullYear() > 1 ? `上次 ${formatDateTime(sub.last_sync_at)}`
+								: sub.last_status === 'error' ? '尚未成功同步' : '等待首次同步';
+							const status = sub.source === 'wechat' || sub.last_status === 'error' ? 'limited' : sub.last_status === 'ok' ? 'ready' : 'experimental';
+							return <div key={sub.id}>
+								<span className={`author-avatar ${sub.source}`}>{sub.name.slice(0, 1)}</span>
+								<span>
+									<strong>{sub.name}</strong>
+									<small>{sourceLabel(sub.source)} · {sub.source === 'wechat' ? '旧订阅已停用，请通过链接导入文章' : `${reviewProfiles.find((profile) => profile.id === sub.config_id)?.name || '默认配置'} · ${syncLabel}`}</small>
+									{sub.last_error && <small className="review-subscription-error">{sub.last_error}</small>}
+								</span>
+								<i className={`source-dot ${status}`} />
+								<button type="button" title="立即同步该主页" disabled={!!syncing || sub.source === 'wechat'} onClick={() => void syncSubscriptions(sub.id)}>{syncing === sub.id ? <RefreshCw className="spin" size={14} /> : <RefreshCw size={14} />}</button>
+								<button type="button" title="删除订阅" onClick={() => void deleteSubscription(sub.id)}><Trash2 size={14} /></button>
+							</div>;
+						})}</div>
 					</div>
 				</details>
 
@@ -590,10 +621,10 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 				<aside className="review-author-rail">
 					<div className="review-section-heading"><div><span>关注列表</span><h3>复盘作者</h3></div><Users size={17} /></div>
 					<div className="review-author-list">
-						<div className="review-author-item all"><button type="button" className={`review-author-select ${activeAuthor === 'all' ? 'active' : ''}`} onClick={() => setActiveAuthor('all')}><span className="author-avatar all"><Users size={15} /></span><span><strong>全部作者</strong><small>{total} 篇复盘</small></span></button></div>
+						<div className="review-author-item all"><button type="button" className={`review-author-select ${activeAuthor === 'all' ? 'active' : ''}`} onClick={() => { clearImportedSelection(); setActiveAuthor('all'); }}><span className="author-avatar all"><Users size={15} /></span><span><strong>全部作者</strong><small>{total} 篇复盘</small></span></button></div>
 						{authors.map((author) => {
 							const authorKey = `${author.source}:${author.id}`;
-							return <div className="review-author-item" key={`${author.source}-${author.id}`}><button type="button" className={`review-author-select ${activeAuthor === author.id ? 'active' : ''}`} onClick={() => setActiveAuthor(author.id)}><span className={`author-avatar ${author.source}`}>{author.name.slice(0, 1)}</span><span><strong>{author.name}</strong><small>{sourceLabel(author.source)} · {author.post_count}篇</small></span></button><button type="button" className="review-author-delete" title={`删除${author.name}及其全部文章`} aria-label={`删除作者${author.name}及其全部文章`} disabled={!!deletingAuthor || !!deletingPost} onClick={() => void deleteAuthor(author)}>{deletingAuthor === authorKey ? <RefreshCw className="spin" size={14} /> : <Trash2 size={14} />}</button></div>;
+							return <div className="review-author-item" key={`${author.source}-${author.id}`}><button type="button" className={`review-author-select ${activeAuthor === author.id ? 'active' : ''}`} onClick={() => { clearImportedSelection(); setActiveAuthor(author.id); }}><span className={`author-avatar ${author.source}`}>{author.name.slice(0, 1)}</span><span><strong>{author.name}</strong><small>{sourceLabel(author.source)} · {author.post_count}篇</small></span></button><button type="button" className="review-author-delete" title={`删除${author.name}及其全部文章`} aria-label={`删除作者${author.name}及其全部文章`} disabled={!!deletingAuthor || !!deletingPost} onClick={() => void deleteAuthor(author)}>{deletingAuthor === authorKey ? <RefreshCw className="spin" size={14} /> : <Trash2 size={14} />}</button></div>;
 						})}
 					</div>
 					<div className="review-source-health">
@@ -605,14 +636,14 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 				<section className="review-feed-panel">
 					<div className="review-feed-toolbar">
 						<div><span>复盘时间流</span><strong>{total} 篇内容</strong></div>
-						<form onSubmit={submitSearch}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索作者、标题或正文" /><button type="submit">搜索</button></form>
+						<form onSubmit={submitSearch}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索关键词、股票代码或题材" /><button type="submit">搜索</button></form>
 					</div>
 					<div className="review-feed-list">
 						{posts.map((post, index) => {
 							const day = formatDay(post.published_at);
 							const previousDay = index > 0 ? formatDay(posts[index - 1].published_at) : '';
 							const hasDateDivider = day !== previousDay;
-							return <div className={`review-feed-entry ${hasDateDivider ? 'has-date-divider' : ''}`} key={post.id}>{hasDateDivider && <div className="review-date-divider"><CalendarDays size={14} /><span>{day}</span></div>}<button type="button" className={`review-post-card ${selectedPost?.id === post.id ? 'active' : ''}`} onClick={() => setSelectedID(post.id)}><div className="review-post-meta"><span className={`source-badge ${post.source}`}>{sourceLabel(post.source)}</span><strong>{post.author_name}</strong><time>{formatClock(post.published_at)}</time></div><h3>{post.title}</h3><p>{post.digest || '暂无摘要'}</p><div className="review-post-tags">{post.related_themes.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}{post.related_stocks.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}</div></button><button type="button" className="review-post-delete" title="删除本地文章和缓存" aria-label={`删除《${post.title}》`} disabled={!!deletingPost || !!deletingAuthor} onClick={() => void deletePost(post)}>{deletingPost === post.id ? <RefreshCw className="spin" size={14} /> : <Trash2 size={14} />}</button></div>;
+							return <div className={`review-feed-entry ${hasDateDivider ? 'has-date-divider' : ''}`} key={post.id}>{hasDateDivider && <div className="review-date-divider"><CalendarDays size={14} /><span>{day}</span></div>}<button type="button" className={`review-post-card ${selectedPost?.id === post.id ? 'active' : ''}`} onClick={() => setSelection({ id: post.id })}><div className="review-post-meta"><span className={`source-badge ${post.source}`}>{sourceLabel(post.source)}</span><strong>{post.author_name}</strong><time>{formatClock(post.published_at)}</time></div><h3>{post.title}</h3><p>{post.digest || '暂无摘要'}</p><div className="review-post-tags">{post.related_themes.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}{post.related_stocks.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}</div></button><button type="button" className="review-post-delete" title="删除本地文章和缓存" aria-label={`删除《${post.title}》`} disabled={!!deletingPost || !!deletingAuthor} onClick={() => void deletePost(post)}>{deletingPost === post.id ? <RefreshCw className="spin" size={14} /> : <Trash2 size={14} />}</button></div>;
 						})}
 						{state === 'loading' && <div className="review-empty"><RefreshCw className="spin" size={22} /><strong>正在整理复盘内容</strong></div>}
 						{state === 'ready' && !posts.length && <div className="review-empty"><MessageCircleMore size={24} /><strong>还没有复盘文章</strong><span>从上方粘贴文章链接开始建立自己的复盘资料库。</span></div>}
@@ -1023,7 +1054,7 @@ function formatPercent(value: number) {
 }
 
 function sourceLabel(source: string) {
-	return source === 'official' ? '每日复盘' : source === 'wechat' ? '微信公众号' : source === 'xueqiu' ? '雪球' : source === 'taoguba' ? '淘股吧' : source === 'zsxq' ? '知识星球' : source;
+	return sourceTabs.find((tab) => tab.id === source)?.name || source;
 }
 
 function sourceClass(source: string) {

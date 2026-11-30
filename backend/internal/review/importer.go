@@ -51,6 +51,9 @@ func (i *Importer) ImportURL(ctx context.Context, rawURL string) (Post, error) {
 	if err != nil {
 		return Post{}, err
 	}
+	if source == XSource {
+		return i.importX(ctx, parsed.String())
+	}
 	return i.importPublicPage(ctx, parsed.String(), source, nil)
 }
 
@@ -58,6 +61,9 @@ func (i *Importer) ImportURLWithHeaders(ctx context.Context, rawURL string, head
 	parsed, source, err := classifyURL(rawURL)
 	if err != nil {
 		return Post{}, err
+	}
+	if source == XSource {
+		return i.importX(ctx, parsed.String())
 	}
 	return i.importPublicPage(ctx, parsed.String(), source, headers)
 }
@@ -170,6 +176,11 @@ func classifyURL(raw string) (*url.URL, string, error) {
 	}
 	host := strings.ToLower(parsed.Hostname())
 	switch {
+	case isXHost(host):
+		if _, _, err := parseXStatus(raw); err != nil {
+			return nil, "", err
+		}
+		return parsed, XSource, nil
 	case host == "mp.weixin.qq.com":
 		return parsed, "wechat", nil
 	case host == "xueqiu.com" || strings.HasSuffix(host, ".xueqiu.com"):
@@ -181,7 +192,7 @@ func classifyURL(raw string) (*url.URL, string, error) {
 		// 不要退回网页抓取，否则抓到的只是前端空壳。
 		return nil, "", errors.New("知识星球不支持单篇链接导入；请在“自动订阅”里添加星球链接，按星球同步")
 	default:
-		return nil, "", errors.New("目前只支持微信公众号、雪球和淘股吧文章链接")
+		return nil, "", errors.New("目前只支持微信公众号、雪球、淘股吧和 X 帖子链接")
 	}
 }
 
@@ -338,6 +349,8 @@ func sourceName(source string) string {
 		return "雪球作者"
 	case "taoguba":
 		return "淘股吧作者"
+	case XSource:
+		return "X"
 	case "zsxq":
 		return "知识星球"
 	case "official":

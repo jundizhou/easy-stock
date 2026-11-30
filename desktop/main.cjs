@@ -14,6 +14,9 @@ const {
 const {
   LEGACY_TAOGUBA_AUTH_MARKER,
   TAOGUBA_AUTH_MARKER,
+  browserSourceLabel,
+  isXAuthCookie,
+  isXHost,
   partitionForProfile,
   playwrightCookie,
   readBrowserAuthStatus,
@@ -24,6 +27,7 @@ const { createEastmoneyPush2Bridge } = require('./eastmoney-push2-bridge.cjs');
 const { createEastmoneySessionBridge } = require('./eastmoney-session-bridge.cjs');
 const { createTaogubaBrowserBridge } = require('./taoguba-browser-bridge.cjs');
 const { createXueqiuBrowserBridge } = require('./xueqiu-browser-bridge.cjs');
+const { createXBrowserBridge } = require('./x-browser-bridge.cjs');
 const { resolveUserDataPath } = require('./user-data.cjs');
 const { resolveHermesRuntimeRoot } = require('./hermes-runtime-root.cjs');
 const { resolveZsxqCliPath } = require('./zsxq-runtime.cjs');
@@ -71,6 +75,8 @@ let xueqiuBrowserBridge;
 let xueqiuBrowserBridgeConfig;
 let taogubaBrowserBridge;
 let taogubaBrowserBridgeConfig;
+let xBrowserBridge;
+let xBrowserBridgeConfig;
 let eastmoneySessionBridge;
 let eastmoneySessionBridgeConfig;
 let eastmoneyPush2Bridge;
@@ -187,6 +193,7 @@ async function createWindow() {
       await Promise.all([
         bootXueqiuBrowserBridge(),
         bootTaogubaBrowserBridge(),
+        bootXBrowserBridge(),
         bootEastmoneySessionBridge(),
         bootEastmoneyPush2Bridge(),
       ]);
@@ -225,6 +232,7 @@ async function stopRuntimeOnce() {
   await Promise.all([
     xueqiuBrowserBridge?.close(),
     taogubaBrowserBridge?.close(),
+    xBrowserBridge?.close(),
     eastmoneySessionBridge?.close(),
     eastmoneyPush2Bridge?.close(),
     terminateChild(backendProcess),
@@ -233,6 +241,8 @@ async function stopRuntimeOnce() {
   xueqiuBrowserBridgeConfig = undefined;
   taogubaBrowserBridge = undefined;
   taogubaBrowserBridgeConfig = undefined;
+  xBrowserBridge = undefined;
+  xBrowserBridgeConfig = undefined;
   eastmoneySessionBridge = undefined;
   eastmoneySessionBridgeConfig = undefined;
   eastmoneyPush2Bridge = undefined;
@@ -322,6 +332,10 @@ function buildRuntimeEnv(resourcesRoot) {
       A_STOCK_TAOGUBA_BROWSER_BRIDGE_URL: taogubaBrowserBridgeConfig.baseURL,
       A_STOCK_TAOGUBA_BROWSER_BRIDGE_TOKEN: taogubaBrowserBridgeConfig.token,
     } : {}),
+    ...(xBrowserBridgeConfig ? {
+      A_STOCK_X_BROWSER_BRIDGE_URL: xBrowserBridgeConfig.baseURL,
+      A_STOCK_X_BROWSER_BRIDGE_TOKEN: xBrowserBridgeConfig.token,
+    } : {}),
     ...(eastmoneySessionBridgeConfig ? {
       A_STOCK_EASTMONEY_SESSION_BRIDGE_URL: eastmoneySessionBridgeConfig.baseURL,
       A_STOCK_EASTMONEY_SESSION_BRIDGE_TOKEN: eastmoneySessionBridgeConfig.token,
@@ -356,6 +370,17 @@ async function bootTaogubaBrowserBridge() {
   });
   taogubaBrowserBridgeConfig = await taogubaBrowserBridge.start();
   return taogubaBrowserBridgeConfig;
+}
+
+async function bootXBrowserBridge() {
+  if (xBrowserBridgeConfig) return xBrowserBridgeConfig;
+  xBrowserBridge = createXBrowserBridge({
+    BrowserWindow,
+    partitionForProfile: (profileId) => partitionForProfile('x', profileId),
+    logger: featureLogger('x-bridge'),
+  });
+  xBrowserBridgeConfig = await xBrowserBridge.start();
+  return xBrowserBridgeConfig;
 }
 
 async function bootEastmoneySessionBridge() {
@@ -451,6 +476,13 @@ async function exportReviewStorageState(source, profileId, window) {
   const partition = partitionForProfile(normalized, profileId);
   const partitionSession = session.fromPartition(partition);
   const cookies = (await partitionSession.cookies.get({})).filter((cookie) => isReviewSourceHost(cookie.domain, normalized));
+  if (normalized === 'x') {
+    // Electron owns the actual session. Go only needs a local login status marker.
+    const markers = cookies.filter((cookie) => isXAuthCookie(cookie) && cookie.value)
+      .map((cookie) => ({ ...playwrightCookie(cookie), value: '1' }));
+    writeStorageState(statePathForProfile(browserAuthRoot(), profileId, normalized), { cookies: markers });
+    return browserAuthStatus(normalized, profileId);
+  }
   let origins = [];
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
     try {
@@ -497,7 +529,8 @@ async function exportReviewStorageState(source, profileId, window) {
 
 function validReviewSourceURL(source, value) {
   const normalized = reviewBrowserSource(source);
-  const fallback = normalized === 'taoguba' ? 'https://www.tgb.cn/' : 'https://xueqiu.com/';
+  const fallback = { x: 'https://x.com/i/flow/login', taoguba: 'https://www.tgb.cn/', xueqiu: 'https://xueqiu.com/' }[normalized];
+  if (normalized === 'x') return fallback;
   try {
     const parsed = new URL(String(value || fallback));
     if (parsed.protocol === 'https:' && isReviewSourceHost(parsed.hostname, normalized)) {
@@ -511,7 +544,7 @@ function validReviewSourceURL(source, value) {
 
 function openReviewSourceLogin(source, profileId, homepageURL) {
   const normalized = reviewBrowserSource(source);
-  const label = normalized === 'taoguba' ? '淘股吧' : '雪球';
+  const label = browserSourceLabel(normalized);
   const key = String(profileId || '').trim();
   if (!key) throw new Error(`${label}配置 ID 不能为空`);
   const windowKey = `${normalized}:${key}`;
@@ -591,12 +624,13 @@ function openReviewSourceLogin(source, profileId, homepageURL) {
 
 function reviewBrowserSource(source) {
   const normalized = String(source || '').trim().toLowerCase();
-  if (normalized !== 'xueqiu' && normalized !== 'taoguba') throw new Error('不支持的浏览器登录平台');
+  if (normalized !== 'xueqiu' && normalized !== 'taoguba' && normalized !== 'x') throw new Error('不支持的浏览器登录平台');
   return normalized;
 }
 
 function isReviewSourceHost(value, source) {
   const hostname = String(value || '').replace(/^\./, '').toLowerCase();
+  if (source === 'x') return isXHost(hostname);
   if (source === 'xueqiu') return hostname === 'xueqiu.com' || hostname.endsWith('.xueqiu.com');
   return hostname === 'tgb.cn' || hostname.endsWith('.tgb.cn') || hostname === 'taoguba.com.cn' || hostname.endsWith('.taoguba.com.cn');
 }

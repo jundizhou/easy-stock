@@ -4916,6 +4916,7 @@ a:focus-visible {
 .review-subscription-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-subscription-list strong { font-size: var(--fs-body); }
 .review-subscription-list small { color: var(--muted); font-size: var(--fs-desc); }
+.review-subscription-list .review-subscription-error { white-space: normal; overflow-wrap: anywhere; color: var(--theme-amber, #a56513); }
 .review-subscription-list button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--theme-surface, #ffffff); color: var(--muted); cursor: pointer; }
 
 .review-layout {

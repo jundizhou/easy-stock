@@ -14,7 +14,7 @@ function profileKey(profileId) {
 
 function normalizeSource(source = 'xueqiu') {
   const value = String(source || '').trim().toLowerCase();
-  if (value !== 'xueqiu' && value !== 'taoguba') throw new Error('browser_auth_source_invalid');
+  if (value !== 'xueqiu' && value !== 'taoguba' && value !== 'x') throw new Error('browser_auth_source_invalid');
   return value;
 }
 
@@ -61,6 +61,19 @@ function isTaogubaCookie(cookie) {
     || domain === 'tgb.cn' || domain.endsWith('.tgb.cn');
 }
 
+function isXHost(value) {
+  const host = String(value || '').replace(/^\./, '');
+  return /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/i.test(host);
+}
+
+function isXAuthCookie(cookie) {
+  return isXHost(cookie?.domain) && cookie.name === 'auth_token';
+}
+
+function browserSourceLabel(source) {
+  return { xueqiu: '雪球', taoguba: '淘股吧', x: 'X' }[source];
+}
+
 function hasLoggedInXueqiuSession(storageState) {
   const cookies = Array.isArray(storageState?.cookies) ? storageState.cookies : [];
   const now = Date.now() / 1000;
@@ -90,9 +103,14 @@ function hasLoggedInTaogubaSession(storageState) {
 }
 
 function hasLoggedInBrowserSession(storageState, source = 'xueqiu') {
-  return normalizeSource(source) === 'taoguba'
-    ? hasLoggedInTaogubaSession(storageState)
-    : hasLoggedInXueqiuSession(storageState);
+  const normalized = normalizeSource(source);
+  if (normalized === 'x') {
+    const cookies = Array.isArray(storageState?.cookies) ? storageState.cookies : [];
+    const now = Date.now() / 1000;
+    return cookies.some((cookie) => isXAuthCookie(cookie) && cookie.value === '1'
+      && (cookie.expires <= 0 || cookie.expires > now));
+  }
+  return normalized === 'taoguba' ? hasLoggedInTaogubaSession(storageState) : hasLoggedInXueqiuSession(storageState);
 }
 
 function writeStorageState(filePath, storageState) {
@@ -106,8 +124,8 @@ function writeStorageState(filePath, storageState) {
 
 function readBrowserAuthStatus(filePath, source = 'xueqiu') {
   const normalized = normalizeSource(source);
-  const label = normalized === 'taoguba' ? '淘股吧' : '雪球';
-  const cookieFilter = normalized === 'taoguba' ? isTaogubaCookie : isXueqiuCookie;
+  const label = browserSourceLabel(normalized);
+  const cookieFilter = normalized === 'x' ? isXAuthCookie : normalized === 'taoguba' ? isTaogubaCookie : isXueqiuCookie;
   try {
     const stat = fs.statSync(filePath);
     const storageState = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -117,7 +135,7 @@ function readBrowserAuthStatus(filePath, source = 'xueqiu') {
       configured,
       updated_at: stat.mtime.toISOString(),
       message: configured
-        ? `${label}登录态已保存在本机，可供 Hermes 浏览器复用`
+        ? (normalized === 'x' ? 'X 登录态已保存在本机，可同步关注清单' : `${label}登录态已保存在本机，可供 Hermes 浏览器复用`)
         : cookies.length
           ? `已保存浏览器会话，但尚未识别到有效的${label}登录状态`
           : `尚未保存${label}登录态`,
@@ -131,9 +149,12 @@ function readBrowserAuthStatus(filePath, source = 'xueqiu') {
 module.exports = {
   LEGACY_TAOGUBA_AUTH_MARKER,
   TAOGUBA_AUTH_MARKER,
+  browserSourceLabel,
   hasLoggedInBrowserSession,
   hasLoggedInTaogubaSession,
   hasLoggedInXueqiuSession,
+  isXAuthCookie,
+  isXHost,
   normalizeSource,
   partitionForProfile,
   partitionForTaogubaProfile,

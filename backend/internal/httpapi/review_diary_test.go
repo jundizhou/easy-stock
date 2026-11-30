@@ -131,12 +131,39 @@ func TestReviewSourcesPutWechatLastAndMarkAutomaticSyncUnavailable(t *testing.T)
 	if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Data) != 5 || payload.Data[0].ID != "official" || payload.Data[1].ID != "xueqiu" || payload.Data[2].ID != "taoguba" || payload.Data[3].ID != review.ZsxqSource || payload.Data[4].ID != "wechat" {
+	if len(payload.Data) != 6 || payload.Data[0].ID != "official" || payload.Data[1].ID != "xueqiu" || payload.Data[2].ID != "taoguba" || payload.Data[3].ID != review.XSource || payload.Data[4].ID != review.ZsxqSource || payload.Data[5].ID != "wechat" {
 		t.Fatalf("source order = %+v", payload.Data)
 	}
-	wechat := payload.Data[4]
+	x := payload.Data[3]
+	if x.Status != "limited" || !x.ImportReady || x.SyncReady {
+		t.Fatalf("X status without desktop session = %+v", x)
+	}
+	wechat := payload.Data[5]
 	if wechat.Status != "limited" || !wechat.ImportReady || wechat.SyncReady || !strings.Contains(wechat.Message, "历史文章列表接口") {
 		t.Fatalf("wechat status = %+v", wechat)
+	}
+}
+
+func TestReviewSubscriptionSyncErrorIncludesMessageAndResult(t *testing.T) {
+	store, err := review.OpenStore(filepath.Join(t.TempDir(), "reviews.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	server := NewServer(Config{ReviewStore: store})
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/reviews/subscriptions/missing/sync", nil)
+	recorder := httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+
+	var payload struct {
+		Data  review.SyncResult `json:"data"`
+		Error string            `json:"error"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if recorder.Code != http.StatusBadGateway || payload.Error == "" || payload.Error != payload.Data.Error || payload.Data.SubscriptionID != "missing" {
+		t.Fatalf("status=%d payload=%+v", recorder.Code, payload)
 	}
 }
 

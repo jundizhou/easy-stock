@@ -32,14 +32,16 @@ export type TokenUsageSummary = {
 	};
 };
 
+export type ReviewBrowserSource = 'xueqiu' | 'taoguba' | 'x';
+
 export type BackendBridge = {
   getBackendConfig: () => Promise<BackendConfig>;
   setTitleBarTheme?: (dark: boolean) => Promise<boolean>;
 	getRuntimeLogStatus?: () => Promise<RuntimeLogStatus>;
 	openRuntimeLogs?: () => Promise<void>;
 	logRuntimeEvent?: (entry: RuntimeLogEntry) => Promise<boolean>;
-  getBrowserAuthStatus?: (profileId: string, source?: 'xueqiu' | 'taoguba') => Promise<BrowserAuthStatus>;
-  openReviewSourceLogin?: (source: 'xueqiu' | 'taoguba', profileId: string, homepageURL: string) => Promise<BrowserAuthStatus>;
+  getBrowserAuthStatus?: (profileId: string, source?: ReviewBrowserSource) => Promise<BrowserAuthStatus>;
+  openReviewSourceLogin?: (source: ReviewBrowserSource, profileId: string, homepageURL: string) => Promise<BrowserAuthStatus>;
   openXueqiuLogin?: (profileId: string, homepageURL: string) => Promise<BrowserAuthStatus>;
   getUpdateStatus?: () => Promise<AppUpdateStatus>;
   checkForUpdates?: () => Promise<AppUpdateStatus>;

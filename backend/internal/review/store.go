@@ -182,13 +182,18 @@ func (s *Store) migrate(ctx context.Context) error {
 func (s *Store) UpsertPost(ctx context.Context, post Post) (Post, error) {
 	stocks, _ := json.Marshal(nonNilStrings(post.RelatedStocks))
 	themes, _ := json.Marshal(nonNilStrings(post.RelatedThemes))
+	conflictKey := "original_url"
+	if post.Source == XSource {
+		// A post ID stays the same if the account changes its handle.
+		conflictKey = "id"
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO review_posts (
 			id, source, external_id, author_id, author_name, title, digest, content_text,
 			cover_url, original_url, published_at, fetched_at, related_stocks, related_themes,
 			read_status, favorite_status, ai_summary, ai_key_points, ai_outlook, ai_analyzed_at, ai_error
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(original_url) DO UPDATE SET
+		ON CONFLICT(`+conflictKey+`) DO UPDATE SET
 			source=excluded.source,
 			external_id=excluded.external_id,
 			author_id=excluded.author_id,
@@ -197,15 +202,16 @@ func (s *Store) UpsertPost(ctx context.Context, post Post) (Post, error) {
 			digest=excluded.digest,
 			content_text=excluded.content_text,
 			cover_url=excluded.cover_url,
+			original_url=excluded.original_url,
 			published_at=excluded.published_at,
 			fetched_at=excluded.fetched_at,
-			related_stocks=excluded.related_stocks,
-			related_themes=excluded.related_themes,
+			related_stocks=CASE WHEN excluded.source='x' AND excluded.related_stocks='[]' THEN review_posts.related_stocks ELSE excluded.related_stocks END,
+			related_themes=CASE WHEN excluded.source='x' AND excluded.related_themes='[]' THEN review_posts.related_themes ELSE excluded.related_themes END,
 			ai_summary=CASE WHEN excluded.ai_summary != '' THEN excluded.ai_summary ELSE review_posts.ai_summary END,
 			ai_key_points=CASE WHEN excluded.ai_key_points != '[]' THEN excluded.ai_key_points ELSE review_posts.ai_key_points END,
 			ai_outlook=CASE WHEN excluded.ai_outlook != '' THEN excluded.ai_outlook ELSE review_posts.ai_outlook END,
 			ai_analyzed_at=CASE WHEN excluded.ai_analyzed_at != '' THEN excluded.ai_analyzed_at ELSE review_posts.ai_analyzed_at END,
-			ai_error=excluded.ai_error
+			ai_error=CASE WHEN excluded.source='x' THEN review_posts.ai_error ELSE excluded.ai_error END
 	`, post.ID, post.Source, post.ExternalID, post.AuthorID, post.AuthorName, post.Title, post.Digest,
 		post.ContentText, post.CoverURL, post.OriginalURL, post.PublishedAt.UTC().Format(time.RFC3339),
 		post.FetchedAt.UTC().Format(time.RFC3339), string(stocks), string(themes), boolInt(post.Read), boolInt(post.Favorite),
@@ -365,9 +371,11 @@ func (s *Store) ListPosts(ctx context.Context, query Query) ([]Post, int, error)
 		args = append(args, authorID)
 	}
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
-		where = append(where, "(title LIKE ? OR digest LIKE ? OR content_text LIKE ? OR author_name LIKE ?)")
+		where = append(where, `(title LIKE ? OR digest LIKE ? OR content_text LIKE ? OR author_name LIKE ?
+			OR EXISTS (SELECT 1 FROM json_each(related_stocks) WHERE value LIKE ?)
+			OR EXISTS (SELECT 1 FROM json_each(related_themes) WHERE value LIKE ?))`)
 		pattern := "%" + keyword + "%"
-		args = append(args, pattern, pattern, pattern, pattern)
+		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
 	condition := strings.Join(where, " AND ")
 	var total int
@@ -596,7 +604,7 @@ func (s *Store) ListAuthors(ctx context.Context, source string) ([]Author, error
 		query += ` WHERE source = ?`
 		args = append(args, source)
 	}
-	query += ` GROUP BY author_id, source, author_name ORDER BY MAX(published_at) DESC`
+	query += ` GROUP BY author_id, source, CASE WHEN source='x' THEN '' ELSE author_name END ORDER BY MAX(published_at) DESC`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list review authors: %w", err)
@@ -650,13 +658,21 @@ func scanPost(row rowScanner) (Post, error) {
 	return post, nil
 }
 
-func (s *Store) SaveAnalysis(ctx context.Context, id, summary string, keyPoints []string, outlook, analysisError string) (Post, error) {
+func (s *Store) SaveAnalysis(ctx context.Context, id string, analysis llmAnalysis, analysisError string) (Post, error) {
 	analyzedAt := ""
 	if analysisError == "" {
 		analyzedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE review_posts SET ai_summary=?, ai_key_points=?, ai_outlook=?, ai_analyzed_at=?, ai_error=? WHERE id=?`,
-		summary, mustJSON(keyPoints), outlook, analyzedAt, analysisError, id)
+	var stocks, themes any
+	if analysis.RelatedStocks != nil {
+		stocks = mustJSON(analysis.RelatedStocks)
+	}
+	if analysis.RelatedThemes != nil {
+		themes = mustJSON(analysis.RelatedThemes)
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE review_posts SET ai_summary=?, ai_key_points=?, ai_outlook=?, ai_analyzed_at=?, ai_error=?,
+		related_stocks=COALESCE(?, related_stocks), related_themes=COALESCE(?, related_themes) WHERE id=?`,
+		analysis.Summary, mustJSON(analysis.KeyPoints), analysis.Outlook, analyzedAt, analysisError, stocks, themes, id)
 	if err != nil {
 		return Post{}, fmt.Errorf("save review analysis: %w", err)
 	}

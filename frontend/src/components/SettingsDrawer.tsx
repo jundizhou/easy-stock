@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { AppSettings, BackendConfig, BackendRequestError, BrowserAuthStatus, LLMConnectionTestResult, LLMModelOption, LLMModelsResult, LLMProfile, ReviewAutomationProfile, ReviewSource as ReviewSourceInfo, ReviewZsxqAuthSession, RuntimeLogStatus, SecretSettingStatus, requestJSON } from '../lib/backend';
+import { AppSettings, BackendConfig, BackendRequestError, BrowserAuthStatus, LLMConnectionTestResult, LLMModelOption, LLMModelsResult, LLMProfile, ReviewAutomationProfile, ReviewBrowserSource, ReviewSource as ReviewSourceInfo, ReviewZsxqAuthSession, RuntimeLogStatus, SecretSettingStatus, requestJSON } from '../lib/backend';
 import { llmBaseURLForAPIMode, llmProviderDefinition, llmProviders } from '../lib/llm-providers';
 import { hasConfiguredLLM } from '../lib/llm-setup';
 import { LLMSetupTour } from './LLMSetupTour';
@@ -42,7 +42,14 @@ type Props = {
 };
 
 type SecretKey = 'llm_api_key' | 'tushare_token' | 'ths_cookie' | 'xueqiu_cookie' | 'eastmoney_cookie';
-type ReviewSource = 'xueqiu' | 'taoguba' | 'zsxq';
+const reviewPlatforms = {
+	xueqiu: { label: '雪球', url: 'https://xueqiu.com' },
+	taoguba: { label: '淘股吧', url: 'https://www.tgb.cn' },
+	zsxq: { label: '知识星球', url: 'https://wx.zsxq.com' },
+	x: { label: 'X', url: 'https://x.com' },
+};
+type ReviewSource = keyof typeof reviewPlatforms;
+const reviewPlatformIDs = Object.keys(reviewPlatforms) as ReviewSource[];
 type ReviewProfileDraft = Omit<ReviewAutomationProfile, 'credential'> & { credential: SecretSettingStatus; credential_value: string; clear_credential: boolean };
 type ModelListState = 'idle' | 'loading' | 'success' | 'error';
 
@@ -358,14 +365,14 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 	const removeReviewProfile = (id: string) => setReviewProfiles((current) => current.filter((profile) => profile.id !== id));
 
 	const refreshBrowserAuthStatuses = async (profiles: ReviewProfileDraft[]) => {
-		const browserProfiles = profiles.filter((profile) => profile.source === 'xueqiu' || profile.source === 'taoguba');
+		const browserProfiles = profiles.filter((profile) => profile.source !== 'zsxq');
 		if (!window.aStock?.getBrowserAuthStatus) {
 			setBrowserAuthStatuses(Object.fromEntries(browserProfiles.map((profile) => [profile.id, { configured: false, message: '请在桌面应用中配置浏览器登录态' }])));
 			return;
 		}
 		const statuses = await Promise.all(browserProfiles.map(async (profile) => {
 			try {
-				return [profile.id, await window.aStock!.getBrowserAuthStatus!(profile.id, profile.source as 'xueqiu' | 'taoguba')] as const;
+				return [profile.id, await window.aStock!.getBrowserAuthStatus!(profile.id, profile.source as ReviewBrowserSource)] as const;
 			} catch (error) {
 				return [profile.id, { configured: false, message: error instanceof Error ? error.message : '读取浏览器登录态失败' }] as const;
 			}
@@ -391,7 +398,7 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 	}, [open, reviewSource, config?.backendUrl]);
 
 	const openReviewSourceLogin = async (profile: ReviewProfileDraft) => {
-		const source = profile.source as 'xueqiu' | 'taoguba';
+		const source = profile.source as ReviewBrowserSource;
 		const label = reviewSourceLabel(source);
 		const opener = window.aStock?.openReviewSourceLogin
 			? (id: string, homepageURL: string) => window.aStock!.openReviewSourceLogin!(source, id, homepageURL)
@@ -405,7 +412,7 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 		setOpeningBrowserProfile(profile.id);
 		setBrowserAuthStatuses((current) => ({ ...current, [profile.id]: { ...current[profile.id], configured: current[profile.id]?.configured || false, message: `登录窗口已打开；完成${label}登录或安全验证后，点击“我已完成登录”` } }));
 		try {
-			const status = await opener(profile.id, profile.base_url || (source === 'xueqiu' ? 'https://xueqiu.com' : 'https://www.tgb.cn'));
+			const status = await opener(profile.id, profile.base_url || reviewPlatforms[source].url);
 			setBrowserAuthStatuses((current) => ({ ...current, [profile.id]: status }));
 		} catch (error) {
 			setBrowserAuthStatuses((current) => ({ ...current, [profile.id]: { configured: false, message: error instanceof Error ? error.message : `打开${label}登录窗口失败` } }));
@@ -607,13 +614,13 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 						</div>
 
 						<SettingsSection title="大V复盘自动化" description="按平台管理多套采集配置，每个大V订阅可以绑定其中一套。" icon={<Clock3 size={18} />}>
-							<div className="review-profile-tabs">{(['xueqiu', 'taoguba', 'zsxq'] as ReviewSource[]).map((source) => <button type="button" className={reviewSource === source ? 'active' : ''} onClick={() => setReviewSource(source)} key={source}>{reviewSourceLabel(source)}<em>{reviewProfiles.filter((profile) => profile.source === source).length}</em></button>)}</div>
+							<div className="review-profile-tabs">{reviewPlatformIDs.map((source) => <button type="button" className={reviewSource === source ? 'active' : ''} onClick={() => setReviewSource(source)} key={source}>{reviewSourceLabel(source)}<em>{reviewProfiles.filter((profile) => profile.source === source).length}</em></button>)}</div>
 							<div className="review-profile-list">
 								{reviewProfiles.filter((profile) => profile.source === reviewSource).map((profile) => <ReviewProfileCard config={config} zsxqStatus={profile.source === 'zsxq' ? zsxqSource : undefined} onZsxqAuthorized={() => void refreshZsxqSource()} profile={profile} browserAuthStatus={browserAuthStatuses[profile.id]} openingBrowser={openingBrowserProfile === profile.id} onOpenBrowserLogin={() => void openReviewSourceLogin(profile)} onChange={(patch) => updateReviewProfile(profile.id, patch)} onRemove={() => removeReviewProfile(profile.id)} canRemove key={profile.id} />)}
 								{!reviewProfiles.some((profile) => profile.source === reviewSource) && <div className="review-profile-empty"><strong>还没有{reviewSourceLabel(reviewSource)}配置</strong><span>可以添加多套配置，并让不同大V订阅使用不同登录态或同步时段。</span></div>}
 							</div>
 							<button type="button" className="review-profile-add" onClick={() => addReviewProfile(reviewSource)}><Plus size={14} />添加{reviewSourceLabel(reviewSource)}配置</button>
-							<p className="settings-field-note">雪球和淘股吧通过内置浏览器保存独立登录态；知识星球通过官方 zsxq-cli 授权，只读取星主已开通 Skill 权限的星球。微信公众号文章请在“大V复盘日记”粘贴具体链接导入。所有登录凭据仅保存在本机。</p>
+							<p className="settings-field-note">雪球、淘股吧和 X 使用内置浏览器，登录凭据保存在本机。知识星球通过官方 zsxq-cli 授权，只读取星主已开通 Skill 权限的星球。公开 X 帖子和微信公众号文章可在「大V复盘日记」粘贴链接导入。</p>
 						</SettingsSection>
 
 						<SettingsSection title="行情与内容数据源" description="现有公共接口继续直接使用；以下凭据为增强数据与后续接入准备。" icon={<Database size={18} />}>
@@ -660,7 +667,7 @@ function ReviewProfileCard({ profile, browserAuthStatus, openingBrowser, onOpenB
 			<label><span>配置名称</span><input value={profile.name} onChange={(event) => onChange({ name: event.target.value })} placeholder={`${sourceLabel}配置名称`} /></label>
 			<label><span>每日同步时间</span><select value={profile.sync_hour} onChange={(event) => onChange({ sync_hour: Number(event.target.value) })}>{Array.from({ length: 24 }, (_, hour) => <option value={hour} key={hour}>{String(hour).padStart(2, '0')}:00</option>)}</select></label>
 		</div>
-		<label><span>平台地址</span><input value={profile.base_url} onChange={(event) => onChange({ base_url: event.target.value })} placeholder={profile.source === 'xueqiu' ? 'https://xueqiu.com' : profile.source === 'zsxq' ? 'https://wx.zsxq.com' : 'https://www.tgb.cn'} /></label>
+		{profile.source !== 'x' && <label><span>平台地址</span><input value={profile.base_url} onChange={(event) => onChange({ base_url: event.target.value })} placeholder={reviewPlatforms[profile.source as ReviewSource].url} /></label>}
 		{profile.source === 'zsxq'
 			? <ZsxqAuthPanel config={config} status={zsxqStatus} onAuthorized={onZsxqAuthorized} />
 			: <div className={`profile-browser-auth ${browserAuthStatus?.configured ? 'ready' : ''}`}><Globe2 size={18} /><span><strong>{browserAuthStatus?.configured ? `${sourceLabel}浏览器已登录` : `使用内置浏览器登录${sourceLabel}`}</strong><small>{browserAuthStatus?.message || '打开后由你亲自完成登录或安全验证，然后点击“我已完成登录”保存登录态。'}</small>{browserAuthStatus?.updated_at && <em>最近保存 {new Date(browserAuthStatus.updated_at).toLocaleString('zh-CN', { hour12: false })}</em>}</span><button type="button" onClick={onOpenBrowserLogin} disabled={openingBrowser}>{openingBrowser ? <LoaderCircle className="spin" size={14} /> : <LogIn size={14} />}{openingBrowser ? '等待确认登录' : browserAuthStatus?.configured ? '重新登录' : '打开登录窗口'}</button></div>}
@@ -764,7 +771,7 @@ function ZsxqAuthPanel({ config, status, onAuthorized }: { config: BackendConfig
 }
 
 function toProfileDrafts(profiles: ReviewAutomationProfile[]): ReviewProfileDraft[] {
-	return profiles.filter((profile) => profile.source === 'xueqiu' || profile.source === 'taoguba' || profile.source === 'zsxq').map((profile) => ({ ...profile, credential_value: '', clear_credential: false }));
+	return profiles.filter((profile) => reviewPlatformIDs.includes(profile.source as ReviewSource)).map((profile) => ({ ...profile, credential_value: '', clear_credential: false }));
 }
 
 function normalizeLLMProfiles(settings: AppSettings): LLMProfile[] {
@@ -780,12 +787,12 @@ function normalizeLLMProfiles(settings: AppSettings): LLMProfile[] {
 
 function newProfileDraft(source: ReviewSource): ReviewProfileDraft {
 	const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-	const baseURL = source === 'xueqiu' ? 'https://xueqiu.com' : source === 'zsxq' ? 'https://wx.zsxq.com' : 'https://www.tgb.cn';
+	const baseURL = reviewPlatforms[source].url;
 	// 知识星球单日主题可达 20 条以上，逐条 AI 提炼成本高，默认关闭，交给每日复盘统一归纳。
 	return { id: `${source}-${suffix}`, source, name: `${reviewSourceLabel(source)}配置`, base_url: baseURL, credential: { configured: false }, credential_value: '', clear_credential: false, sync_hour: 7, auto_analyze: source !== 'zsxq', enabled: true };
 }
 
-function reviewSourceLabel(source: ReviewSource) { return source === 'xueqiu' ? '雪球' : source === 'zsxq' ? '知识星球' : '淘股吧'; }
+function reviewSourceLabel(source: ReviewSource) { return reviewPlatforms[source].label; }
 
 function modelOptionLabel(option: LLMModelOption) {
 	const detail = option.display_name || option.owned_by;
