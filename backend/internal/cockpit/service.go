@@ -44,48 +44,38 @@ type Service struct {
 	feed     Feed
 	narrator Narrator
 	logger   *log.Logger
-	timeout  time.Duration
 	now      func() time.Time
 
-	mu   sync.Mutex
-	busy bool
+	mu               sync.Mutex
+	collecting       bool
+	narrating        bool
+	pendingNarration *Brief
 }
 
 func NewService(store *Store, feed Feed, narrator Narrator, logger *log.Logger, settings *appsettings.Store) *Service {
-	// A 20–30 KiB brief can legitimately take several minutes on a slow
-	// provider. The effective deadline follows the configured model response
-	// budget at run time; defaultPatrolTimeout is only the fallback when
-	// settings are unavailable.
-	return &Service{store: store, feed: feed, narrator: narrator, logger: logger, settings: settings, timeout: defaultPatrolTimeout, now: time.Now}
+	return &Service{store: store, feed: feed, narrator: narrator, logger: logger, settings: settings, now: time.Now}
 }
 
 const (
-	defaultPatrolTimeout = 12 * time.Minute
-	minPatrolTimeout     = 6 * time.Minute
-	patrolTimeoutMargin  = 2 * time.Minute
+	// Collection has to fit inside the shortest configured interval of five minutes.
+	patrolFactsTimeout      = 2 * time.Minute
+	defaultNarrativeTimeout = 12 * time.Minute
+	minNarrativeTimeout     = 6 * time.Minute
+	narrativeTimeoutMargin  = 2 * time.Minute
 )
 
-// patrolTimeout follows the configured model response budget, so raising the
-// LLM timeout also gives the patrol room to finish. The model call still has
-// its own response timeout; this only prevents the patrol context from
-// cancelling a healthy but slow narrative first.
-func (s *Service) patrolTimeout() time.Duration {
-	responseSeconds := 0
-	if s.settings != nil {
-		responseSeconds = s.settings.Snapshot().LLM.ResponseTimeoutSeconds
+// Start this budget at narration so collection cannot consume the model's wait.
+// The extra time covers runtime startup and response handling.
+func (s *Service) narrativeTimeout() time.Duration {
+	if s.settings == nil {
+		return defaultNarrativeTimeout
 	}
-	return patrolTimeout(s.timeout, responseSeconds)
-}
-
-func patrolTimeout(configured time.Duration, responseSeconds int) time.Duration {
-	timeout := configured
-	if responseSeconds > 0 {
-		timeout = time.Duration(responseSeconds)*time.Second + patrolTimeoutMargin
+	seconds := s.settings.Snapshot().LLM.ResponseTimeoutSeconds
+	if seconds <= 0 {
+		return defaultNarrativeTimeout
 	}
-	if timeout < minPatrolTimeout {
-		timeout = minPatrolTimeout
-	}
-	return timeout
+	wait := time.Duration(appsettings.NormalizeLLMResponseTimeoutSeconds(seconds)) * time.Second
+	return max(minNarrativeTimeout, wait+narrativeTimeoutMargin)
 }
 
 // SetAutoPatrolEnabled 与启动巡查共用锁：保存成功后不再启动新的定时巡查。
@@ -144,7 +134,7 @@ func (s *Service) Status() Status {
 	now := s.now()
 	state := PhaseAt(now)
 	s.mu.Lock()
-	running := s.busy
+	running := s.collecting || s.narrating
 	settings := s.settings.Snapshot()
 	s.mu.Unlock()
 	interval := appsettings.NormalizeCockpitPatrolIntervalMinutes(settings.CockpitPatrolIntervalMinutes)
@@ -176,15 +166,15 @@ func (s *Service) launch(slot Slot, trigger string, now time.Time) (Brief, error
 			return Brief{}, errNoDueSlot
 		}
 	}
-	if s.busy {
+	if s.collecting || (trigger == "manual" && s.narrating) {
 		s.mu.Unlock()
 		return Brief{}, ErrBusy
 	}
-	s.busy = true
+	s.collecting = true
 	s.mu.Unlock()
 
 	brief := Brief{
-		ID:          fmt.Sprintf("cockpit-%d", now.UnixNano()),
+		ID:          fmt.Sprintf("cockpit-%s-%d", trigger, now.UnixNano()),
 		Key:         slot.SessionDate + "|" + slot.Key,
 		Phase:       slot.Phase,
 		SessionDate: slot.SessionDate,
@@ -195,7 +185,7 @@ func (s *Service) launch(slot Slot, trigger string, now time.Time) (Brief, error
 		StartedAt:   now,
 	}
 	if err := s.store.Put(brief); err != nil {
-		s.release()
+		s.releaseCollection()
 		return Brief{}, err
 	}
 	go s.execute(brief)
@@ -203,55 +193,120 @@ func (s *Service) launch(slot Slot, trigger string, now time.Time) (Brief, error
 }
 
 func (s *Service) execute(brief Brief) {
-	defer s.release()
-	ctx, cancel := context.WithTimeout(context.Background(), s.patrolTimeout())
-	defer cancel()
-
+	ctx, cancel := context.WithTimeout(context.Background(), patrolFactsTimeout)
 	brief.Facts = CollectFacts(ctx, brief.Phase, s.feed)
-	var previous *Brief
-	if prior, ok := s.store.Previous(brief.Phase, brief.SessionDate, brief.ID); ok && brief.Phase == PhaseIntraday {
-		previous = &prior
+	cancel()
+
+	reason := s.narratorUnavailableReason()
+	if reason == "" {
+		if s.startOrQueueNarration(brief) {
+			return
+		}
+		reason = "上一轮 AI 叙述仍在生成，本轮仅提供事实数据"
 	}
+	brief.NarrativeStatus = "unavailable"
+	brief.Error = reason
+	s.finishBrief(brief)
+	s.releaseCollection()
+}
+
+func (s *Service) startOrQueueNarration(brief Brief) bool {
+	s.mu.Lock()
+	if s.narrating {
+		// 盘前、盘后等单次巡查保留一个等候位。盘中按时保存快照，避免叙述积压。
+		if brief.Trigger != "scheduled" || brief.Phase == PhaseIntraday || s.pendingNarration != nil {
+			s.mu.Unlock()
+			return false
+		}
+		brief.NarrativeStatus = "queued"
+		s.saveBrief(brief)
+		s.pendingNarration = &brief
+		s.collecting = false
+		s.mu.Unlock()
+		return true
+	}
+	s.narrating = true
+	s.mu.Unlock()
+
+	var previous *Brief
+	if brief.Phase == PhaseIntraday {
+		if prior, ok := s.store.Previous(brief.Phase, brief.SessionDate, brief.ID); ok {
+			previous = &prior
+		}
+	}
+	// 存下事实快照后即可开始下一次定时采集，模型可继续生成本轮叙述。
+	s.saveBrief(brief)
+	s.releaseCollection()
+	s.runNarrations(brief, previous)
+	return true
+}
+
+func (s *Service) runNarrations(brief Brief, previous *Brief) {
+	for {
+		s.narrate(&brief, previous)
+		s.finishBrief(brief)
+
+		s.mu.Lock()
+		if s.pendingNarration == nil {
+			s.narrating = false
+			s.mu.Unlock()
+			return
+		}
+		brief = *s.pendingNarration
+		s.pendingNarration = nil
+		s.mu.Unlock()
+		previous = nil // 等候的任务只来自盘前、盘后等单次巡查。
+		brief.NarrativeStatus = ""
+		s.saveBrief(brief)
+	}
+}
+
+func (s *Service) finishBrief(brief Brief) {
+	brief.Status = "ready"
+	brief.FinishedAt = s.now()
+	s.saveBrief(brief)
+	s.logf("level=info event=cockpit_patrol_done phase=%s trigger=%s narrative=%s sources=%d", brief.Phase, brief.Trigger, brief.NarrativeStatus, len(brief.Facts.Sources))
+}
+
+func (s *Service) saveBrief(brief Brief) {
+	if err := s.store.Put(brief); err != nil {
+		s.logf("level=error event=cockpit_patrol_save_failed id=%s error=%q", brief.ID, err.Error())
+	}
+}
+
+func (s *Service) narrate(brief *Brief, previous *Brief) {
 	prompt := BuildPrompt(brief.Phase, brief.SessionDate, brief.Label, brief.Facts, previous)
 	if brief.Caveat != "" {
 		prompt = "数据时效说明：" + brief.Caveat + "。请在简报开头写明这一点，不得把盘中快照写成收盘结论。\n\n" + prompt
 	}
 
-	if reason := s.narratorUnavailableReason(); reason != "" {
-		brief.NarrativeStatus = "unavailable"
-		brief.Error = reason
-	} else {
-		text, err := s.narrator.Narrate(ctx, prompt)
-		text = strings.TrimSpace(text)
-		if err != nil || text == "" {
-			brief.NarrativeStatus = "failed"
-			if err != nil {
-				brief.Error = "AI 叙述生成失败：" + err.Error()
-			} else {
-				brief.Error = "AI 叙述为空"
-			}
-		} else {
-			brief.NarrativeStatus = "ready"
-			brief.Narrative = text
-			// 上一次巡查的数值同样在提示词中提供，校验时一并纳入，避免把正确环比误报为未核实。
-			factSets := []Facts{brief.Facts}
-			if previous != nil {
-				factSets = append(factSets, previous.Facts)
-			}
-			brief.UnverifiedNumbers = VerifyNarrativeAgainst(text, factSets...)
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), s.narrativeTimeout())
+	defer cancel()
+	text, err := s.narrator.Narrate(ctx, prompt)
+	text = strings.TrimSpace(text)
+	if err != nil {
+		brief.NarrativeStatus = "failed"
+		brief.Error = "AI 叙述生成失败：" + err.Error()
+		return
 	}
-	brief.Status = "ready"
-	brief.FinishedAt = s.now()
-	if err := s.store.Put(brief); err != nil {
-		s.logf("level=error event=cockpit_patrol_save_failed id=%s error=%q", brief.ID, err.Error())
+	if text == "" {
+		brief.NarrativeStatus = "failed"
+		brief.Error = "AI 叙述为空"
+		return
 	}
-	s.logf("level=info event=cockpit_patrol_done phase=%s trigger=%s narrative=%s sources=%d", brief.Phase, brief.Trigger, brief.NarrativeStatus, len(brief.Facts.Sources))
+	brief.NarrativeStatus = "ready"
+	brief.Narrative = text
+	// 上一次巡查的数值也在提示词中提供，核对时一并纳入。
+	factSets := []Facts{brief.Facts}
+	if previous != nil {
+		factSets = append(factSets, previous.Facts)
+	}
+	brief.UnverifiedNumbers = VerifyNarrativeAgainst(text, factSets...)
 }
 
-func (s *Service) release() {
+func (s *Service) releaseCollection() {
 	s.mu.Lock()
-	s.busy = false
+	s.collecting = false
 	s.mu.Unlock()
 }
 
