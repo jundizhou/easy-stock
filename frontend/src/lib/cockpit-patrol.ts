@@ -72,7 +72,7 @@ export type PatrolBrief = {
 	label: string;
 	trigger: 'scheduled' | 'manual' | string;
 	status: 'running' | 'ready' | 'failed' | string;
-	narrative_status: 'ready' | 'unavailable' | 'failed' | '' | string;
+	narrative_status: 'ready' | 'unavailable' | 'failed' | 'queued' | '' | string;
 	caveat?: string;
 	narrative?: string;
 	unverified_numbers?: string[];
@@ -167,6 +167,9 @@ export const narrativeVerifyRule = '校验规则：只核对叙述中的小数�
 
 // 叙述状态必须如实告知用户：没有 AI 时只展示事实，不能假装有结论。
 export function narrativeNotice(brief: PatrolBrief): NarrativeNotice {
+	if (brief.status === 'running' && brief.narrative_status === 'queued') {
+		return { tone: 'muted', text: '已保存事实快照，上一轮结束后生成 AI 叙述' };
+	}
 	if (brief.status === 'running') return { tone: 'muted', text: '巡查进行中，采集完成后生成叙述' };
 	if (brief.status === 'failed') return { tone: 'error', text: brief.error || '巡查失败' };
 	switch (brief.narrative_status) {
@@ -175,7 +178,7 @@ export function narrativeNotice(brief: PatrolBrief): NarrativeNotice {
 				? { tone: 'warn', text: `叙述中有 ${brief.unverified_numbers.length} 个数值未在本次采集数据中找到，请人工核对` }
 				: { tone: 'ok', text: '叙述中的小数与百分数均可在下方采集数据中找到' };
 		case 'unavailable':
-			return { tone: 'muted', text: 'AI 模型未配置，以下仅为采集到的事实，没有生成结论' };
+			return { tone: 'muted', text: brief.error || 'AI 叙述不可用，本轮没有生成结论' };
 		case 'failed':
 			return { tone: 'error', text: brief.error || 'AI 叙述生成失败，以下仅为采集到的事实' };
 		default:

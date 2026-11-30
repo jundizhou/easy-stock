@@ -7,10 +7,19 @@ const brief = (overrides: Partial<PatrolBrief>): PatrolBrief => ({
 });
 
 describe('patrol narrative notice', () => {
-	it('says plainly when AI is not configured instead of implying a conclusion', () => {
+	it('says plainly when AI did not generate a conclusion', () => {
 		const notice = narrativeNotice(brief({ narrative_status: 'unavailable' }));
 		expect(notice.tone).toBe('muted');
 		expect(notice.text).toContain('没有生成结论');
+	});
+
+	it('shows why a scheduled patrol saved facts without a narrative', () => {
+		const reason = '上一轮 AI 叙述仍在生成，本轮仅提供事实数据';
+		expect(narrativeNotice(brief({ narrative_status: 'unavailable', error: reason }))).toEqual({ tone: 'muted', text: reason });
+	});
+
+	it('reports a queued narrative separately from fact collection', () => {
+		expect(narrativeNotice(brief({ status: 'running', narrative_status: 'queued' })).text).toContain('已保存事实快照');
 	});
 
 	it('flags numbers that could not be verified against collected data', () => {

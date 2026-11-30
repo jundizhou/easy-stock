@@ -788,8 +788,8 @@ function CockpitPatrolContent({ config, refreshKey }: Props) {
 							</section>
 						)}
 
-						{!narrative && selected.narrative_status && selected.narrative_status !== 'ready' && (
-							<p className="patrol-empty">{narrativeFallback(selected.narrative_status, selected.error)}</p>
+						{!narrative && (selected.narrative_status === 'failed' || selected.narrative_status === 'running') && (
+							<p className="patrol-empty">{narrativeFallback(selected.narrative_status)}</p>
 						)}
 					</article>
 				)}
@@ -943,10 +943,8 @@ export function NarrativeSnapshot({ snapshot, expanded = true, brief }: { snapsh
 	);
 }
 
-function narrativeFallback(status: string, error?: string): string {
+function narrativeFallback(status: string): string {
 	switch (status) {
-		case 'unavailable':
-			return error || 'AI 不可用，已保存本次巡查采集的事实数据。';
 		case 'failed':
 			return '本次巡查的 AI 叙述生成失败，事实数据仍已保存，可在下方固定模块查看。';
 		case 'running':
