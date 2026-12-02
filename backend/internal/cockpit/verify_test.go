@@ -127,3 +127,47 @@ func TestBriefWithUnverifiedNumberIsFlaggedNotHidden(t *testing.T) {
 		t.Fatalf("flagging failed: %+v", brief)
 	}
 }
+
+func TestVerifyNarrativeMatchesDownPercentAndCurrentTransition(t *testing.T) {
+	current := Facts{Temperature: &Temperature{
+		Value: 27.064783044395412, Up: 1290, Down: 3667, Flat: 120, SampleCount: 5077,
+		UpPercent: 25.40870592869805, DownPercent: 100.0 * 3667 / 5077,
+	}}
+	previous := Facts{Temperature: &Temperature{
+		Value: 40.837405638116024, Up: 2028, Down: 2929, Flat: 120, SampleCount: 5077,
+		UpPercent: 39.097892456174904, DownPercent: 100.0 * 2929 / 5077,
+	}}
+	for _, tc := range []struct {
+		name, narrative string
+		want            []string
+	}{
+		{
+			name:      "correct down percent after current transition",
+			narrative: "**较上次变化**：市场温度从 40.8374 降到 27.0648，下跌占比 72.23%（下跌 3667 家）。",
+		},
+		{
+			name:      "up percent is not a down percent",
+			narrative: "**较上次变化**：市场温度从 40.8374 降到 27.0648，下跌占比 25.4087%（下跌 3667 家）。",
+			want:      []string{"25.4087%"},
+		},
+		{
+			name:      "correct up percent after current transition",
+			narrative: "**较上次变化**：市场温度从 40.8374 降到 27.0648，上涨占比 25.4087%（上涨 1290 家）。",
+		},
+		{
+			name:      "metric from-to comparison keeps both readings",
+			narrative: "**较上次变化**：上涨占比由 39.0979% 降至 25.4087%，下跌占比 72.2277%。",
+		},
+		{
+			name:      "historical metric cannot reuse current reading",
+			narrative: "上次上涨占比 25.4087%，本次上涨占比 25.4087%。",
+			want:      []string{"25.4087%"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := VerifyNarrativeAgainst(tc.narrative, current, previous); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("unverified = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

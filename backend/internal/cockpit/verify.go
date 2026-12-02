@@ -15,7 +15,7 @@ var narrativeNumberPattern = regexp.MustCompile(`[-+]?\d+\.\d+%?`)
 var factNumberPattern = regexp.MustCompile(`-?\d+(?:\.\d+)?(?:e[-+]?\d+)?`)
 var temperatureDegreePattern = regexp.MustCompile(`([-+]?\d+(?:\.\d+)?)\s*[度°]`)
 var temperatureScaleReferencePattern = regexp.MustCompile(`(?:^|[^\d.+-])0\s*[-–—~～至到]\s*(100(?:\.0+)?)\s*[度°]`)
-var temperatureStatPattern = regexp.MustCompile(`(上涨占比|等权涨跌幅|中位涨跌幅)[^\d+\-\n。；;]{0,12}([-+]?\d+(?:\.\d+)?%?)`)
+var temperatureStatPattern = regexp.MustCompile(`(上涨占比|下跌占比|等权涨跌幅|中位涨跌幅)[^\d+\-\n。；;]{0,12}([-+]?\d+(?:\.\d+)?%?)`)
 var temperatureNeutralReferencePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?:^|[，,。；;：:\n（(])\s*(50(?:\.0+)?)\s*[度°]\s*(?:为|是|代表)中性`),
 	regexp.MustCompile(`中性(?:基准|基线|参考线|线|点|值|阈值|水平)?\s*(?:为|是|设为|[:：])\s*(50(?:\.0+)?)\s*[度°]`),
@@ -43,7 +43,7 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 		}
 		addFactNumbers(known, facts)
 	}
-	// 温度与三项统计还要核对所属模块；不能借同值的指数或资金数字通过。
+	// 温度与各项统计还要核对所属模块；不能借同值的指数或资金数字通过。
 	metrics := map[int]string{}
 	positions := map[int][2]int{}
 	for _, match := range narrativeNumberPattern.FindAllStringIndex(narrative, -1) {
@@ -76,6 +76,9 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 		}
 		known := current
 		historical := len(factSets) > 1 && narrativeNumberIsHistorical(narrative, position[0], position[1])
+		if metric, isTemperatureMetric := metrics[position[0]]; isTemperatureMetric && metric != "value" {
+			historical = metricNumberIsHistorical(narrative, position[0])
+		}
 		if historical {
 			known = previous
 		}
@@ -169,13 +172,14 @@ func narrativeNumberIsHistorical(text string, start, end int) bool {
 	if strings.Contains(text[lineStart:lineEnd], "数据缺口") {
 		return false
 	}
-	prefix := text[lineStart:start]
+	linePrefix := text[lineStart:start]
+	prefix := linePrefix
 	if offset := strings.LastIndexAny(prefix, "，,；;"); offset >= 0 {
 		_, width := utf8.DecodeRuneInString(prefix[offset:])
 		prefix = prefix[offset+width:]
 	}
 	history := lastNarrativeMarker(prefix, []string{"上次", "上一次", "上一轮", "此前", "之前", "历史"})
-	current := lastNarrativeMarker(prefix, []string{"本次", "当前", "目前", "现在", "本轮", "沿用", "现使用", "升至", "降至", "增至", "回落至", "变为", "转为"})
+	current := lastNarrativeMarker(prefix, []string{"本次", "当前", "目前", "现在", "本轮", "沿用", "现使用", "升至", "降至", "增至", "回落至", "变为", "转为", "降到", "升到", "涨到", "跌到"})
 	trimmed := strings.TrimSpace(prefix)
 	if strings.HasSuffix(trimmed, "由") || strings.HasSuffix(trimmed, "从") {
 		return true
@@ -187,7 +191,30 @@ func narrativeNumberIsHistorical(text string, start, end int) bool {
 	if history >= 0 {
 		return true
 	}
-	return strings.Contains(text[lineStart:start], "较上次变化") || previousQualifierPattern.MatchString(text[end:lineEnd])
+	return strings.Contains(linePrefix, "较上次变化") || previousQualifierPattern.MatchString(text[end:lineEnd])
+}
+
+// metricNumberIsHistorical keeps a labelled temperature statistic tied to the
+// clause it appears in. Unlike a generic value, a statistic after a current
+// transition ("从 40 降到 27，下跌占比 72%") is current; only an explicit
+// "上次/此前" in the same clause makes it historical.
+func metricNumberIsHistorical(text string, start int) bool {
+	lineStart := strings.LastIndexAny(text[:start], "\n。！？") + 1
+	for lineStart < start && !utf8.RuneStart(text[lineStart]) {
+		lineStart++
+	}
+	prefix := text[lineStart:start]
+	if offset := strings.LastIndexAny(prefix, "，,；;"); offset >= 0 {
+		_, width := utf8.DecodeRuneInString(prefix[offset:])
+		prefix = prefix[offset+width:]
+	}
+	trimmed := strings.TrimSpace(prefix)
+	if strings.HasSuffix(trimmed, "由") || strings.HasSuffix(trimmed, "从") {
+		return true
+	}
+	history := lastNarrativeMarker(prefix, []string{"上次", "上一次", "上一轮", "此前", "之前", "历史"})
+	current := lastNarrativeMarker(prefix, []string{"本次", "当前", "目前", "现在", "本轮", "沿用", "现使用"})
+	return history >= 0 && current < 0
 }
 
 func lastNarrativeMarker(text string, markers []string) int {
@@ -208,6 +235,8 @@ func temperatureNumberMatches(temperature *Temperature, metric string, value flo
 	switch metric {
 	case "上涨占比":
 		expected = temperature.UpPercent
+	case "下跌占比":
+		expected = temperature.DownPercent
 	case "等权涨跌幅":
 		expected = temperature.MeanChangePercent
 	case "中位涨跌幅":

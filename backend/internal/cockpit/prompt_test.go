@@ -213,3 +213,14 @@ func TestBuildPromptKeepsPreviousTemperatureOutOfCurrentCache(t *testing.T) {
 		t.Fatal("genuine cache must use the current payload and original fetch time")
 	}
 }
+
+func TestPromptDistinguishesUpAndDownPercent(t *testing.T) {
+	facts := Facts{Temperature: &Temperature{
+		Value: 27.064783044395412, Up: 1290, Down: 3667, Flat: 120, SampleCount: 5077,
+		UpPercent: 25.40870592869805, DownPercent: 72.22769351900728,
+	}}
+	prompt := BuildPrompt(PhaseIntraday, "2026-12-01", "盘中巡查", facts, nil)
+	if !strings.Contains(prompt, `"down_percent"`) || !strings.Contains(prompt, "下跌占比只取 down_percent") {
+		t.Fatal("prompt must distinguish up_percent from down_percent")
+	}
+}

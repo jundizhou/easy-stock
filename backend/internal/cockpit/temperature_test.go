@@ -57,6 +57,9 @@ func TestTemperatureBreadthAndBoundedOutliers(t *testing.T) {
 	if before.Value >= 10 || before.Up != 100 || before.Down != 4900 || before.MedianChangePercent != -1 {
 		t.Fatalf("a small strong group must not hide broad losses: %+v", before)
 	}
+	if math.Abs(before.UpPercent-2) > 1e-9 || math.Abs(before.DownPercent-98) > 1e-9 {
+		t.Fatalf("breadth percentages = up %.6f down %.6f, want 2/98", before.UpPercent, before.DownPercent)
+	}
 	after := summarizeTemperature(append(returns, 1000))
 	if math.Abs(after.Value-before.Value) > 100/float64(len(returns)+1) {
 		t.Fatal("one extreme stock dominates the average")
@@ -87,7 +90,7 @@ func TestTemperatureUsesPricesAndPreservesRealZero(t *testing.T) {
 		t.Fatalf("unchanged sample: %+v, %v", result, err)
 	}
 	data, err := json.Marshal(Facts{Temperature: result})
-	if err != nil || !strings.Contains(string(data), `"temperature":`) || !strings.Contains(string(data), `"up_percent":0`) {
+	if err != nil || !strings.Contains(string(data), `"temperature":`) || !strings.Contains(string(data), `"up_percent":0`) || !strings.Contains(string(data), `"down_percent":0`) {
 		t.Fatalf("real zero fields omitted: %s, %v", data, err)
 	}
 }
