@@ -25,6 +25,7 @@ type Temperature struct {
 	Down                int     `json:"down"`
 	Flat                int     `json:"flat"`
 	UpPercent           float64 `json:"up_percent"`
+	DownPercent         float64 `json:"down_percent"`
 	MeanChangePercent   float64 `json:"mean_change_percent"`
 	MedianChangePercent float64 `json:"median_change_percent"`
 	TradeDate           string  `json:"trade_date"`
@@ -131,6 +132,7 @@ func summarizeTemperature(returns []float64) *Temperature {
 	}
 	result.Value = math.Max(0, math.Min(100, result.Value))
 	result.UpPercent = 100 * float64(result.Up) / float64(result.SampleCount)
+	result.DownPercent = 100 * float64(result.Down) / float64(result.SampleCount)
 	sorted := append([]float64(nil), returns...)
 	sort.Float64s(sorted)
 	middle := len(sorted) / 2

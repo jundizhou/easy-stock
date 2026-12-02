@@ -15,13 +15,21 @@ var narrativeNumberPattern = regexp.MustCompile(`[-+]?\d+\.\d+%?`)
 var factNumberPattern = regexp.MustCompile(`-?\d+(?:\.\d+)?(?:e[-+]?\d+)?`)
 var temperatureDegreePattern = regexp.MustCompile(`([-+]?\d+(?:\.\d+)?)\s*[度°]`)
 var temperatureScaleReferencePattern = regexp.MustCompile(`(?:^|[^\d.+-])0\s*[-–—~～至到]\s*(100(?:\.0+)?)\s*[度°]`)
-var temperatureStatPattern = regexp.MustCompile(`(上涨占比|等权涨跌幅|中位涨跌幅)[^\d+\-\n。；;]{0,12}([-+]?\d+(?:\.\d+)?%?)`)
+
+const statReading = `([-+]?\d+(?:\.\d+)?%?)`
+const previousQualifier = `[（(][^（）()\n。；;]*(?:对比上次|上次巡查|上一轮巡查)[^（）()\n。；;]*[）)]`
+
+var temperatureStatPattern = regexp.MustCompile(`(上涨占比|下跌占比|等权涨跌幅|中位涨跌幅)[^\d+\-\n。；;]{0,12}` + statReading)
+var temperatureStatEndpointPattern = regexp.MustCompile(`^[ \t]*(?:` + previousQualifier + `[ \t]*)?` +
+	`(?:升至|降至|增至|跌至|涨至|回落至|变为|转为|降到|升到|涨到|跌到|至|到)[ \t]*` + statReading)
 var temperatureNeutralReferencePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?:^|[，,。；;：:\n（(])\s*(50(?:\.0+)?)\s*[度°]\s*(?:为|是|代表)中性`),
 	regexp.MustCompile(`中性(?:基准|基线|参考线|线|点|值|阈值|水平)?\s*(?:为|是|设为|[:：])\s*(50(?:\.0+)?)\s*[度°]`),
 	regexp.MustCompile(`(?:若|如果|假如|一旦)[^。！？\n；;]{0,100}?(?:回落至|降至|跌至|低于|高于|跌破|升至|突破)\s*(50(?:\.0+)?)\s*[度°]\s*中性`),
 }
-var previousQualifierPattern = regexp.MustCompile(`[（(][^（）()\n。；;]*(?:对比上次|上次巡查|上一轮巡查)[^（）()\n。；;]*[）)]`)
+
+var previousQualifierPattern = regexp.MustCompile(previousQualifier)
+var adjacentPreviousQualifierPattern = regexp.MustCompile(`^[ \t]*` + previousQualifier)
 
 // VerifyNarrative 找出叙述中出现、但在本次采集的事实 JSON 里找不到的数值。
 // 返回值非空时，界面必须提示这些数字需要人工核对，不能当作已验证的结论。
@@ -43,19 +51,33 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 		}
 		addFactNumbers(known, facts)
 	}
-	// 温度与三项统计还要核对所属模块；不能借同值的指数或资金数字通过。
-	metrics := map[int]string{}
+	// 温度与各项统计还要核对所属模块；不能借同值的指数或资金数字通过。
+	type temperatureMetric struct {
+		name       string
+		historical bool
+	}
+	metrics := map[int]temperatureMetric{}
 	positions := map[int][2]int{}
 	for _, match := range narrativeNumberPattern.FindAllStringIndex(narrative, -1) {
 		positions[match[0]] = [2]int{match[0], match[1]}
 	}
 	for _, match := range temperatureDegreePattern.FindAllStringSubmatchIndex(narrative, -1) {
 		positions[match[2]] = [2]int{match[2], match[3]}
-		metrics[match[2]] = "value"
+		metrics[match[2]] = temperatureMetric{
+			name:       "value",
+			historical: len(factSets) > 1 && narrativeNumberIsHistorical(narrative, match[2], match[3]),
+		}
 	}
 	for _, match := range temperatureStatPattern.FindAllStringSubmatchIndex(narrative, -1) {
 		positions[match[4]] = [2]int{match[4], match[5]}
-		metrics[match[4]] = narrative[match[2]:match[3]]
+		name := narrative[match[2]:match[3]]
+		metrics[match[4]] = temperatureMetric{name: name, historical: metricNumberIsHistorical(narrative, match[4], match[5])}
+		if endpoint := temperatureStatEndpointPattern.FindStringSubmatchIndex(narrative[match[5]:]); endpoint != nil {
+			// “上涨占比从 A 升至 B”的终值仍须核对本次上涨占比。
+			start, end := match[5]+endpoint[2], match[5]+endpoint[3]
+			positions[start] = [2]int{start, end}
+			metrics[start] = temperatureMetric{name: name}
+		}
 	}
 	ordered := make([][2]int, 0, len(positions))
 	for _, position := range positions {
@@ -66,7 +88,7 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 	seen := map[string]bool{}
 	references := temperatureReferencePositions(narrative)
 	for _, position := range ordered {
-		if metrics[position[0]] == "value" && references[position[0]] {
+		if metrics[position[0]].name == "value" && references[position[0]] {
 			continue
 		}
 		token := narrative[position[0]:position[1]]
@@ -74,19 +96,20 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 		if err != nil {
 			continue
 		}
-		known := current
-		historical := len(factSets) > 1 && narrativeNumberIsHistorical(narrative, position[0], position[1])
-		if historical {
-			known = previous
-		}
-		valid := known[roundKey(math.Abs(value))]
+		valid := false
 		if metric, ok := metrics[position[0]]; ok {
-			valid = false
 			for i, facts := range factSets {
-				if (i > 0) == historical && temperatureNumberMatches(facts.Temperature, metric, value) {
+				if (i > 0) == metric.historical && temperatureNumberMatches(facts.Temperature, metric.name, value) {
 					valid = true
+					break
 				}
 			}
+		} else {
+			known := current
+			if len(factSets) > 1 && narrativeNumberIsHistorical(narrative, position[0], position[1]) {
+				known = previous
+			}
+			valid = known[roundKey(math.Abs(value))]
 		}
 		if !valid && !seen[token] {
 			unverified = append(unverified, token)
@@ -169,13 +192,14 @@ func narrativeNumberIsHistorical(text string, start, end int) bool {
 	if strings.Contains(text[lineStart:lineEnd], "数据缺口") {
 		return false
 	}
-	prefix := text[lineStart:start]
+	linePrefix := text[lineStart:start]
+	prefix := linePrefix
 	if offset := strings.LastIndexAny(prefix, "，,；;"); offset >= 0 {
 		_, width := utf8.DecodeRuneInString(prefix[offset:])
 		prefix = prefix[offset+width:]
 	}
 	history := lastNarrativeMarker(prefix, []string{"上次", "上一次", "上一轮", "此前", "之前", "历史"})
-	current := lastNarrativeMarker(prefix, []string{"本次", "当前", "目前", "现在", "本轮", "沿用", "现使用", "升至", "降至", "增至", "回落至", "变为", "转为"})
+	current := lastNarrativeMarker(prefix, []string{"本次", "当前", "目前", "现在", "本轮", "沿用", "现使用", "升至", "降至", "增至", "回落至", "变为", "转为", "降到", "升到", "涨到", "跌到"})
 	trimmed := strings.TrimSpace(prefix)
 	if strings.HasSuffix(trimmed, "由") || strings.HasSuffix(trimmed, "从") {
 		return true
@@ -187,7 +211,30 @@ func narrativeNumberIsHistorical(text string, start, end int) bool {
 	if history >= 0 {
 		return true
 	}
-	return strings.Contains(text[lineStart:start], "较上次变化") || previousQualifierPattern.MatchString(text[end:lineEnd])
+	return strings.Contains(linePrefix, "较上次变化") || previousQualifierPattern.MatchString(text[end:lineEnd])
+}
+
+// 带标签的统计按所在分句或紧跟读数的历史注释判断归属。
+func metricNumberIsHistorical(text string, start, end int) bool {
+	lineStart := strings.LastIndexAny(text[:start], "\n。！？") + 1
+	for lineStart < start && !utf8.RuneStart(text[lineStart]) {
+		lineStart++
+	}
+	prefix := text[lineStart:start]
+	if strings.Contains(prefix, "数据缺口") {
+		return false
+	}
+	if offset := strings.LastIndexAny(prefix, "，,；;"); offset >= 0 {
+		_, width := utf8.DecodeRuneInString(prefix[offset:])
+		prefix = prefix[offset+width:]
+	}
+	trimmed := strings.TrimSpace(prefix)
+	if strings.HasSuffix(trimmed, "由") || strings.HasSuffix(trimmed, "从") {
+		return true
+	}
+	history := lastNarrativeMarker(prefix, []string{"上次", "上一次", "上一轮", "此前", "之前", "历史"})
+	current := lastNarrativeMarker(prefix, []string{"本次", "当前", "目前", "现在", "本轮", "沿用", "现使用"})
+	return current < 0 && (history >= 0 || adjacentPreviousQualifierPattern.MatchString(text[end:]))
 }
 
 func lastNarrativeMarker(text string, markers []string) int {
@@ -208,6 +255,8 @@ func temperatureNumberMatches(temperature *Temperature, metric string, value flo
 	switch metric {
 	case "上涨占比":
 		expected = temperature.UpPercent
+	case "下跌占比":
+		expected = temperature.DownPercent
 	case "等权涨跌幅":
 		expected = temperature.MeanChangePercent
 	case "中位涨跌幅":
