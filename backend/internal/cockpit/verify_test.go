@@ -163,6 +163,34 @@ func TestVerifyNarrativeMatchesDownPercentAndCurrentTransition(t *testing.T) {
 			narrative: "上次上涨占比 25.4087%，本次上涨占比 25.4087%。",
 			want:      []string{"25.4087%"},
 		},
+		{
+			name:      "trailing qualifier identifies a previous reading",
+			narrative: "上涨占比 39.0979%（上次巡查）。",
+		},
+		{
+			name:      "trailing qualifier only applies to the adjacent reading",
+			narrative: "上涨占比 25.4087%，上涨占比 39.0979%（上次巡查）。",
+		},
+		{
+			name:      "a data gap cannot be verified by a trailing historical qualifier",
+			narrative: "**数据缺口**：上涨占比 39.0979%（上次巡查）。",
+			want:      []string{"39.0979%"},
+		},
+		{
+			name:      "comparison endpoint cannot borrow current down percent",
+			narrative: "上涨占比从 39.0979% 升至 72.2277%。",
+			want:      []string{"72.2277%"},
+		},
+		{
+			name:      "comparison keeps its metric after a qualified starting value",
+			narrative: "上涨占比从 39.0979%（上次巡查）升至 72.2277%。",
+			want:      []string{"72.2277%"},
+		},
+		{
+			name:      "comparison endpoint cannot borrow previous up percent",
+			narrative: "上涨占比从 39.0979% 降到 39.0979%。",
+			want:      []string{"39.0979%"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := VerifyNarrativeAgainst(tc.narrative, current, previous); !reflect.DeepEqual(got, tc.want) {
