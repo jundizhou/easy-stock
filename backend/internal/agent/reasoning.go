@@ -319,7 +319,10 @@ func (r *HermesRuntime) SyncModelCapabilities(baseURL, mode string, models map[s
 func (r *HermesRuntime) reasoningCapability(cfg appsettings.LLM) ReasoningCapability {
 	if entry, ok := r.readCapabilityCache()[capabilityKey(cfg.BaseURL, cfg.APIMode)]; ok {
 		if c, ok := entry.Models[cfg.Model]; ok && entry.BridgeVersion == reasoningCapabilityVersion && time.Since(entry.Updated) < 30*24*time.Hour {
-			return c
+			// Re-resolve an old unknown result when a new built-in rule covers this endpoint.
+			if c.Source != "unknown" || OfficialReasoningCapability(cfg).Source == "unknown" {
+				return c
+			}
 		}
 	}
 	key := capabilityKey(cfg.BaseURL, cfg.APIMode) + "|" + cfg.Model

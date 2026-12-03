@@ -29,6 +29,8 @@ func TestProviderReasoningMatrix(t *testing.T) {
 			{"kimi-k2.6", "https://api.moonshot.cn/v1", "chat_completions", "none,enabled", "enabled", nil},
 			{"MiniMax-M3.1-Flash", "https://api.minimaxi.com/v1", "responses", "low,medium,high,xhigh,max", "max", nil},
 			{"MiniMax-M3.1-Flash", "https://api.minimax.io/v1", "chat_completions", "low,medium,high,xhigh,max", "max", nil},
+			{"MiniMax-M3.1-Flash-Preview", "https://api.minimaxi.com/v1", "responses", "low,medium,high,xhigh,max", "max", nil},
+			{"MiniMax-M3.1-Flash-Preview", "https://api.minimax.io/v1", "chat_completions", "low,medium,high,xhigh,max", "max", nil},
 			{"MiniMax-M3", "https://api.minimaxi.com/v1", "responses", "none,enabled", "none", nil},
 			{"MiniMax-M3", "https://api.minimaxi.com/v1", "chat_completions", "none,enabled", "enabled", nil},
 			{"MiniMax-M2.7", "https://api.minimaxi.com/v1", "responses", "default", "default", nil},

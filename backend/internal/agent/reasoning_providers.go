@@ -55,7 +55,7 @@ func providerReasoningCapability(host, path, model, mode string) (ReasoningCapab
 			wire, source = "minimax", "https://platform.minimax.io/docs/api-reference/text-openai-api"
 		}
 		switch model {
-		case "minimax-m3.1-flash":
+		case "minimax-m3.1-flash", "minimax-m3.1-flash-preview":
 			return makeCap(source, "支持低、中、高、极高、最大，默认最大；不能关闭思考。", "max", "low", "medium", "high", "xhigh", "max")
 		case "minimax-m3":
 			fallback := "enabled"

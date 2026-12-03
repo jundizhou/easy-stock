@@ -217,6 +217,35 @@ func TestDiscoveredCapabilitiesPersistAndStayRouteScoped(t *testing.T) {
 	}
 }
 
+func TestMiniMaxFlashCapabilityAfterUpgrade(t *testing.T) {
+	home := t.TempDir()
+	cfg := appsettings.LLM{Model: "MiniMax-M3.1-Flash", BaseURL: "https://api.minimaxi.com/v1", APIMode: "chat_completions"}
+	r := NewHermesRuntime(HermesConfig{Home: home})
+	unknown := OfficialReasoningCapability(appsettings.LLM{})
+	if err := r.SyncModelCapabilities(cfg.BaseURL, cfg.APIMode, map[string]ReasoningCapability{cfg.Model: unknown}); err != nil {
+		t.Fatal(err)
+	}
+	r = NewHermesRuntime(HermesConfig{Home: home})
+	if err := r.SyncLLM(cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := r.AgentSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ReasoningEffort != "max" || !settings.Reasoning.Allows("low") {
+		t.Fatalf("cached unknown masked the built-in capability: %+v", settings.Reasoning)
+	}
+
+	declared := reasoningCapability("model_api", "minimax", "", "high", "low", "high")
+	if err := r.SyncModelCapabilities(cfg.BaseURL, cfg.APIMode, map[string]ReasoningCapability{cfg.Model: declared}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.reasoningCapability(cfg); got.Source != "model_api" || got.Allows("max") {
+		t.Fatalf("built-in capability overrode model metadata: %+v", got)
+	}
+}
+
 // Opt in with the bundled Python to verify the Go -> Hermes catalog boundary.
 func TestBundledReasoningBridge(t *testing.T) {
 	python := os.Getenv("HERMES_TEST_PYTHON")
