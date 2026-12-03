@@ -194,7 +194,7 @@ func TestCodexNativeProviderReasoningEfforts(t *testing.T) {
 		{"glm-5.3-flash", "https://open.bigmodel.cn/api/v1"},
 		{"deepseek-flash", "https://api.deepseek.com"},
 		{"kimi-k3", "https://api.moonshot.cn/v1"},
-		{"MiniMax-M3.1-Flash-Preview", "https://api.minimaxi.com/v1"},
+		{"MiniMax-M3.1-Flash", "https://api.minimaxi.com/v1"},
 		{"MiniMax-M3", "https://api.minimaxi.com/v1"},
 		{"qwen3.8-max", "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"},
 		{"gpt-6.1-sol", "https://api.openai.com/v1"},
