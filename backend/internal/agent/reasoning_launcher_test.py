@@ -70,7 +70,7 @@ class NativeReasoningTests(unittest.TestCase):
 
     def test_minimax_chat_controls_cn_and_global(self):
         for host in ['api.minimaxi.com', 'api.minimax.io']:
-            self.configure('MiniMax-M3.1-Flash-Preview', 'https://' + host + '/v1', values=['low','medium','high','xhigh','max'], wire='minimax')
+            self.configure('MiniMax-M3.1-Flash', 'https://' + host + '/v1', values=['low','medium','high','xhigh','max'], wire='minimax')
             for value in ['low','medium','high','xhigh','max']:
                 body = self.request(value)
                 self.assertEqual(body['reasoning_effort'], value)
@@ -91,7 +91,7 @@ class NativeReasoningTests(unittest.TestCase):
         for model, host, values in [
             ('deepseek-flash','api.deepseek.com',['none','low','high','max']),
             ('kimi-k3','api.moonshot.cn',['low','high','max']),
-            ('MiniMax-M3.1-Flash-Preview','api.minimaxi.com',['low','medium','high','xhigh','max']),
+            ('MiniMax-M3.1-Flash','api.minimaxi.com',['low','medium','high','xhigh','max']),
             ('qwen3.8-max','workspace.cn-beijing.maas.aliyuncs.com',['none','low','medium','xhigh']),
             ('gpt-6.1-sol','api.openai.com',['low','medium','high','xhigh','max']),
             ('vendor-model','custom.example',['low','high']),
