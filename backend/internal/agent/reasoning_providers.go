@@ -49,13 +49,13 @@ func providerReasoningCapability(host, path, model, mode string) (ReasoningCapab
 			return makeCap("https://platform.kimi.com/docs/guide/use-thinking-models", "此模型提供思考开关；独立推理强度档位适用于 Kimi K3。", "enabled", "none", "enabled")
 		}
 	}
-	if (host == "api.minimaxi.com" || host == "api.minimax.io") && path == "/v1" && (chat || responses) {
+	if (host == "api.minimaxi.com" || host == "api.minimax.cn" || host == "api.minimax.io") && path == "/v1" && (chat || responses) {
 		source := "https://platform.minimax.io/docs/api-reference/responses-create"
 		if chat {
 			wire, source = "minimax", "https://platform.minimax.io/docs/api-reference/text-openai-api"
 		}
 		switch model {
-		case "minimax-m3.1-flash", "minimax-m3.1-flash-preview":
+		case "minimax-m4", "minimax-m3.1-flash", "minimax-m3.1-flash-preview":
 			return makeCap(source, "支持低、中、高、极高、最大，默认最大；不能关闭思考。", "max", "low", "medium", "high", "xhigh", "max")
 		case "minimax-m3":
 			fallback := "enabled"
