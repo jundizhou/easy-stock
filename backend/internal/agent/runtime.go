@@ -1327,7 +1327,7 @@ func defaultModel(provider string) string {
 	case "siliconflow":
 		return ""
 	case "anthropic":
-		return "claude-3-5-haiku-latest"
+		return "claude-haiku-5-5"
 	case "custom":
 		return ""
 	default:

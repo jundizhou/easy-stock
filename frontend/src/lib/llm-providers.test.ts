@@ -13,7 +13,7 @@ describe('LLM provider definitions', () => {
 		expect(llmProviderDefinition('zhipu')).toMatchObject({ baseURL: 'https://open.bigmodel.cn/api/v1', defaultModel: 'glm-5.3-flash', apiMode: 'codex_responses' });
 		expect(llmProviderDefinition('openai')).toMatchObject({ baseURL: 'https://api.openai.com/v1', defaultModel: 'gpt-6-luna', apiMode: 'codex_responses' });
 		expect(llmProviderDefinition('custom').apiMode).toBe('codex_responses');
-		expect(llmProviderDefinition('anthropic').apiMode).toBe('anthropic_messages');
+		expect(llmProviderDefinition('anthropic')).toMatchObject({ baseURL: 'https://api.anthropic.com', defaultModel: 'claude-haiku-5-5', apiMode: 'anthropic_messages' });
 		expect(llmProviderDefaultModel('deepseek')).toBe('deepseek-v4-pro');
 	});
 

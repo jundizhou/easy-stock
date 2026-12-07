@@ -386,6 +386,28 @@ func TestOpenAIFallbackUsesGPT6LunaOnResponses(t *testing.T) {
 	}
 }
 
+func TestAnthropicFallbackUsesClaudeHaiku55(t *testing.T) {
+	if got := defaultModel("anthropic"); got != "claude-haiku-5-5" {
+		t.Fatalf("Anthropic default model = %q", got)
+	}
+	tests := []struct {
+		name      string
+		cfg       appsettings.LLM
+		wantModel string
+	}{
+		{name: "blank model", cfg: appsettings.LLM{Provider: "anthropic"}, wantModel: "claude-haiku-5-5"},
+		{name: "named model is kept", cfg: appsettings.LLM{Provider: "anthropic", Model: "claude-sonnet-4-6"}, wantModel: "claude-sonnet-4-6"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := normalizeLLM(tt.cfg)
+			if got.Provider != "anthropic" || got.Model != tt.wantModel || got.APIMode != "anthropic_messages" || got.BaseURL != "https://api.anthropic.com" {
+				t.Fatalf("normalizeLLM(%+v) = %+v, want model %q", tt.cfg, got, tt.wantModel)
+			}
+		})
+	}
+}
+
 func TestHermesFailureIncludesRuntimeDetailAndRedactsSecrets(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
