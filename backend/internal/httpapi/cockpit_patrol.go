@@ -115,10 +115,24 @@ func (n cockpitNarrator) Narrate(ctx context.Context, prompt string) (string, er
 		gateway = n.usage
 	}
 	result, err := agent.PromptUsingOptions(agent.WithUsageModule(ctx, "cockpit-patrol"), gateway, prompt, agent.PromptOptions{Sandbox: true, DisableTools: true})
-	if err != nil {
+	if err == nil {
+		return result.Content, nil
+	}
+	// 网关清理进程或记账时巡查也可能到期。模型首包/空闲超时本身也会解包为 DeadlineExceeded。
+	var modelTimeout *agent.PromptTimeoutError
+	if ctx.Err() != context.DeadlineExceeded || !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &modelTimeout) {
 		return "", err
 	}
-	return result.Content, nil
+	progress := result.Progress
+	if progress == (agent.PromptProgress{}) {
+		return "", err
+	}
+	return "", &cockpit.NarrativeDeadlineError{
+		ReasoningBytes: progress.ReasoningBytes,
+		TextBytes:      progress.TextBytes,
+		RetryCount:     progress.RetryCount,
+		Err:            err,
+	}
 }
 
 func (s *Server) newCockpitPatrolService(settingsPath string, logger *log.Logger) *cockpit.Service {

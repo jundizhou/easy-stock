@@ -26,6 +26,18 @@ type Narrator interface {
 	Narrate(ctx context.Context, prompt string) (string, error)
 }
 
+// NarrativeDeadlineError 记录巡查时限到期时观测到的模型输出字节数和重试提示数。
+type NarrativeDeadlineError struct {
+	ReasoningBytes int
+	TextBytes      int
+	RetryCount     int
+	Err            error
+}
+
+func (e *NarrativeDeadlineError) Error() string { return e.Err.Error() }
+
+func (e *NarrativeDeadlineError) Unwrap() error { return e.Err }
+
 type Status struct {
 	IntervalMinutes   int        `json:"interval_minutes"`
 	AutoPatrolEnabled bool       `json:"auto_patrol_enabled"`
@@ -280,13 +292,14 @@ func (s *Service) narrate(brief *Brief, previous *Brief) {
 		prompt = "数据时效说明：" + brief.Caveat + "。请在简报开头写明这一点，不得把盘中快照写成收盘结论。\n\n" + prompt
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.narrativeTimeout())
+	timeout := s.narrativeTimeout()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	text, err := s.narrator.Narrate(ctx, prompt)
 	text = strings.TrimSpace(text)
 	if err != nil {
 		brief.NarrativeStatus = "failed"
-		brief.Error = "AI 叙述生成失败：" + err.Error()
+		brief.Error = narrativeFailureMessage(timeout, err)
 		return
 	}
 	if text == "" {
@@ -302,6 +315,46 @@ func (s *Service) narrate(brief *Brief, previous *Brief) {
 		factSets = append(factSets, previous.Facts)
 	}
 	brief.UnverifiedNumbers = VerifyNarrativeAgainst(text, factSets...)
+}
+
+// narrativeFailureMessage 在不改变其它错误文案的前提下，把巡查自身时限耗尽
+// 与模型/运行时错误区分开，并说明模型在超时前已产出到哪一步。
+func narrativeFailureMessage(timeout time.Duration, err error) string {
+	var deadline *NarrativeDeadlineError
+	if !errors.As(err, &deadline) {
+		return "AI 叙述生成失败：" + err.Error()
+	}
+	var progress string
+	hint := "可在设置中调高模型响应等待时间后重试"
+	if timeout >= appsettings.MaxLLMResponseTimeoutSeconds*time.Second+narrativeTimeoutMargin {
+		hint = "模型响应等待时间已达到设置上限"
+	}
+	switch {
+	case deadline.TextBytes > 0:
+		progress = fmt.Sprintf("模型只输出了部分正文（正文 %d 字节、思考 %d 字节），尚未完成", deadline.TextBytes, deadline.ReasoningBytes)
+	case deadline.ReasoningBytes > 0:
+		progress = fmt.Sprintf("模型已输出思考内容（%d 字节）但尚未返回正文", deadline.ReasoningBytes)
+	default:
+		progress = "未收到模型输出"
+		hint = "请检查模型服务或网关是否可用"
+	}
+	if deadline.RetryCount > 0 {
+		progress += fmt.Sprintf("，收到 %d 条重试提示", deadline.RetryCount)
+	}
+	return fmt.Sprintf("AI 叙述未完成：巡查已达到 %s时限，%s。%s", formatNarrativeTimeout(timeout), progress, hint)
+}
+
+func formatNarrativeTimeout(timeout time.Duration) string {
+	timeout = timeout.Round(time.Second)
+	if timeout < time.Minute {
+		return fmt.Sprintf("%d 秒", int(timeout/time.Second))
+	}
+	minutes := int(timeout / time.Minute)
+	seconds := int(timeout % time.Minute / time.Second)
+	if seconds == 0 {
+		return fmt.Sprintf("%d 分钟", minutes)
+	}
+	return fmt.Sprintf("%d 分 %d 秒", minutes, seconds)
 }
 
 func (s *Service) releaseCollection() {
