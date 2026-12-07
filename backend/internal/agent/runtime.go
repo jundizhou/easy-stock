@@ -1025,14 +1025,20 @@ func normalizeLLM(cfg appsettings.LLM) appsettings.LLM {
 		baseURL = defaultBaseURL(provider)
 	}
 	model := strings.TrimSpace(cfg.Model)
-	if model == "" {
+	defaultedModel := model == ""
+	if defaultedModel {
 		model = defaultModel(provider)
 	}
 	apiMode := strings.TrimSpace(cfg.APIMode)
 	if apiMode == "" {
-		if provider == "anthropic" {
+		switch {
+		case provider == "anthropic":
 			apiMode = "anthropic_messages"
-		} else {
+		case provider == "openai" && defaultedModel:
+			// Same pairing as the OpenAI preset in settings: gpt-6-luna rejects function
+			// tools on Chat Completions unless reasoning_effort is none.
+			apiMode = "codex_responses"
+		default:
 			apiMode = "chat_completions"
 		}
 	}
@@ -1325,7 +1331,7 @@ func defaultModel(provider string) string {
 	case "custom":
 		return ""
 	default:
-		return "gpt-4o-mini"
+		return "gpt-6-luna"
 	}
 }
 

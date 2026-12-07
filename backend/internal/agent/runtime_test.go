@@ -359,6 +359,33 @@ func TestChineseLLMProviderDefaults(t *testing.T) {
 	}
 }
 
+func TestOpenAIFallbackUsesGPT6LunaOnResponses(t *testing.T) {
+	if got := defaultModel("openai"); got != "gpt-6-luna" {
+		t.Fatalf("OpenAI default model = %q", got)
+	}
+	tests := []struct {
+		name      string
+		cfg       appsettings.LLM
+		wantModel string
+		wantMode  string
+	}{
+		{name: "blank provider, model and API mode", cfg: appsettings.LLM{}, wantModel: "gpt-6-luna", wantMode: "codex_responses"},
+		{name: "OpenAI with blank model and API mode", cfg: appsettings.LLM{Provider: "openai"}, wantModel: "gpt-6-luna", wantMode: "codex_responses"},
+		{name: "provider name is trimmed and lowercased", cfg: appsettings.LLM{Provider: " OpenAI "}, wantModel: "gpt-6-luna", wantMode: "codex_responses"},
+		{name: "explicit API mode is honored", cfg: appsettings.LLM{Provider: "openai", APIMode: "chat_completions"}, wantModel: "gpt-6-luna", wantMode: "chat_completions"},
+		{name: "named model keeps the current mode selection", cfg: appsettings.LLM{Provider: "openai", Model: "gpt-4o-mini"}, wantModel: "gpt-4o-mini", wantMode: "chat_completions"},
+		{name: "named model with explicit API mode", cfg: appsettings.LLM{Provider: "openai", Model: "gpt-4o-mini", APIMode: "codex_responses"}, wantModel: "gpt-4o-mini", wantMode: "codex_responses"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := normalizeLLM(tt.cfg)
+			if got.Provider != "openai" || got.Model != tt.wantModel || got.APIMode != tt.wantMode {
+				t.Fatalf("normalizeLLM(%+v) = %+v, want model %q and API mode %q", tt.cfg, got, tt.wantModel, tt.wantMode)
+			}
+		})
+	}
+}
+
 func TestHermesFailureIncludesRuntimeDetailAndRedactsSecrets(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
