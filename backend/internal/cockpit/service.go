@@ -26,8 +26,7 @@ type Narrator interface {
 	Narrate(ctx context.Context, prompt string) (string, error)
 }
 
-// NarrativeDeadlineError 表示巡查自身时限已到，但模型只产出了思考内容或部分正文。
-// 只保留字节数等诊断信息，不把模型正文写进错误。
+// NarrativeDeadlineError 记录巡查时限到期时观测到的模型输出字节数和重试提示数。
 type NarrativeDeadlineError struct {
 	ReasoningBytes int
 	TextBytes      int
@@ -325,15 +324,24 @@ func narrativeFailureMessage(timeout time.Duration, err error) string {
 	if !errors.As(err, &deadline) {
 		return "AI 叙述生成失败：" + err.Error()
 	}
-	limit := formatNarrativeTimeout(timeout)
-	const retryHint = "可在设置中调高模型响应超时后重试"
-	if deadline.TextBytes == 0 && deadline.ReasoningBytes == 0 && deadline.RetryCount > 0 {
-		return fmt.Sprintf("AI 叙述未完成：巡查已达到 %s 时限，模型调用未返回任何内容（已重试 %d 次）；请检查模型服务或网关是否可用", limit, deadline.RetryCount)
+	var progress string
+	hint := "可在设置中调高模型响应等待时间后重试"
+	if timeout >= appsettings.MaxLLMResponseTimeoutSeconds*time.Second+narrativeTimeoutMargin {
+		hint = "模型响应等待时间已达到设置上限"
 	}
-	if deadline.TextBytes == 0 {
-		return fmt.Sprintf("AI 叙述未完成：巡查已达到 %s 时限，模型已输出思考内容（%d 字节）但尚未返回正文；%s", limit, deadline.ReasoningBytes, retryHint)
+	switch {
+	case deadline.TextBytes > 0:
+		progress = fmt.Sprintf("模型只输出了部分正文（正文 %d 字节、思考 %d 字节），尚未完成", deadline.TextBytes, deadline.ReasoningBytes)
+	case deadline.ReasoningBytes > 0:
+		progress = fmt.Sprintf("模型已输出思考内容（%d 字节）但尚未返回正文", deadline.ReasoningBytes)
+	default:
+		progress = "未收到模型输出"
+		hint = "请检查模型服务或网关是否可用"
 	}
-	return fmt.Sprintf("AI 叙述未完成：巡查已达到 %s 时限，模型只输出了部分正文（正文 %d 字节、思考 %d 字节），尚未完成；%s", limit, deadline.TextBytes, deadline.ReasoningBytes, retryHint)
+	if deadline.RetryCount > 0 {
+		progress += fmt.Sprintf("，收到 %d 条重试提示", deadline.RetryCount)
+	}
+	return fmt.Sprintf("AI 叙述未完成：巡查已达到 %s时限，%s。%s", formatNarrativeTimeout(timeout), progress, hint)
 }
 
 func formatNarrativeTimeout(timeout time.Duration) string {

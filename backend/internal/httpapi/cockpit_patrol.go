@@ -115,21 +115,24 @@ func (n cockpitNarrator) Narrate(ctx context.Context, prompt string) (string, er
 		gateway = n.usage
 	}
 	result, err := agent.PromptUsingOptions(agent.WithUsageModule(ctx, "cockpit-patrol"), gateway, prompt, agent.PromptOptions{Sandbox: true, DisableTools: true})
-	if err != nil {
-		// 只有巡查自己的 context 到期才归为巡查时限；模型内部的首包/空闲超时
-		// 仍保留原错误，避免把两种超时混为一谈。
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) &&
-			(result.Progress.ReasoningBytes > 0 || result.Progress.TextBytes > 0 || result.Progress.RetryCount > 0) {
-			return "", &cockpit.NarrativeDeadlineError{
-				ReasoningBytes: result.Progress.ReasoningBytes,
-				TextBytes:      result.Progress.TextBytes,
-				RetryCount:     result.Progress.RetryCount,
-				Err:            err,
-			}
-		}
+	if err == nil {
+		return result.Content, nil
+	}
+	// 网关清理进程或记账时巡查也可能到期。模型首包/空闲超时本身也会解包为 DeadlineExceeded。
+	var modelTimeout *agent.PromptTimeoutError
+	if ctx.Err() != context.DeadlineExceeded || !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &modelTimeout) {
 		return "", err
 	}
-	return result.Content, nil
+	progress := result.Progress
+	if progress == (agent.PromptProgress{}) {
+		return "", err
+	}
+	return "", &cockpit.NarrativeDeadlineError{
+		ReasoningBytes: progress.ReasoningBytes,
+		TextBytes:      progress.TextBytes,
+		RetryCount:     progress.RetryCount,
+		Err:            err,
+	}
 }
 
 func (s *Server) newCockpitPatrolService(settingsPath string, logger *log.Logger) *cockpit.Service {

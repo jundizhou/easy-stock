@@ -34,7 +34,7 @@ func TestNarrativeDeadlineExplainsReasoningOnly(t *testing.T) {
 	if brief.NarrativeStatus != "failed" || brief.Narrative != "" {
 		t.Fatalf("reasoning-only deadline must not become a narrative: %+v", brief)
 	}
-	for _, want := range []string{"12 分钟", "模型已输出思考内容", "63428 字节", "尚未返回正文", "模型响应超时"} {
+	for _, want := range []string{"12 分钟", "模型已输出思考内容", "63428 字节", "尚未返回正文", "调高模型响应等待时间"} {
 		if !strings.Contains(brief.Error, want) {
 			t.Fatalf("deadline error = %q, want it to contain %q", brief.Error, want)
 		}
@@ -73,9 +73,29 @@ func TestNarrativeDeadlineExplainsNoOutput(t *testing.T) {
 	}
 	waitFor(t, func() bool { return store.List("", 0)[0].Status == "ready" })
 	brief := store.List("", 0)[0]
-	for _, want := range []string{"12 分钟", "未返回任何内容", "22 次", "模型服务或网关"} {
+	for _, want := range []string{"12 分钟", "未收到模型输出", "收到 22 条重试提示", "模型服务或网关"} {
 		if !strings.Contains(brief.Error, want) {
 			t.Fatalf("deadline error = %q, want it to contain %q", brief.Error, want)
+		}
+	}
+}
+
+func TestNarrativeDeadlineWithoutRetryNotices(t *testing.T) {
+	got := narrativeFailureMessage(6*time.Minute, &NarrativeDeadlineError{Err: context.DeadlineExceeded})
+	if !strings.Contains(got, "6 分钟") || !strings.Contains(got, "未收到模型输出") || strings.Contains(got, "重试") {
+		t.Fatalf("silent deadline = %q", got)
+	}
+}
+
+func TestNarrativeDeadlineAtMaximumWait(t *testing.T) {
+	service, _ := newTestService(t, nil, at(20, 10, 15))
+	setNarrativeTimeout(t, service, appsettings.MaxLLMResponseTimeoutSeconds)
+	for _, textBytes := range []int{0, 1024} {
+		got := narrativeFailureMessage(service.narrativeTimeout(), &NarrativeDeadlineError{
+			ReasoningBytes: 64, TextBytes: textBytes, Err: context.DeadlineExceeded,
+		})
+		if !strings.Contains(got, "62 分钟") || !strings.Contains(got, "上限") || strings.Contains(got, "调高") {
+			t.Errorf("deadline at maximum wait (text bytes %d) = %q", textBytes, got)
 		}
 	}
 }

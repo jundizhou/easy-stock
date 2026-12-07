@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -11,42 +12,56 @@ import (
 )
 
 func TestCockpitNarratorReportsPatrolDeadlineProgress(t *testing.T) {
-	gateway := &fakeAgentGateway{promptFunc: func(ctx context.Context, _ string) (agent.PromptResult, error) {
-		<-ctx.Done()
-		return agent.PromptResult{Progress: agent.PromptProgress{ReasoningBytes: 63428}}, ctx.Err()
-	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Time{})
 	defer cancel()
-	_, err := (cockpitNarrator{gateway: gateway}).Narrate(ctx, "test")
-	var deadline *cockpit.NarrativeDeadlineError
-	if !errors.As(err, &deadline) {
-		t.Fatalf("patrol deadline not marked: %v", err)
-	}
-	if deadline.ReasoningBytes != 63428 || deadline.TextBytes != 0 || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("deadline progress = %+v, err = %v", deadline, err)
+	for _, tc := range []struct {
+		name     string
+		progress agent.PromptProgress
+	}{
+		{"reasoning only", agent.PromptProgress{ReasoningBytes: 63428}},
+		{"partial text", agent.PromptProgress{TextBytes: 4096, ReasoningBytes: 128}},
+		{"retry notices only", agent.PromptProgress{RetryCount: 22}},
+		{"silent", agent.PromptProgress{ElapsedMS: 360000}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := &fakeAgentGateway{
+				promptResult: agent.PromptResult{Progress: tc.progress},
+				promptErr:    fmt.Errorf("agent: %w", ctx.Err()),
+			}
+			_, err := (cockpitNarrator{gateway: gateway}).Narrate(ctx, "test")
+			var deadline *cockpit.NarrativeDeadlineError
+			if !errors.As(err, &deadline) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("patrol deadline not marked: %v", err)
+			}
+			if deadline.TextBytes != tc.progress.TextBytes || deadline.ReasoningBytes != tc.progress.ReasoningBytes || deadline.RetryCount != tc.progress.RetryCount {
+				t.Fatalf("deadline = %+v, progress = %+v", deadline, tc.progress)
+			}
+		})
 	}
 }
 
-func TestCockpitNarratorReportsRetryOnlyDeadline(t *testing.T) {
-	gateway := &fakeAgentGateway{promptFunc: func(ctx context.Context, _ string) (agent.PromptResult, error) {
-		<-ctx.Done()
-		return agent.PromptResult{Progress: agent.PromptProgress{RetryCount: 22}}, ctx.Err()
-	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+func TestCockpitNarratorPreservesOtherErrors(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Time{})
 	defer cancel()
-	_, err := (cockpitNarrator{gateway: gateway}).Narrate(ctx, "test")
-	var deadline *cockpit.NarrativeDeadlineError
-	if !errors.As(err, &deadline) || deadline.RetryCount != 22 || deadline.ReasoningBytes != 0 || deadline.TextBytes != 0 {
-		t.Fatalf("retry-only deadline not reported: %+v, %v", deadline, err)
-	}
-}
-
-func TestCockpitNarratorLeavesModelTimeoutsUnchanged(t *testing.T) {
-	idle := &agent.PromptTimeoutError{Kind: "idle", Wait: time.Minute, Progress: agent.PromptProgress{ReasoningBytes: 64}}
-	gateway := &fakeAgentGateway{promptErr: idle}
-	_, err := (cockpitNarrator{gateway: gateway}).Narrate(context.Background(), "test")
-	var deadline *cockpit.NarrativeDeadlineError
-	if errors.As(err, &deadline) || !errors.As(err, &idle) {
-		t.Fatalf("internal model timeout must stay a model timeout: %v", err)
+	progress := agent.PromptProgress{ReasoningBytes: 64}
+	idle := &agent.PromptTimeoutError{Kind: "idle", Wait: time.Minute, Progress: progress}
+	for _, tc := range []struct {
+		name     string
+		ctx      context.Context
+		progress agent.PromptProgress
+		err      error
+	}{
+		{"active patrol", context.Background(), progress, context.DeadlineExceeded},
+		{"gateway error at deadline", expired, progress, errors.New("HTTP 429")},
+		{"model timeout at deadline", expired, progress, fmt.Errorf("agent: %w", idle)},
+		{"missing progress", expired, agent.PromptProgress{}, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := &fakeAgentGateway{promptResult: agent.PromptResult{Progress: tc.progress}, promptErr: tc.err}
+			_, err := (cockpitNarrator{gateway: gateway}).Narrate(tc.ctx, "test")
+			if err != tc.err {
+				t.Fatalf("got %T (%v), want original %T (%v)", err, err, tc.err, tc.err)
+			}
+		})
 	}
 }
