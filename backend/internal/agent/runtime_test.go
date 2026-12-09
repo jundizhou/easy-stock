@@ -359,6 +359,74 @@ func TestChineseLLMProviderDefaults(t *testing.T) {
 	}
 }
 
+func TestOpenAIFallbackUsesGPT6LunaOnResponses(t *testing.T) {
+	if got := defaultModel("openai"); got != "gpt-6-luna" {
+		t.Fatalf("OpenAI default model = %q", got)
+	}
+	tests := []struct {
+		name      string
+		cfg       appsettings.LLM
+		wantModel string
+		wantMode  string
+	}{
+		{name: "blank provider, model and API mode", cfg: appsettings.LLM{}, wantModel: "gpt-6-luna", wantMode: "codex_responses"},
+		{name: "OpenAI with blank model and API mode", cfg: appsettings.LLM{Provider: "openai"}, wantModel: "gpt-6-luna", wantMode: "codex_responses"},
+		{name: "provider name is trimmed and lowercased", cfg: appsettings.LLM{Provider: " OpenAI "}, wantModel: "gpt-6-luna", wantMode: "codex_responses"},
+		{name: "explicit API mode is honored", cfg: appsettings.LLM{Provider: "openai", APIMode: "chat_completions"}, wantModel: "gpt-6-luna", wantMode: "chat_completions"},
+		{name: "named model keeps the current mode selection", cfg: appsettings.LLM{Provider: "openai", Model: "gpt-4o-mini"}, wantModel: "gpt-4o-mini", wantMode: "chat_completions"},
+		{name: "named model with explicit API mode", cfg: appsettings.LLM{Provider: "openai", Model: "gpt-4o-mini", APIMode: "codex_responses"}, wantModel: "gpt-4o-mini", wantMode: "codex_responses"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := normalizeLLM(tt.cfg)
+			if got.Provider != "openai" || got.Model != tt.wantModel || got.APIMode != tt.wantMode {
+				t.Fatalf("normalizeLLM(%+v) = %+v, want model %q and API mode %q", tt.cfg, got, tt.wantModel, tt.wantMode)
+			}
+		})
+	}
+}
+
+func TestDefaultAPIModeMatchesRuntime(t *testing.T) {
+	for _, tt := range []struct{ provider, model, want string }{
+		{"", "", "codex_responses"},
+		{"openai", "", "codex_responses"},
+		{" OpenAI ", " ", "codex_responses"},
+		{"openai", "gpt-4o-mini", "chat_completions"},
+		{"anthropic", "", "anthropic_messages"},
+		{"custom", "", "chat_completions"},
+		{"deepseek", "deepseek-v4-pro", "chat_completions"},
+	} {
+		if got := DefaultAPIMode(tt.provider, tt.model); got != tt.want {
+			t.Fatalf("DefaultAPIMode(%q, %q) = %q, want %q", tt.provider, tt.model, got, tt.want)
+		}
+		if got := normalizeLLM(appsettings.LLM{Provider: tt.provider, Model: tt.model}).APIMode; got != tt.want {
+			t.Fatalf("normalizeLLM API mode for %q/%q = %q, want %q", tt.provider, tt.model, got, tt.want)
+		}
+	}
+}
+
+func TestAnthropicFallbackUsesClaudeHaiku55(t *testing.T) {
+	if got := defaultModel("anthropic"); got != "claude-haiku-5-5" {
+		t.Fatalf("Anthropic default model = %q", got)
+	}
+	tests := []struct {
+		name      string
+		cfg       appsettings.LLM
+		wantModel string
+	}{
+		{name: "blank model", cfg: appsettings.LLM{Provider: "anthropic"}, wantModel: "claude-haiku-5-5"},
+		{name: "named model is kept", cfg: appsettings.LLM{Provider: "anthropic", Model: "claude-sonnet-4-6"}, wantModel: "claude-sonnet-4-6"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := normalizeLLM(tt.cfg)
+			if got.Provider != "anthropic" || got.Model != tt.wantModel || got.APIMode != "anthropic_messages" || got.BaseURL != "https://api.anthropic.com" {
+				t.Fatalf("normalizeLLM(%+v) = %+v, want model %q", tt.cfg, got, tt.wantModel)
+			}
+		})
+	}
+}
+
 func TestHermesFailureIncludesRuntimeDetailAndRedactsSecrets(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")

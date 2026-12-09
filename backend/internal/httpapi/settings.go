@@ -208,7 +208,7 @@ func (s *Server) settingsUpdate(w http.ResponseWriter, r *http.Request) {
 				if update, ok := profileKeyUpdates[id]; ok {
 					configured = strings.TrimSpace(*update) != ""
 				}
-				profiles = append(profiles, appsettings.LLMProfile{ID: id, Name: strings.TrimSpace(input.Name), Provider: strings.TrimSpace(input.Provider), BaseURL: strings.TrimSpace(input.BaseURL), Model: strings.TrimSpace(input.Model), APIMode: normalizeAPIMode(input.APIMode, input.Provider), APIKeyConfigured: configured})
+				profiles = append(profiles, appsettings.LLMProfile{ID: id, Name: strings.TrimSpace(input.Name), Provider: strings.TrimSpace(input.Provider), BaseURL: strings.TrimSpace(input.BaseURL), Model: strings.TrimSpace(input.Model), APIMode: normalizeAPIMode(input.APIMode, input.Provider, input.Model), APIKeyConfigured: configured})
 			}
 			values.LLMProfiles = profiles
 		}
@@ -522,11 +522,7 @@ func (s *Server) buildSettingsView(values appsettings.Values) settingsView {
 	view.LLM.Model = values.LLM.Model
 	view.LLM.APIMode = strings.TrimSpace(values.LLM.APIMode)
 	if view.LLM.APIMode == "" {
-		if view.LLM.Provider == "anthropic" {
-			view.LLM.APIMode = "anthropic_messages"
-		} else {
-			view.LLM.APIMode = "chat_completions"
-		}
+		view.LLM.APIMode = agent.DefaultAPIMode(values.LLM.Provider, values.LLM.Model)
 	}
 	view.LLM.ResponseTimeoutSeconds = appsettings.NormalizeLLMResponseTimeoutSeconds(values.LLM.ResponseTimeoutSeconds)
 	view.LLM.APIKey.Configured = view.Hermes.APIKeyConfigured
@@ -542,7 +538,7 @@ func (s *Server) buildSettingsView(values appsettings.Values) settingsView {
 				configured = strings.TrimSpace(key) != ""
 			}
 		}
-		view.LLMProfiles = append(view.LLMProfiles, llmProfileView{ID: profile.ID, Name: profile.Name, Provider: profile.Provider, BaseURL: profile.BaseURL, Model: profile.Model, APIMode: normalizeAPIMode(profile.APIMode, profile.Provider), APIKey: secretSettingStatus{Configured: configured}})
+		view.LLMProfiles = append(view.LLMProfiles, llmProfileView{ID: profile.ID, Name: profile.Name, Provider: profile.Provider, BaseURL: profile.BaseURL, Model: profile.Model, APIMode: normalizeAPIMode(profile.APIMode, profile.Provider, profile.Model), APIKey: secretSettingStatus{Configured: configured}})
 	}
 	view.Credentials.TushareToken = secretStatus(values.Credentials.TushareToken)
 	view.Credentials.THSCookie = secretStatus(values.Credentials.THSCookie)
@@ -555,7 +551,7 @@ func (s *Server) buildSettingsView(values appsettings.Values) settingsView {
 	return view
 }
 
-func normalizeAPIMode(mode, provider string) string {
+func normalizeAPIMode(mode, provider, model string) string {
 	mode = strings.TrimSpace(mode)
 	if mode == "responses" {
 		return "codex_responses"
@@ -563,10 +559,7 @@ func normalizeAPIMode(mode, provider string) string {
 	if mode != "" {
 		return mode
 	}
-	if strings.TrimSpace(provider) == "anthropic" {
-		return "anthropic_messages"
-	}
-	return "chat_completions"
+	return agent.DefaultAPIMode(provider, model)
 }
 
 func findLLMProfile(profiles []appsettings.LLMProfile, id string) (appsettings.LLMProfile, bool) {

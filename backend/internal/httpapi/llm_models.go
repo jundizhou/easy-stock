@@ -60,7 +60,7 @@ func (s *Server) settingsLLMModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unsupported llm provider: "+provider)
 		return
 	}
-	mode := normalizeAPIMode(input.APIMode, provider)
+	mode := normalizeAPIMode(input.APIMode, provider, "")
 	if mode != "auto" && mode != "chat_completions" && mode != "codex_responses" && mode != "anthropic_messages" {
 		writeError(w, http.StatusBadRequest, "unsupported api_mode")
 		return

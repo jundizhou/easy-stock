@@ -70,11 +70,7 @@ func (s *Server) settingsLLMTest(w http.ResponseWriter, r *http.Request) {
 		apiMode = "codex_responses"
 	}
 	if apiMode == "" {
-		if strings.TrimSpace(cfg.Provider) == "anthropic" {
-			apiMode = "anthropic_messages"
-		} else {
-			apiMode = "chat_completions"
-		}
+		apiMode = agent.DefaultAPIMode(cfg.Provider, cfg.Model)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": llmConnectionTestResult{
 		OK:        true,

@@ -1030,16 +1030,29 @@ func normalizeLLM(cfg appsettings.LLM) appsettings.LLM {
 	}
 	apiMode := strings.TrimSpace(cfg.APIMode)
 	if apiMode == "" {
-		if provider == "anthropic" {
-			apiMode = "anthropic_messages"
-		} else {
-			apiMode = "chat_completions"
-		}
+		apiMode = DefaultAPIMode(provider, cfg.Model)
 	}
 	if apiMode == "responses" {
 		apiMode = "codex_responses"
 	}
 	return appsettings.LLM{Provider: provider, BaseURL: baseURL, Model: model, APIMode: apiMode, ResponseTimeoutSeconds: appsettings.NormalizeLLMResponseTimeoutSeconds(cfg.ResponseTimeoutSeconds)}
+}
+
+// DefaultAPIMode is the API mode used when a configuration leaves api_mode
+// blank. The settings API shares it with the runtime, so reading settings and
+// saving them back never changes the protocol the runtime uses.
+func DefaultAPIMode(provider, model string) string {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	switch {
+	case provider == "anthropic":
+		return "anthropic_messages"
+	case (provider == "" || provider == "openai") && strings.TrimSpace(model) == "":
+		// Same pairing as the OpenAI preset in settings: the default gpt-6-luna
+		// accepts function tools on Chat Completions only with reasoning_effort none.
+		return "codex_responses"
+	default:
+		return "chat_completions"
+	}
 }
 
 func renderConfig(cfg appsettings.LLM, workDir, runtimeVersion string) string {
@@ -1321,11 +1334,11 @@ func defaultModel(provider string) string {
 	case "siliconflow":
 		return ""
 	case "anthropic":
-		return "claude-3-5-haiku-latest"
+		return "claude-haiku-5-5"
 	case "custom":
 		return ""
 	default:
-		return "gpt-4o-mini"
+		return "gpt-6-luna"
 	}
 }
 

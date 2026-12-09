@@ -22,6 +22,7 @@ func TestProviderReasoningMatrix(t *testing.T) {
 			metadata                           json.RawMessage
 		}{
 			{"gpt-6.1-sol", "https://api.openai.com/v1", "responses", "low,medium,high,xhigh,max", "medium", nil},
+			{"gpt-6-luna", "https://api.openai.com/v1", "chat_completions", "none", "none", nil},
 			{"deepseek-flash", "https://api.deepseek.com", "responses", "none,low,high,max", "high", nil},
 			{"deepseek-flash", "https://api.deepseek.com/v1", "chat_completions", "none,low,high,max", "high", nil},
 			{"kimi-k3", "https://api.moonshot.cn/v1", "responses", "low,high,max", "max", nil},
