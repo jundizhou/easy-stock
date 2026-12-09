@@ -386,6 +386,25 @@ func TestOpenAIFallbackUsesGPT6LunaOnResponses(t *testing.T) {
 	}
 }
 
+func TestDefaultAPIModeMatchesRuntime(t *testing.T) {
+	for _, tt := range []struct{ provider, model, want string }{
+		{"", "", "codex_responses"},
+		{"openai", "", "codex_responses"},
+		{" OpenAI ", " ", "codex_responses"},
+		{"openai", "gpt-4o-mini", "chat_completions"},
+		{"anthropic", "", "anthropic_messages"},
+		{"custom", "", "chat_completions"},
+		{"deepseek", "deepseek-v4-pro", "chat_completions"},
+	} {
+		if got := DefaultAPIMode(tt.provider, tt.model); got != tt.want {
+			t.Fatalf("DefaultAPIMode(%q, %q) = %q, want %q", tt.provider, tt.model, got, tt.want)
+		}
+		if got := normalizeLLM(appsettings.LLM{Provider: tt.provider, Model: tt.model}).APIMode; got != tt.want {
+			t.Fatalf("normalizeLLM API mode for %q/%q = %q, want %q", tt.provider, tt.model, got, tt.want)
+		}
+	}
+}
+
 func TestAnthropicFallbackUsesClaudeHaiku55(t *testing.T) {
 	if got := defaultModel("anthropic"); got != "claude-haiku-5-5" {
 		t.Fatalf("Anthropic default model = %q", got)

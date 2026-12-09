@@ -14,6 +14,7 @@ import (
 
 	"easy-stock/backend/internal/agent"
 	"easy-stock/backend/internal/appsettings"
+	"gopkg.in/yaml.v3"
 )
 
 func TestSettingsAPIStoresSecretsWithoutReturningThem(t *testing.T) {
@@ -290,6 +291,102 @@ func TestSettingsAPISupportsMultipleLLMProfilesAndSelection(t *testing.T) {
 	if key, err := runtime.ModelAPIKeyForProfile("sol"); err != nil || key != "sol-private" {
 		t.Fatalf("saved sol key=%q err=%v", key, err)
 	}
+}
+
+// A blank OpenAI model and api_mode run gpt-6-luna on Responses. Reading the
+// settings and saving them back must not switch the runtime to Chat Completions.
+func TestSettingsRoundTripKeepsRuntimeDefaultAPIMode(t *testing.T) {
+	root := t.TempDir()
+	settingsPath := filepath.Join(root, "settings.json")
+	saved := `{"llm":{"provider":"openai","base_url":"https://api.openai.com/v1"},"llm_profiles":[{"id":"openai","name":"OpenAI","provider":"openai","base_url":"https://api.openai.com/v1"}],"active_llm_profile_id":"openai"}`
+	if err := os.WriteFile(settingsPath, []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := appsettings.Open(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "hermes")
+	runtime := agent.NewService(agent.ServiceConfig{Hermes: agent.HermesConfig{Home: home}, Codex: agent.CodexConfig{Home: filepath.Join(root, "codex")}})
+	server := NewServer(Config{SettingsStore: store, AgentGateway: runtime})
+	t.Cleanup(func() { server.Close() })
+	checkRuntime := func(step string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(home, "config.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config struct {
+			Model struct {
+				Default string `yaml:"default"`
+				APIMode string `yaml:"api_mode"`
+			} `yaml:"model"`
+		}
+		if err := yaml.Unmarshal(data, &config); err != nil {
+			t.Fatal(err)
+		}
+		if config.Model.Default != "gpt-6-luna" || config.Model.APIMode != "codex_responses" {
+			t.Fatalf("%s: runtime model=%q api_mode=%q", step, config.Model.Default, config.Model.APIMode)
+		}
+	}
+	checkRuntime("startup")
+
+	type profileJSON struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Provider string `json:"provider"`
+		BaseURL  string `json:"base_url"`
+		Model    string `json:"model"`
+		APIMode  string `json:"api_mode"`
+	}
+	type llmJSON struct {
+		Provider string `json:"provider"`
+		BaseURL  string `json:"base_url"`
+		Model    string `json:"model"`
+		APIMode  string `json:"api_mode"`
+	}
+	var view struct {
+		Data struct {
+			ActiveLLMProfileID string        `json:"active_llm_profile_id"`
+			LLM                llmJSON       `json:"llm"`
+			LLMProfiles        []profileJSON `json:"llm_profiles"`
+		} `json:"data"`
+	}
+	getRec := notificationRequest(server, http.MethodGet, "/api/v1/settings", "")
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET status=%d body=%s", getRec.Code, getRec.Body)
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Data.LLM.APIMode != "codex_responses" || len(view.Data.LLMProfiles) != 1 || view.Data.LLMProfiles[0].APIMode != "codex_responses" {
+		t.Fatalf("GET api_mode differs from the runtime: llm=%+v profiles=%+v", view.Data.LLM, view.Data.LLMProfiles)
+	}
+
+	save := func(step string, body any, wantName string) {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := notificationRequest(server, http.MethodPut, "/api/v1/settings", string(data))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status=%d body=%s", step, rec.Code, rec.Body)
+		}
+		values := store.Snapshot()
+		if values.LLM.APIMode != "codex_responses" || len(values.LLMProfiles) != 1 || values.LLMProfiles[0].APIMode != "codex_responses" || values.LLMProfiles[0].Name != wantName {
+			t.Fatalf("%s: stored llm=%+v profiles=%+v", step, values.LLM, values.LLMProfiles)
+		}
+		checkRuntime(step)
+	}
+	request := map[string]any{"llm": view.Data.LLM, "llm_profiles": view.Data.LLMProfiles, "active_llm_profile_id": view.Data.ActiveLLMProfileID}
+	save("unchanged GET response", request, "OpenAI")
+	renamed := append([]profileJSON(nil), view.Data.LLMProfiles...)
+	renamed[0].Name = "OpenAI 默认"
+	request["llm_profiles"] = renamed
+	save("profile renamed", request, "OpenAI 默认")
+	blank := profileJSON{ID: "openai", Name: "OpenAI", Provider: "openai", BaseURL: "https://api.openai.com/v1"}
+	save("blank model and api_mode submitted", map[string]any{"llm_profiles": []profileJSON{blank}, "active_llm_profile_id": "openai"}, "OpenAI")
 }
 
 func TestSettingsAPIStoresResponseTimeoutAndPreservesItWhenSwitchingProfiles(t *testing.T) {
