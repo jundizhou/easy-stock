@@ -27,7 +27,14 @@ func providerReasoningCapability(host, path, model, mode string) (ReasoningCapab
 		switch model {
 		case "gpt-6-astra", "gpt-6.1-sol":
 			return makeCap(source, "支持低、中、高、极高、最大；模型不支持关闭思考。", "medium", "low", "medium", "high", "xhigh", "max")
-		case "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-luna":
+		case "gpt-6-luna":
+			if chat {
+				// Chat Completions accepts function tools for this model only with
+				// reasoning_effort none; omitting it or any other level returns HTTP 400.
+				return makeCap("https://developers.openai.com/api/docs/models/gpt-6-luna", "Chat Completions 接口仅在关闭思考时支持工具调用；需要思考档位请改用 Responses 接口。", "none", "none")
+			}
+			return makeCap(source, "按官方模型文档提供原生思考档位。", "medium", "none", "low", "medium", "high", "xhigh", "max")
+		case "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol":
 			return makeCap(source, "按官方模型文档提供原生思考档位。", "medium", "none", "low", "medium", "high", "xhigh", "max")
 		}
 	}

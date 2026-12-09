@@ -40,6 +40,8 @@ func TestOfficialReasoningCapabilities(t *testing.T) {
 		{"gpt-5.1", "https://api.openai.com/v1", "chat_completions", []string{"none", "low", "medium", "high"}},
 		{"gpt-5.5", "https://api.openai.com/v1", "codex_responses", []string{"none", "low", "medium", "high", "xhigh"}},
 		{"gpt-5.5-pro", "https://api.openai.com/v1", "codex_responses", []string{"default"}},
+		{"gpt-6-luna", "https://api.openai.com/v1", "chat_completions", []string{"none"}},
+		{"gpt-6-luna", "https://api.openai.com/v1", "codex_responses", []string{"none", "low", "medium", "high", "xhigh", "max"}},
 		{"gpt-4o", "https://api.openai.com/v1", "chat_completions", []string{"default"}},
 	} {
 		t.Run(tc.model+tc.url+tc.mode, func(t *testing.T) {
@@ -274,6 +276,58 @@ func TestBundledReasoningBridge(t *testing.T) {
 	}
 	if c = caps["glm-5.3-flash"]; c.Profile != "custom" || c.Wire != "openai_responses" || c.Default != "max" || !reflect.DeepEqual(optionValues(c), []string{"low", "high", "max"}) {
 		t.Fatalf("Responses supplement used the wrong wire: %+v", c)
+	}
+}
+
+// gpt-6-luna rejects function tools on Chat Completions unless reasoning_effort
+// is none, so Hermes must be told to send none whatever was selected before.
+func TestGPT6LunaChatCompletionsSendsReasoningNone(t *testing.T) {
+	cfg := appsettings.LLM{Provider: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-6-luna", APIMode: "chat_completions"}
+	for name, previous := range map[string]string{"default setting": "", "medium selected earlier": "agent:\n  reasoning_effort: medium\n"} {
+		t.Run(name, func(t *testing.T) {
+			r := NewHermesRuntime(HermesConfig{Home: t.TempDir()})
+			if previous != "" {
+				if err := os.WriteFile(filepath.Join(r.home, "config.yaml"), []byte(previous), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.SyncLLM(cfg, nil); err != nil {
+				t.Fatal(err)
+			}
+			settings, err := r.AgentSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if settings.ReasoningEffort != "none" || settings.Reasoning.Default != "none" || settings.Reasoning.Wire != "openai_chat" || settings.Reasoning.Profile != "custom" || !reflect.DeepEqual(optionValues(settings.Reasoning), []string{"none"}) {
+				t.Fatalf("capability: effort=%q %+v", settings.ReasoningEffort, settings.Reasoning)
+			}
+			config, err := r.readConfigMap()
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent, _ := stringMap(config["agent"])
+			if agent["reasoning_effort"] != "none" || agent["easy_stock_reasoning_effort"] != "none" {
+				t.Fatalf("Hermes effort: %v", agent)
+			}
+			// The launcher policy is what the managed custom profile reads per request.
+			policy, _ := stringMap(config["easy_stock_reasoning"])
+			policyConfig, _ := stringMap(policy["config"])
+			capability, _ := stringMap(policy["capability"])
+			if policyConfig["model"] != "gpt-6-luna" || policyConfig["api_mode"] != "chat_completions" || capability["default"] != "none" || capability["wire"] != "openai_chat" || capability["profile"] != "custom" {
+				t.Fatalf("launcher policy: %v", policy)
+			}
+			// Chat Completions carries the top-level reasoning_effort from Hermes; the
+			// Responses-only extra_body override must not leak onto this wire.
+			providers, _ := stringMap(config["providers"])
+			provider, _ := stringMap(providers[providerSlug])
+			if _, exists := provider["extra_body"]; exists {
+				t.Fatalf("Responses override on Chat Completions: %v", provider)
+			}
+			settings.ReasoningEffort = "medium"
+			if err := r.SyncAgentSettings(settings); err == nil || errors.Is(err, ErrReasoningContextChanged) {
+				t.Fatalf("medium for gpt-6-luna on Chat Completions: %v", err)
+			}
+		})
 	}
 }
 

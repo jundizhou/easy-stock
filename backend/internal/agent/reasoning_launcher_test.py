@@ -192,6 +192,18 @@ class NativeReasoningTests(unittest.TestCase):
         self.configure('gpt-5.1','https://api.openai.com/v1',values=['none','low','medium','high'],wire='openai_chat')
         self.assertEqual(self.request('none')['reasoning_effort'],'none')
 
+    def test_gpt6_luna_chat_tools_send_reasoning_none(self):
+        # Chat Completions accepts function tools for gpt-6-luna only with reasoning_effort none.
+        tools = [{'type':'function','function':{'name':'get_quote','description':'fixture','parameters':{'type':'object','properties':{}}}}]
+        self.assertEqual(self.configure('gpt-6-luna','https://api.openai.com/v1',values=['none'],wire='openai_chat'),['none'])
+        self.assertEqual((self.cap['default'],self.cap['profile']),('none','custom'))
+        # An unset effort (None) and the custom profile's default (medium) must also become none.
+        for effort in ['none','medium',None]:
+            body = self.request(effort,tools=tools)
+            self.assertEqual(body['tools'],tools)
+            self.assertEqual(body['reasoning_effort'],'none',(effort,body))
+            self.assertNotIn('reasoning',body.get('extra_body',{}))
+
 
 class NativeBrowserAdapterTests(unittest.TestCase):
     @classmethod
