@@ -41,8 +41,11 @@ func LimitDownPrice(board string, isST bool, previousClose float64) float64 {
 // 直接用 == 判等会把"其实是涨停"判掉。
 const priceEpsilon = 0.005
 
+// roundPrice 四舍五入到分。先把以分计的值对齐到 1e-6 分，去掉浮点乘法的误差：
+// 9.35 * 0.9 在 float64 里是 8.414999…，直接 Round 会得到 8.41，交易所口径是 8.42。
 func roundPrice(value float64) float64 {
-	return math.Round(value*100) / 100
+	cents := math.Round(value*100*1e6) / 1e6
+	return math.Round(cents) / 100
 }
 
 // limitState 返回一层信息的涨停状态：0=普通，1=涨停，2=炸板。
