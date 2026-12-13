@@ -263,8 +263,8 @@ func ScreenCandidate(symbol, name string, industry IndustrySignal, bars []founda
 		if strings.HasSuffix(symbol, ".BJ") {
 			limit = 30
 		}
-		up := math.Round(prev.Close*(1+limit/100)*100) / 100
-		down := math.Round(prev.Close*(1-limit/100)*100) / 100
+		up := roundLimitPrice(prev.Close * (1 + limit/100))
+		down := roundLimitPrice(prev.Close * (1 - limit/100))
 		if last.Close >= up-.00001 || last.Close <= down+.00001 {
 			s.Reasons = append(s.Reasons, "上一已收盘交易日涨停或跌停")
 		}
@@ -345,4 +345,13 @@ func financialProfitable(f foundation.StockFundamentals) bool {
 }
 func financialHealthy(f foundation.StockFundamentals) bool {
 	return financialProfitable(f) && finitePositive(f.ROE) && finitePositive(f.OperatingCashFlowPerShare)
+}
+
+// roundLimitPrice rounds a limit price to the cent, half up. Exchanges compute
+// it in decimal, but 9.35*0.9 is 8.4149999... as a float64, so rounding the
+// cents directly gives 8.41 instead of 8.42. Rounding the cents to six places
+// first removes that error before the half-up rounding.
+func roundLimitPrice(value float64) float64 {
+	cents := math.Round(value*100*1e6) / 1e6
+	return math.Round(cents) / 100
 }
