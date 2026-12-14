@@ -256,15 +256,15 @@ func ScreenCandidate(symbol, name string, industry IndustrySignal, bars []founda
 		if ret > CandidatePolicy.StockReturnMax+1e-8 {
 			s.Reasons = append(s.Reasons, "近20个交易日涨幅超过50%")
 		}
-		limit := 10.0
+		limit := 10
 		if strings.HasPrefix(symbol, "30") || strings.HasPrefix(symbol, "68") {
 			limit = 20
 		}
 		if strings.HasSuffix(symbol, ".BJ") {
 			limit = 30
 		}
-		up := math.Round(prev.Close*(1+limit/100)*100) / 100
-		down := math.Round(prev.Close*(1-limit/100)*100) / 100
+		up := foundation.PriceAtLimit(prev.Close, limit)
+		down := foundation.PriceAtLimit(prev.Close, -limit)
 		if last.Close >= up-.00001 || last.Close <= down+.00001 {
 			s.Reasons = append(s.Reasons, "上一已收盘交易日涨停或跌停")
 		}
