@@ -35,6 +35,53 @@ func TestLimitPriceRoundingPerBoard(t *testing.T) {
 	}
 }
 
+// 前收盘价乘以涨跌幅比例正好落在半分上时（9.35 * 0.9 = 8.415），交易所四舍五入进到 8.42；
+// 用整数分逐一核对 0.01 到 1000.00 的每个前收盘价。
+func TestLimitPricesRoundHalfCentsUp(t *testing.T) {
+	cases := []struct {
+		board         string
+		previousClose float64
+		wantUp        float64
+		wantDown      float64
+	}{
+		{foundation.BoardMain, 9.35, 10.29, 8.42},
+		{foundation.BoardMain, 9.349999999, 10.28, 8.41},
+		{foundation.BoardChiNext, 1.025, 1.23, 0.82},
+		{foundation.BoardMain, 1.15, 1.27, 1.04},
+		{foundation.BoardBSE, 0.95, 1.24, 0.67},
+	}
+	for _, item := range cases {
+		if got := LimitPrice(item.board, false, item.previousClose); got != item.wantUp {
+			t.Errorf("LimitPrice(%s, %v) = %v, want %v", item.board, item.previousClose, got, item.wantUp)
+		}
+		if got := LimitDownPrice(item.board, false, item.previousClose); got != item.wantDown {
+			t.Errorf("LimitDownPrice(%s, %v) = %v, want %v", item.board, item.previousClose, got, item.wantDown)
+		}
+	}
+	for _, board := range []string{foundation.BoardMain, foundation.BoardChiNext, foundation.BoardBSE} {
+		percent := int64(limitPricePercent(board, false))
+		for cents := int64(1); cents <= 100000; cents++ {
+			previousClose := float64(cents) / 100
+			wantUp := float64((cents*(100+percent)+50)/100) / 100
+			wantDown := float64((cents*(100-percent)+50)/100) / 100
+			if got := LimitPrice(board, false, previousClose); got != wantUp {
+				t.Fatalf("LimitPrice(%s, %.2f) = %v, want %v", board, previousClose, got, wantUp)
+			}
+			if got := LimitDownPrice(board, false, previousClose); got != wantDown {
+				t.Fatalf("LimitDownPrice(%s, %.2f) = %v, want %v", board, previousClose, got, wantDown)
+			}
+		}
+	}
+}
+
+func TestLotStopBelowHalfCent(t *testing.T) {
+	// 止损价 8.4149999991 仍低于半分，不能提前进位。
+	rule, ok := lotPriceRule(Lot{ID: "lot_x", Symbol: "600001", CostPrice: 9.349999999, StopPct: 10})
+	if !ok || len(rule.Conditions) != 1 || rule.Conditions[0].Value != 8.41 {
+		t.Fatalf("stop conditions = %v, want 8.41", rule.Conditions)
+	}
+}
+
 func TestLimitStateDetectsBroken(t *testing.T) {
 	row := foundation.MarketSnapshotRow{Symbol: "300001", Name: "测试", Board: foundation.BoardChiNext, PreviousClose: 10, High: 12, Price: 11.5, Volume: 1}
 	if state := limitState(row); state != 2 {

@@ -12,7 +12,7 @@ import (
 
 // limitPricePercent 是各板块的涨跌幅限制。北交所 30% 不是笔误；
 // ST 创业板/科创板没有特殊档位，仍为 20%。
-func limitPricePercent(board string, isST bool) float64 {
+func limitPricePercent(board string, isST bool) int {
 	switch board {
 	case foundation.BoardSTAR, foundation.BoardChiNext:
 		return 20
@@ -30,11 +30,11 @@ func limitPricePercent(board string, isST bool) float64 {
 // 例如 10.03 * 1.1 = 11.033 算成 11.03（相同结果）但 10.06 * 1.1 = 11.066
 // 截断成 11.06 而正确是 11.07——差一分钱就会把已涨停判成未涨停。
 func LimitPrice(board string, isST bool, previousClose float64) float64 {
-	return roundPrice(previousClose * (1 + limitPricePercent(board, isST)/100))
+	return foundation.PriceAtLimit(previousClose, limitPricePercent(board, isST))
 }
 
 func LimitDownPrice(board string, isST bool, previousClose float64) float64 {
-	return roundPrice(previousClose * (1 - limitPricePercent(board, isST)/100))
+	return foundation.PriceAtLimit(previousClose, -limitPricePercent(board, isST))
 }
 
 // priceEpsilon 允许半分钱的浮点误差。行情源偶尔给出三位小数，
