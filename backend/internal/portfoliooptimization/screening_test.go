@@ -80,7 +80,16 @@ func TestCodeScreeningFinancialGrowthAndRiskBoundaries(t *testing.T) {
 		}},
 		{"limit down on a half cent", "涨停或跌停", func(_ *string, b *[]foundation.KLine, _ *[]foundation.StockFundamentals) {
 			// 9.35 * 0.9 = 8.415, which rounds half up to an 8.42 limit-down price.
-			(*b)[19].Close = 9.35
+			for i := range *b {
+				(*b)[i].Close = 9.35
+			}
+			(*b)[20].Close = 8.42
+		}},
+		{"one cent above a limit down just below a half cent", "", func(_ *string, b *[]foundation.KLine, _ *[]foundation.StockFundamentals) {
+			// 8.4149999991 rounds to 8.41, so 8.42 is not limit down.
+			for i := range *b {
+				(*b)[i].Close = 9.349999999
+			}
 			(*b)[20].Close = 8.42
 		}},
 		{"one cent under a half-cent limit up", "", func(_ *string, b *[]foundation.KLine, _ *[]foundation.StockFundamentals) {
