@@ -224,3 +224,10 @@ func TestPromptDistinguishesUpAndDownPercent(t *testing.T) {
 		t.Fatal("prompt must distinguish up_percent from down_percent")
 	}
 }
+
+func TestPromptRequiresQualifierForRepeatedPreviousValues(t *testing.T) {
+	prompt := BuildPrompt(PhaseIntraday, "2026-12-10", "盘中巡查", Facts{}, nil)
+	if !strings.Contains(prompt, "再次引用上一次巡查的数值时，每一处都要写「上次」或「较上次」") {
+		t.Fatal("prompt must require a qualifier at every reuse of a previous reading")
+	}
+}
