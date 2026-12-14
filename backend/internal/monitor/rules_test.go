@@ -45,6 +45,8 @@ func TestLimitPricesRoundHalfCentsUp(t *testing.T) {
 		wantDown      float64
 	}{
 		{foundation.BoardMain, 9.35, 10.29, 8.42},
+		{foundation.BoardMain, 9.349999999, 10.28, 8.41},
+		{foundation.BoardChiNext, 1.025, 1.23, 0.82},
 		{foundation.BoardMain, 1.15, 1.27, 1.04},
 		{foundation.BoardBSE, 0.95, 1.24, 0.67},
 	}
@@ -69,6 +71,14 @@ func TestLimitPricesRoundHalfCentsUp(t *testing.T) {
 				t.Fatalf("LimitDownPrice(%s, %.2f) = %v, want %v", board, previousClose, got, wantDown)
 			}
 		}
+	}
+}
+
+func TestLotStopBelowHalfCent(t *testing.T) {
+	// 止损价 8.4149999991 仍低于半分，不能提前进位。
+	rule, ok := lotPriceRule(Lot{ID: "lot_x", Symbol: "600001", CostPrice: 9.349999999, StopPct: 10})
+	if !ok || len(rule.Conditions) != 1 || rule.Conditions[0].Value != 8.41 {
+		t.Fatalf("stop conditions = %v, want 8.41", rule.Conditions)
 	}
 }
 
