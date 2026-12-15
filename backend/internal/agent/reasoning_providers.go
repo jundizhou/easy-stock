@@ -65,7 +65,7 @@ func providerReasoningCapability(host, path, model, mode string) (ReasoningCapab
 		case "minimax-m4", "minimax-m3.1-flash", "minimax-m3.1-flash-preview":
 			return makeCap(source, "支持低、中、高、极高、最大，默认最大；不能关闭思考。", "max", "low", "medium", "high", "xhigh", "max")
 		case "deepseek-flash":
-			return makeCap(source, "支持关闭、低、中、高、极高、最大，默认最大。", "max", "none", "low", "medium", "high", "xhigh", "max")
+			return makeCap("https://platform.minimax.io/docs/guides/text-models-matrix", "支持关闭、低、中、高、极高、最大，默认高。", "high", "none", "low", "medium", "high", "xhigh", "max")
 		case "minimax-m3":
 			fallback := "enabled"
 			if responses {
