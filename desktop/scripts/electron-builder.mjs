@@ -53,6 +53,7 @@ const config = {
     'xueqiu-login-preload.cjs',
     'backend-process.cjs',
     'startup.cjs',
+    'window-security.cjs',
     'runtime-logger.cjs',
     'browser-auth.cjs',
     'data-protection.cjs',

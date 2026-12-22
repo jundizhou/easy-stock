@@ -19,14 +19,12 @@ import (
 
 const maxAgentGatewayFrameBytes = 4 << 20
 
-var hermesWebSocketUpgrader = websocket.Upgrader{
-	ReadBufferSize:  64 << 10,
-	WriteBufferSize: 64 << 10,
-	CheckOrigin: func(*http.Request) bool {
-		// The server is bound to loopback and protected by a random desktop token.
-		// Electron file:// pages do not provide a conventional HTTP origin.
-		return true
-	},
+func (s *Server) newHermesWebSocketUpgrader() websocket.Upgrader {
+	return websocket.Upgrader{
+		ReadBufferSize:  64 << 10,
+		WriteBufferSize: 64 << 10,
+		CheckOrigin:     s.checkWebSocketOrigin,
+	}
 }
 
 func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +42,8 @@ func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	connection, err := hermesWebSocketUpgrader.Upgrade(w, r, nil)
+	upgrader := s.newHermesWebSocketUpgrader()
+	connection, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}

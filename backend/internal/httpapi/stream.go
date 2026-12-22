@@ -18,10 +18,10 @@ type streamMessage struct {
 	FetchedAt time.Time          `json:"fetched_at"`
 }
 
-var streamUpgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		return true
-	},
+func (s *Server) newStreamUpgrader() websocket.Upgrader {
+	return websocket.Upgrader{
+		CheckOrigin: s.checkWebSocketOrigin,
+	}
 }
 
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +37,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	interval := parseStreamInterval(r.URL.Query().Get("interval_ms"))
-	conn, err := streamUpgrader.Upgrade(w, r, nil)
+	upgrader := s.newStreamUpgrader()
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}

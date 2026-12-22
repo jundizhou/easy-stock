@@ -195,6 +195,11 @@ func (s *Server) settingsNotificationsTest(w http.ResponseWriter, r *http.Reques
 // Reveal only the requested saved field after an explicit local UI action.
 func (s *Server) settingsNotificationsReveal(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	if s.token == "" && !localSecretRequest(r) {
+		writeError(w, http.StatusForbidden, "查看机器人配置需要本机页面或后端访问令牌")
+		return
+	}
 	var request struct {
 		Channel string `json:"channel"`
 		Field   string `json:"field"`

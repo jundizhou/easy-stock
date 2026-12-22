@@ -54,7 +54,17 @@ func (s *Server) settingsLLMModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	saved := s.settingsStore.Snapshot().LLM
+	snapshot := s.settingsStore.Snapshot()
+	saved := snapshot.LLM
+	savedKeyBaseURL := strings.TrimSpace(saved.BaseURL)
+	if profileID := strings.TrimSpace(input.ProfileID); profileID != "" {
+		if profile, ok := findLLMProfile(snapshot.LLMProfiles, profileID); ok {
+			savedKeyBaseURL = strings.TrimSpace(profile.BaseURL)
+		} else if input.APIKey == nil {
+			writeError(w, http.StatusNotFound, "模型配置尚未保存或已被删除")
+			return
+		}
+	}
 	provider := strings.ToLower(firstNonEmpty(strings.TrimSpace(input.Provider), strings.TrimSpace(saved.Provider), "openai"))
 	if !supportedLLMProvider(provider) {
 		writeError(w, http.StatusBadRequest, "unsupported llm provider: "+provider)
@@ -65,7 +75,7 @@ func (s *Server) settingsLLMModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unsupported api_mode")
 		return
 	}
-	baseURL := firstNonEmpty(strings.TrimSpace(input.BaseURL), strings.TrimSpace(saved.BaseURL))
+	baseURL := firstNonEmpty(strings.TrimSpace(input.BaseURL), savedKeyBaseURL, strings.TrimSpace(saved.BaseURL))
 	modelsURL, err := buildModelsURL(provider, baseURL)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -76,6 +86,10 @@ func (s *Server) settingsLLMModels(w http.ResponseWriter, r *http.Request) {
 	if input.APIKey != nil {
 		apiKey = strings.TrimSpace(*input.APIKey)
 	} else if s.agentGateway != nil {
+		if savedKeyBaseURL != "" && strings.TrimSpace(input.BaseURL) != "" && !sameLLMBaseURLOrigin(savedKeyBaseURL, input.BaseURL) {
+			writeError(w, http.StatusForbidden, "切换模型服务地址时请重新输入 API Key，不能将已保存密钥发送到其他地址")
+			return
+		}
 		if gateway, ok := s.agentGateway.(agent.ProfileGateway); ok && strings.TrimSpace(input.ProfileID) != "" {
 			apiKey, err = gateway.ModelAPIKeyForProfile(strings.TrimSpace(input.ProfileID))
 		} else {
@@ -183,6 +197,28 @@ func supportedLLMProvider(provider string) bool {
 	default:
 		return false
 	}
+}
+
+func sameLLMBaseURLOrigin(leftRaw, rightRaw string) bool {
+	normalize := func(raw string) (string, bool) {
+		parsed, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return "", false
+		}
+		scheme := strings.ToLower(parsed.Scheme)
+		host := strings.ToLower(parsed.Hostname())
+		port := parsed.Port()
+		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+			port = ""
+		}
+		if port != "" {
+			return scheme + "://" + host + ":" + port, true
+		}
+		return scheme + "://" + host, true
+	}
+	left, okLeft := normalize(leftRaw)
+	right, okRight := normalize(rightRaw)
+	return okLeft && okRight && left == right
 }
 
 func buildModelsURL(provider, rawBaseURL string) (string, error) {

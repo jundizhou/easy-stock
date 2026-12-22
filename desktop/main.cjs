@@ -36,6 +36,7 @@ const { UpdateManager } = require('./update-manager.cjs');
 const { resolveUpdateFeed } = require('./update-feed.cjs');
 const { createRotatingLogger } = require('./runtime-logger.cjs');
 const { startDesktopWindow } = require('./startup.cjs');
+const { assertTrustedMainSender, attachMainWindowGuards } = require('./window-security.cjs');
 
 app.setName('easy-stock');
 const defaultUserDataPath = app.getPath('userData');
@@ -165,9 +166,15 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
   mainWindow = window;
+  attachMainWindowGuards(window, {
+    frontendDir: resolveFrontendDistDir(),
+    rendererURL: process.env.ELECTRON_RENDERER_URL || '',
+    openExternal: (targetURL) => shell.openExternal(targetURL),
+  });
   window.on('close', (event) => {
     if (process.platform !== 'win32' || shutdownComplete) return;
     event.preventDefault();
@@ -202,9 +209,7 @@ async function createWindow() {
     load: async () => {
       const rendererURL = process.env.ELECTRON_RENDERER_URL;
       if (rendererURL) return window.loadURL(rendererURL);
-      const frontendPath = app.isPackaged
-        ? path.join(process.resourcesPath, 'resources', 'frontend', 'dist', 'index.html')
-        : path.resolve(__dirname, '..', 'frontend', 'dist', 'index.html');
+      const frontendPath = path.join(resolveFrontendDistDir(), 'index.html');
       return window.loadFile(frontendPath);
     },
     onError: (error) => desktopLogger.event('error', 'runtime', 'window startup failed', error),
@@ -411,26 +416,49 @@ function agentBrowserBinaryName() {
   return `agent-browser-${process.platform}-${process.arch}`;
 }
 
-ipcMain.handle('backend-config', () => backendConfig);
+function resolveFrontendDistDir() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'resources', 'frontend', 'dist')
+    : path.resolve(__dirname, '..', 'frontend', 'dist');
+}
+
+function verifyMainWindowIPC(event, allowStartupDataURL = false) {
+  assertTrustedMainSender(event, mainWindow, {
+    frontendDir: resolveFrontendDistDir(),
+    rendererURL: process.env.ELECTRON_RENDERER_URL || '',
+    allowStartupDataURL,
+  });
+}
+
+ipcMain.handle('backend-config', (event) => {
+  verifyMainWindowIPC(event);
+  return backendConfig;
+});
 ipcMain.handle('window-titlebar-theme', (event, dark) => {
+  verifyMainWindowIPC(event, true);
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || process.platform !== 'win32') return false;
   win.setTitleBarOverlay({ color: dark ? '#151719' : '#ffffff', symbolColor: dark ? '#e6edf5' : '#3a4a5c', height: 40 });
   return true;
 });
-ipcMain.handle('runtime-log-status', () => ({
-	available: true,
-	directory: runtimeLogDirectory,
-	max_file_mb: 5,
-	backup_files: 5,
-}));
-ipcMain.handle('runtime-open-logs', async () => {
+ipcMain.handle('runtime-log-status', (event) => {
+	verifyMainWindowIPC(event, true);
+	return {
+		available: true,
+		directory: runtimeLogDirectory,
+		max_file_mb: 5,
+		backup_files: 5,
+	};
+});
+ipcMain.handle('runtime-open-logs', async (event) => {
+	verifyMainWindowIPC(event, true);
 	fs.mkdirSync(runtimeLogDirectory, { recursive: true, mode: 0o700 });
 	const error = await shell.openPath(runtimeLogDirectory);
 	if (error) throw new Error(error);
 	desktopLogger.event('info', 'runtime', 'opened log directory');
 });
-ipcMain.handle('runtime-log', (_event, entry = {}) => {
+ipcMain.handle('runtime-log', (event, entry = {}) => {
+	verifyMainWindowIPC(event, true);
 	const value = entry && typeof entry === 'object' ? entry : {};
 	const level = ['debug', 'info', 'warn', 'error'].includes(value.level) ? value.level : 'info';
 	const feature = String(value.feature || 'renderer').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80) || 'renderer';
@@ -438,23 +466,48 @@ ipcMain.handle('runtime-log', (_event, entry = {}) => {
 	rendererLogger.event(level, feature, message);
 	return true;
 });
-ipcMain.handle('browser-auth-status', (_event, profileId, source = 'xueqiu') => browserAuthStatus(source, profileId));
-ipcMain.handle('open-review-source-login', (_event, source, profileId, homepageURL) => openReviewSourceLogin(source, profileId, homepageURL));
-ipcMain.handle('open-xueqiu-login', (_event, profileId, homepageURL) => openReviewSourceLogin('xueqiu', profileId, homepageURL));
+ipcMain.handle('browser-auth-status', (event, profileId, source = 'xueqiu') => {
+  verifyMainWindowIPC(event);
+  return browserAuthStatus(source, profileId);
+});
+ipcMain.handle('open-review-source-login', (event, source, profileId, homepageURL) => {
+  verifyMainWindowIPC(event);
+  return openReviewSourceLogin(source, profileId, homepageURL);
+});
+ipcMain.handle('open-xueqiu-login', (event, profileId, homepageURL) => {
+  verifyMainWindowIPC(event);
+  return openReviewSourceLogin('xueqiu', profileId, homepageURL);
+});
 ipcMain.handle('review-browser-login-complete', (event) => {
   const window = BrowserWindow.fromWebContents(event.sender);
   const entry = [...reviewLoginWindows.values()].find((item) => item.window === window);
   if (!entry) throw new Error('登录窗口已失效');
   return entry.complete();
 });
-ipcMain.handle('app-update-status', () => updateManager?.getStatus() || {
-  state: 'disabled', supported: false, currentVersion: app.getVersion(), progress: 0, message: '自动更新尚未初始化',
+ipcMain.handle('app-update-status', (event) => {
+  verifyMainWindowIPC(event);
+  return updateManager?.getStatus() || {
+    state: 'disabled', supported: false, currentVersion: app.getVersion(), progress: 0, message: '自动更新尚未初始化',
+  };
 });
-ipcMain.handle('app-update-check', () => updateManager.checkForUpdates());
-ipcMain.handle('app-update-download', () => updateManager.downloadUpdate());
-ipcMain.handle('app-update-install', () => updateManager.installUpdate());
-ipcMain.handle('app-update-open-release', () => shell.openExternal(`https://github.com/jundizhou/easy-stock/releases/tag/v${updateManager?.getStatus().latestVersion || app.getVersion()}`));
-ipcMain.handle('app-update-open-backups', async () => {
+ipcMain.handle('app-update-check', (event) => {
+  verifyMainWindowIPC(event);
+  return updateManager.checkForUpdates();
+});
+ipcMain.handle('app-update-download', (event) => {
+  verifyMainWindowIPC(event);
+  return updateManager.downloadUpdate();
+});
+ipcMain.handle('app-update-install', (event) => {
+  verifyMainWindowIPC(event);
+  return updateManager.installUpdate();
+});
+ipcMain.handle('app-update-open-release', (event) => {
+  verifyMainWindowIPC(event);
+  return shell.openExternal(`https://github.com/jundizhou/easy-stock/releases/tag/v${updateManager?.getStatus().latestVersion || app.getVersion()}`);
+});
+ipcMain.handle('app-update-open-backups', async (event) => {
+  verifyMainWindowIPC(event);
   const backupRoot = resolveBackupRoot(app.getPath('userData'));
   fs.mkdirSync(backupRoot, { recursive: true, mode: 0o700 });
   const error = await shell.openPath(backupRoot);
