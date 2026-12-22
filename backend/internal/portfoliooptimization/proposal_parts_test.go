@@ -12,6 +12,7 @@ import (
 
 	"easy-stock/backend/internal/agent"
 	pi "easy-stock/backend/internal/portfolioinspection"
+	"easy-stock/backend/internal/stockanalysis"
 )
 
 func partsFixture(t *testing.T) (Job, Proposal, Proposal) {
@@ -307,4 +308,66 @@ func testLiveProposalParts(t *testing.T, s *Service, j Job, path string) {
 		}
 	}
 	t.Logf("proposal patch: %d requested parts, %d complete stock rows; ranges_pending=%t; input=%d bytes, duration=%dms", len(parts.parts), len(updated.Alternatives[0].Allocations), numeric != nil, j.ModelAttempts[0].PromptBytes, j.ModelAttempts[0].DurationMS)
+}
+
+func TestProposalPartsAllowsFixingInvalidDefensiveRoleAndZeroRangeActionConflict(t *testing.T) {
+	t.Run("double loss high ATR defensive role can be corrected in partial repair", func(t *testing.T) {
+		j, p := fixtureJob(), fixtureProposal()
+		a := &p.Alternatives[0].Allocations[0]
+		r := &j.Results[0]
+		r.Analysis.Trend.ATR14Percent = 6.24
+		cutoff := r.Analysis.ResearchReport.CutoffAt
+		payload, _ := json.Marshal(map[string]any{"data": map[string]any{"report_date": cutoff.Format("2006-01-02"), "net_profit": -100, "deducted_net_profit": -120, "deducted_net_profit_available": true}})
+		r.Analysis.ResearchReport.Sources = append(r.Analysis.ResearchReport.Sources, stockanalysis.ResearchSource{ID: "f-financial", CapturedAt: cutoff, Content: string(payload)})
+		a.Investment.Role, a.Investment.Action, a.Suitable = "防守", "reduce", false
+		_, err := decodeInitialProposal(context.Background(), j, programProposalJSON(t, p))
+		var parts *proposalPartsError
+		if !errors.As(err, &parts) || !strings.Contains(err.Error(), "双亏") {
+			t.Fatalf("expected double-loss role error, got %v", err)
+		}
+		corrected := *a
+		inv := *a.Investment
+		inv.Role = "进攻"
+		corrected.Investment = &inv
+		complete := p
+		complete.Alternatives = []Alternative{{Name: p.Alternatives[0].Name, Allocations: append([]Allocation(nil), p.Alternatives[0].Allocations...)}}
+		complete.Alternatives[0].Allocations[0] = corrected
+		fromFull, err := decodeInitialProposal(context.Background(), j, programProposalJSON(t, complete))
+		if err != nil {
+			t.Fatalf("complete proposal failed: %v", err)
+		}
+		fromPatch, err := repairProposalParts(context.Background(), j, parts, partsPatch(t, map[string]any{"allocation:" + a.Symbol: programAllocation(corrected)}))
+		if err != nil {
+			t.Fatalf("partial repair rejected valid role correction: %v", err)
+		}
+		if fromPatch.Alternatives[0].Allocations[0].Investment.Role != "进攻" || !reflect.DeepEqual(fromFull.Alternatives[0].Allocations[0], fromPatch.Alternatives[0].Allocations[0]) {
+			t.Fatalf("full vs patch mismatch: full=%+v patch=%+v", fromFull.Alternatives[0].Allocations[0], fromPatch.Alternatives[0].Allocations[0])
+		}
+	})
+
+	t.Run("zero range wait conflict on existing holding can be corrected and re-solved", func(t *testing.T) {
+		j, p, _ := partsFixture(t)
+		// Allow candidate 300185.SZ to receive allocation so reducing stock 1 (000858.SZ) to 0% solves cleanly.
+		cand := &p.Alternatives[0].Allocations[2]
+		cand.Investment.Action, cand.Maximum = "allocate", 45
+		cand.Conditions = []AllocationCondition{{Kind: "exit", Text: "经营恶化退出", Verification: "财报核验", Status: "pending", EvidenceRefs: cand.EvidenceRefs}}
+		a := &p.Alternatives[0].Allocations[1]
+		a.Minimum, a.Maximum, a.Investment.Action = 0, 0, "wait"
+		_, err := decodeInitialProposal(context.Background(), j, programProposalJSON(t, p))
+		var parts *proposalPartsError
+		if !errors.As(err, &parts) || !strings.Contains(err.Error(), "投资行动不一致") {
+			t.Fatalf("expected action-range conflict, got %v", err)
+		}
+		corrected := *a
+		inv := *a.Investment
+		inv.Action = "reduce"
+		corrected.Investment = &inv
+		fromPatch, err := repairProposalParts(context.Background(), j, parts, partsPatch(t, map[string]any{"allocation:" + a.Symbol: programAllocation(corrected)}))
+		if err != nil {
+			t.Fatalf("partial repair rejected valid action conflict fix: %v", err)
+		}
+		if fromPatch.Alternatives[0].Allocations[1].Investment.Action != "reduce" {
+			t.Fatalf("unexpected repaired action: %+v", fromPatch.Alternatives[0].Allocations[1].Investment)
+		}
+	})
 }

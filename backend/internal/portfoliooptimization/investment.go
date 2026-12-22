@@ -79,14 +79,8 @@ func validateInvestment(job Job, a Allocation) error {
 	if err := validateCurrentDeductedProfit(a.Symbol, i.Business+"；"+i.Growth, pi.InvestmentFinancialFacts(r)); err != nil {
 		return err
 	}
-	if i.Role == "防守" && r.Analysis.Trend.ATR14Percent > 5 {
-		facts := pi.InvestmentFinancialFacts(r)
-		net, deducted := facts[a.Symbol+".financial.net_profit"], facts[a.Symbol+".financial.deducted_net_profit"]
-		n, nok := net.Value.(float64)
-		d, dok := deducted.Value.(float64)
-		if net.Available && deducted.Available && nok && dok && n < 0 && d < 0 {
-			return fmt.Errorf("%s双亏且ATR超过5%%，减仓操作不代表该股是防守资产；保留投资方向并修正角色", a.Symbol)
-		}
+	if invalidDefensiveRole(job, a.Symbol, i) {
+		return fmt.Errorf("%s双亏且ATR超过5%%，减仓操作不代表该股是防守资产；保留投资方向并修正角色", a.Symbol)
 	}
 	if (rr.Decision.Status != "conditional" || rr.Decision.Horizon != i.Horizon) && strings.TrimSpace(i.PriorOpinion) == "" {
 		return fmt.Errorf("%s须解释原观察/无计划意见与本次组合判断的关系", a.Symbol)
@@ -109,6 +103,35 @@ func validateInvestment(job Job, a Allocation) error {
 		}
 	}
 	return nil
+}
+
+func invalidDefensiveRole(job Job, symbol string, i *InvestmentJudgment) bool {
+	if i == nil || i.Role != "防守" {
+		return false
+	}
+	r, ok := researchFor(job, symbol)
+	if !ok || r.Analysis == nil || r.Analysis.Trend.ATR14Percent <= 5 {
+		return false
+	}
+	facts := pi.InvestmentFinancialFacts(r)
+	net, deducted := facts[symbol+".financial.net_profit"], facts[symbol+".financial.deducted_net_profit"]
+	n, nok := net.Value.(float64)
+	d, dok := deducted.Value.(float64)
+	return net.Available && deducted.Available && nok && dok && n < 0 && d < 0
+}
+
+func hasActionRangeConflict(job Job, a Allocation) bool {
+	if a.Investment == nil {
+		return false
+	}
+	trial := a
+	deriveAllocation(job, &trial)
+	if trial.Suitable == in(trial.Investment.Action, "allocate", "wait") {
+		return false
+	}
+	r, ok := researchFor(job, a.Symbol)
+	zeroCandidate := ok && trial.Investment.Action == "wait" && !trial.Suitable && r.Holding.Weight == 0 && trial.Minimum == 0 && trial.Maximum == 0 && trial.Preferred == 0
+	return !zeroCandidate
 }
 
 var routineAuditCaveat = regexp.MustCompile(`^(?:业绩预告|预告|业绩快报|快报|财报|业绩|数据)?(?:尚未|未经|未)(?:正式)?审计[。；;，,\s]*$`)
@@ -356,18 +379,8 @@ func validateReviewedComparisons(job Job, plan Plan, review Assessment) error {
 	if len(review.InvestmentComparisons) > 8 {
 		return fmt.Errorf("复评投资比较最多8项")
 	}
-	a, b := plan.Original.Request.Holdings, plan.Target
-	if plan.AssessmentOrder == "target_first" {
-		a, b = b, a
-	}
-	preferred, other := b, a
-	if review.Preferred == "a" {
-		preferred, other = a, b
-	}
-	pw, _, _ := weights(preferred, false)
-	ow, _, _ := weights(other, false)
 	for _, c := range review.InvestmentComparisons {
-		if review.Preferred == "neither" || pw[c.PreferredSymbol] <= ow[c.PreferredSymbol] || pw[c.OtherSymbol] >= ow[c.OtherSymbol] {
+		if review.Preferred == "neither" || invalidReviewedComparisonDirection(plan, review.Preferred, c) {
 			return fmt.Errorf("复评投资比较股票与实际偏好资金方向不一致")
 		}
 		if err := validateInvestmentComparison(job, InvestmentComparison{FromSymbol: c.OtherSymbol, ToSymbol: c.PreferredSymbol, Dimension: c.Dimension, Reason: c.Reason, Tradeoff: c.Tradeoff, EvidenceRefs: c.EvidenceRefs}); err != nil {
@@ -375,6 +388,27 @@ func validateReviewedComparisons(job Job, plan Plan, review Assessment) error {
 		}
 	}
 	return nil
+}
+
+func invalidReviewedComparisonDirection(plan Plan, preferredSide string, c ReviewedInvestmentComparison) bool {
+	if preferredSide != "a" && preferredSide != "b" {
+		return true
+	}
+	target := plan.Target
+	if len(target) == 0 {
+		target = plan.Proposed.Request.Holdings
+	}
+	a, b := plan.Original.Request.Holdings, target
+	if plan.AssessmentOrder == "target_first" {
+		a, b = b, a
+	}
+	preferred, other := b, a
+	if preferredSide == "a" {
+		preferred, other = a, b
+	}
+	pw, _, _ := weights(preferred, false)
+	ow, _, _ := weights(other, false)
+	return pw[c.PreferredSymbol] <= ow[c.PreferredSymbol] || pw[c.OtherSymbol] >= ow[c.OtherSymbol]
 }
 
 func reviewConfirmsImprovement(job Job, plan Plan, review Assessment) bool {
