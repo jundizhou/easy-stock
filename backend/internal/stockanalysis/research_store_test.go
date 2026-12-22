@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -218,4 +220,181 @@ func TestResearchCompletionHandlerReceivesPersistedTerminalResult(t *testing.T) 
 		}
 		store.Close()
 	}
+}
+
+func TestAppendResearchSourcesVersionsOnlyOnActualSnapshotChange(t *testing.T) {
+	_, snapshot := researchFixture(t)
+	startVersion := snapshot.Version
+	existing := snapshot.Sources[0]
+	if added := AppendResearchSources(&snapshot, []ResearchSource{existing}); added != 0 || snapshot.Version != startVersion {
+		t.Fatalf("duplicate source bumped version: added=%d version=%d want=%d", added, snapshot.Version, startVersion)
+	}
+	afterCutoff := ResearchSource{ID: "s-after-cutoff-1", Content: "late disclosure", PublishedAt: snapshot.CutoffAt.Add(time.Hour)}
+	if added := AppendResearchSources(&snapshot, []ResearchSource{afterCutoff}); added != 0 || snapshot.Version != startVersion+1 {
+		t.Fatalf("limitation-only change did not bump version: added=%d version=%d want=%d", added, snapshot.Version, startVersion+1)
+	}
+	afterCutoffRepeat := ResearchSource{ID: "s-after-cutoff-2", Content: "second late disclosure", PublishedAt: snapshot.CutoffAt.Add(2 * time.Hour)}
+	if added := AppendResearchSources(&snapshot, []ResearchSource{afterCutoffRepeat}); added != 0 || snapshot.Version != startVersion+1 {
+		t.Fatalf("repeated limitation without snapshot change bumped version: added=%d version=%d want=%d", added, snapshot.Version, startVersion+1)
+	}
+}
+
+func TestResearchServiceFilteredSupplementAndSaveFailureIsolation(t *testing.T) {
+	t.Run("filtered supplement bumps version and unblocks next symbol", func(t *testing.T) {
+		store, err := OpenResearchStore("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		svc := NewResearchService(store, func(_ context.Context, req ResearchRequest, publish ResearchPublisher) (Analysis, *ResearchSnapshot, error) {
+			a, s := researchFixture(t)
+			a.Symbol, s.Symbol = req.Symbol, req.Symbol
+			a.AI = AISynthesisStatus{Status: "ready"}
+			if err := publish("baseline", "baseline", &a, &s); err != nil {
+				return a, &s, err
+			}
+			AppendResearchSources(&s, []ResearchSource{{ID: "after-cutoff", Content: "late", PublishedAt: s.CutoffAt.Add(time.Hour)}})
+			return a, &s, nil
+		})
+		defer svc.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		first, err := svc.Start(ctx, ResearchRequest{Symbol: "600519"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doneFirst, err := svc.Wait(ctx, first.ID)
+		if err != nil || doneFirst.Status != "succeeded" || doneFirst.Snapshot == nil || doneFirst.Snapshot.Version != 2 {
+			t.Fatalf("first job = %+v, err = %v", doneFirst, err)
+		}
+		second, err := svc.Start(ctx, ResearchRequest{Symbol: "000858"})
+		if err != nil {
+			t.Fatalf("second symbol blocked: %v", err)
+		}
+		doneSecond, err := svc.Wait(ctx, second.ID)
+		if err != nil || doneSecond.Status != "succeeded" {
+			t.Fatalf("second job = %+v, err = %v", doneSecond, err)
+		}
+	})
+
+	t.Run("version conflict falls back to last valid snapshot as failed without blocking next symbol", func(t *testing.T) {
+		store, err := OpenResearchStore("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		var conflictFirst atomic.Bool
+		conflictFirst.Store(true)
+		svc := NewResearchService(store, func(_ context.Context, req ResearchRequest, publish ResearchPublisher) (Analysis, *ResearchSnapshot, error) {
+			a, s := researchFixture(t)
+			a.Symbol, s.Symbol = req.Symbol, req.Symbol
+			a.AI = AISynthesisStatus{Status: "ready"}
+			if err := publish("baseline", "baseline", &a, &s); err != nil {
+				return a, &s, err
+			}
+			if conflictFirst.Swap(false) {
+				// Simulate unversioned mutation conflict at terminal save.
+				s.Limitations = append(s.Limitations, "unversioned direct mutation")
+				a.ResearchReport = &ResearchReport{}
+			}
+			return a, &s, nil
+		})
+		defer svc.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		first, err := svc.Start(ctx, ResearchRequest{Symbol: "600519"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doneFirst, err := svc.Wait(ctx, first.ID)
+		if err != nil {
+			t.Fatalf("wait returned unexpected error: %v", err)
+		}
+		if doneFirst.Status != "failed" || !strings.Contains(doneFirst.Error, ErrSnapshotImmutable.Error()) {
+			t.Fatalf("expected failed status with immutable error, got status=%s err=%q", doneFirst.Status, doneFirst.Error)
+		}
+		if doneFirst.Analysis != nil && doneFirst.Analysis.ResearchReport != nil {
+			t.Fatal("version-conflicted job leaked fake-success ResearchReport")
+		}
+		if doneFirst.Snapshot == nil || slices.Contains(doneFirst.Snapshot.Limitations, "unversioned direct mutation") {
+			t.Fatalf("last valid snapshot was not restored: %+v", doneFirst.Snapshot)
+		}
+		second, err := svc.Start(ctx, ResearchRequest{Symbol: "000858"})
+		if err != nil {
+			t.Fatalf("next symbol blocked after version conflict: %v", err)
+		}
+		doneSecond, err := svc.Wait(ctx, second.ID)
+		if err != nil || doneSecond.Status != "succeeded" {
+			t.Fatalf("second job = %+v, err = %v", doneSecond, err)
+		}
+	})
+
+	t.Run("transient terminal write error retries and persistent write error reports to waiter without bricking service", func(t *testing.T) {
+		store, err := OpenResearchStore("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+
+		var transientFailures atomic.Int32
+		var persistentFail atomic.Bool
+		store.beforeSave = func(job ResearchJob) error {
+			if job.CompletedAt == nil {
+				return nil
+			}
+			if persistentFail.Load() {
+				return errors.New("disk full")
+			}
+			if transientFailures.Add(-1) >= 0 {
+				return errors.New("database is locked")
+			}
+			return nil
+		}
+
+		svc := NewResearchService(store, func(_ context.Context, req ResearchRequest, publish ResearchPublisher) (Analysis, *ResearchSnapshot, error) {
+			a, s := researchFixture(t)
+			a.Symbol, s.Symbol = req.Symbol, req.Symbol
+			a.AI = AISynthesisStatus{Status: "ready"}
+			if err := publish("baseline", "baseline", &a, &s); err != nil {
+				return a, &s, err
+			}
+			return a, &s, nil
+		})
+		defer svc.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		transientFailures.Store(2)
+		first, err := svc.Start(ctx, ResearchRequest{Symbol: "600519"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doneFirst, err := svc.Wait(ctx, first.ID)
+		if err != nil || doneFirst.Status != "succeeded" {
+			t.Fatalf("transient retry failed: job=%+v err=%v", doneFirst, err)
+		}
+
+		persistentFail.Store(true)
+		second, err := svc.Start(ctx, ResearchRequest{Symbol: "000858"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, waitErr := svc.Wait(ctx, second.ID)
+		if waitErr == nil || !strings.Contains(waitErr.Error(), "disk full") {
+			t.Fatalf("expected waiter to receive persistent storage error, got %v", waitErr)
+		}
+
+		persistentFail.Store(false)
+		third, err := svc.Start(ctx, ResearchRequest{Symbol: "300750"})
+		if err != nil {
+			t.Fatalf("service bricked after persistent terminal save failure: %v", err)
+		}
+		doneThird, err := svc.Wait(ctx, third.ID)
+		if err != nil || doneThird.Status != "succeeded" {
+			t.Fatalf("third job after recovery = %+v, err = %v", doneThird, err)
+		}
+	})
 }

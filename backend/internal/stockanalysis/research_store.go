@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 
 	_ "modernc.org/sqlite"
 )
+
+var ErrSnapshotImmutable = errors.New("同一版本的研究快照不可改写")
 
 type ResearchJob struct {
 	ID              string                `json:"id"`
@@ -70,7 +73,10 @@ func (job ResearchJob) Summary() ResearchJobSummary {
 	return item
 }
 
-type ResearchStore struct{ db *sql.DB }
+type ResearchStore struct {
+	db         *sql.DB
+	beforeSave func(ResearchJob) error
+}
 
 func OpenResearchStore(path string) (*ResearchStore, error) {
 	path = strings.TrimSpace(path)
@@ -113,6 +119,11 @@ func (s *ResearchStore) Close() error {
 }
 
 func (s *ResearchStore) Save(ctx context.Context, job ResearchJob) error {
+	if s.beforeSave != nil {
+		if err := s.beforeSave(job); err != nil {
+			return err
+		}
+	}
 	encoded, err := json.Marshal(job)
 	if err != nil {
 		return err
@@ -142,7 +153,7 @@ func (s *ResearchStore) Save(ctx context.Context, job ResearchJob) error {
 			return err
 		}
 		if existing != string(data) {
-			return fmt.Errorf("同一版本的研究快照不可改写")
+			return ErrSnapshotImmutable
 		}
 	}
 	return tx.Commit()

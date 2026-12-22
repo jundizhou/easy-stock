@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ type ResearchService struct {
 	prepare             ResearchPreparation
 	mu                  sync.Mutex
 	active              map[string]activeResearch
+	terminalErrors      map[string]error
+	terminalOrder       []string
 	workers             chan struct{}
 	wg                  sync.WaitGroup
 	closed              bool
@@ -40,7 +43,7 @@ func NewResearchService(store *ResearchStore, run ResearchRunner, onComplete ...
 }
 
 func NewResearchServiceWithPreparation(store *ResearchStore, run ResearchRunner, prepare ResearchPreparation, onComplete ...func(ResearchJob)) *ResearchService {
-	s := &ResearchService{store: store, run: run, prepare: prepare, active: map[string]activeResearch{}, workers: make(chan struct{}, 2)}
+	s := &ResearchService{store: store, run: run, prepare: prepare, active: map[string]activeResearch{}, terminalErrors: map[string]error{}, workers: make(chan struct{}, 2)}
 	if len(onComplete) > 0 {
 		s.onComplete = onComplete[0]
 	}
@@ -153,10 +156,16 @@ func (s *ResearchService) execute(ctx context.Context, key string, job ResearchJ
 		}
 		s.mu.Unlock()
 	}()
+	lastValidSnapshot := cloneResearchSnapshot(job.Snapshot)
 	execution := &researchExecution{checkpoint: job.Checkpoint}
 	if job.ResumedFrom != "" {
 		previous := job
 		execution.resume = &previous
+	}
+	execution.onSnapshot = func(snap *ResearchSnapshot) {
+		if snap != nil {
+			job.Snapshot = snap
+		}
 	}
 	execution.save = func(cp *ResearchCheckpoint) error {
 		job.Checkpoint = cp
@@ -164,7 +173,12 @@ func (s *ResearchService) execute(ctx context.Context, key string, job ResearchJ
 		// A cancellation must not discard the last completed model stage.
 		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return s.store.Save(saveCtx, job)
+		err := s.store.Save(saveCtx, job)
+		if err == nil {
+			lastValidSnapshot = cloneResearchSnapshot(job.Snapshot)
+			s.clearTerminalError(job.ID)
+		}
+		return err
 	}
 	ctx = context.WithValue(ctx, researchExecutionKey{}, execution)
 	publish := func(stage, message string, analysis *Analysis, snapshot *ResearchSnapshot) error {
@@ -179,7 +193,12 @@ func (s *ResearchService) execute(ctx context.Context, key string, job ResearchJ
 		if snapshot != nil {
 			job.Snapshot = snapshot
 		}
-		return s.store.Save(ctx, job)
+		err := s.store.Save(ctx, job)
+		if err == nil {
+			lastValidSnapshot = cloneResearchSnapshot(job.Snapshot)
+			s.clearTerminalError(job.ID)
+		}
+		return err
 	}
 	var analysis Analysis
 	var snapshot *ResearchSnapshot
@@ -244,16 +263,111 @@ func (s *ResearchService) execute(ctx context.Context, key string, job ResearchJ
 		job.Stage = "completed"
 		job.Message = "研究完成"
 	}
-	saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if saveErr := s.store.Save(saveCtx, job); saveErr != nil {
-		// A persisted running state is marked interrupted at the next startup.
-		s.mu.Lock()
-		s.initializationError = fmt.Errorf("保存研究结果失败：%w", saveErr)
-		s.mu.Unlock()
-	} else if s.onComplete != nil {
-		s.onComplete(job)
+	persisted, saveErr := s.persistTerminalJob(job, lastValidSnapshot)
+	if saveErr != nil {
+		// Isolate terminal persistence failures to the affected job so subsequent
+		// research tasks remain startable, while surfacing the error to waiters.
+		s.recordTerminalError(job.ID, fmt.Errorf("保存研究结果失败：%w", saveErr))
+	} else {
+		s.clearTerminalError(job.ID)
+		if s.onComplete != nil {
+			s.onComplete(persisted)
+		}
 	}
+}
+
+func cloneResearchSnapshot(snapshot *ResearchSnapshot) *ResearchSnapshot {
+	if snapshot == nil {
+		return nil
+	}
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		return nil
+	}
+	var copy ResearchSnapshot
+	if err := json.Unmarshal(data, &copy); err != nil {
+		return nil
+	}
+	return &copy
+}
+
+func (s *ResearchService) saveWithRetry(job ResearchJob) error {
+	backoffs := []time.Duration{0, 40 * time.Millisecond, 120 * time.Millisecond}
+	var lastErr error
+	for _, wait := range backoffs {
+		if wait > 0 {
+			time.Sleep(wait)
+		}
+		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		lastErr = s.store.Save(saveCtx, job)
+		cancel()
+		if lastErr == nil || errors.Is(lastErr, ErrSnapshotImmutable) {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
+func (s *ResearchService) persistTerminalJob(job ResearchJob, lastValidSnapshot *ResearchSnapshot) (ResearchJob, error) {
+	saveErr := s.saveWithRetry(job)
+	if saveErr == nil {
+		return job, nil
+	}
+	if !errors.Is(saveErr, ErrSnapshotImmutable) {
+		return job, saveErr
+	}
+	fallback := job
+	now := time.Now().UTC()
+	fallback.Status = "failed"
+	fallback.Stage = "failed"
+	fallback.Message = "研究未完成，已保存可用数据"
+	conflictMsg := fmt.Sprintf("保存研究结果失败：%v", saveErr)
+	if fallback.Error != "" && !strings.Contains(fallback.Error, saveErr.Error()) {
+		fallback.Error = fallback.Error + "；" + conflictMsg
+	} else if fallback.Error == "" {
+		fallback.Error = conflictMsg
+	}
+	if fallback.Analysis != nil && fallback.Analysis.ResearchReport != nil {
+		baseline := QuantitativeOnly(*fallback.Analysis)
+		baseline.AnalysisID = fallback.ID
+		fallback.Analysis = &baseline
+	}
+	fallback.Snapshot = lastValidSnapshot
+	fallback.UpdatedAt = now
+	fallback.CompletedAt = &now
+	if fallbackErr := s.saveWithRetry(fallback); fallbackErr != nil {
+		return job, errors.Join(saveErr, fallbackErr)
+	}
+	return fallback, nil
+}
+
+func (s *ResearchService) recordTerminalError(id string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.terminalErrors == nil {
+		s.terminalErrors = map[string]error{}
+	}
+	if _, exists := s.terminalErrors[id]; !exists {
+		s.terminalOrder = append(s.terminalOrder, id)
+		for len(s.terminalOrder) > 256 {
+			evict := s.terminalOrder[0]
+			s.terminalOrder = s.terminalOrder[1:]
+			delete(s.terminalErrors, evict)
+		}
+	}
+	s.terminalErrors[id] = err
+}
+
+func (s *ResearchService) clearTerminalError(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.terminalErrors, id)
+}
+
+func (s *ResearchService) terminalError(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.terminalErrors[id]
 }
 
 func formatResearchDuration(duration time.Duration) string {
@@ -267,12 +381,19 @@ func (s *ResearchService) Wait(ctx context.Context, id string) (ResearchJob, err
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if termErr := s.terminalError(id); termErr != nil {
+			job, _ := s.store.Get(ctx, id)
+			return job, termErr
+		}
 		job, err := s.store.Get(ctx, id)
 		if err != nil {
 			return job, err
 		}
 		if job.Status != "running" && job.Status != "queued" {
 			return job, nil
+		}
+		if termErr := s.terminalError(id); termErr != nil {
+			return job, termErr
 		}
 		select {
 		case <-ctx.Done():

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -321,19 +322,25 @@ func AppendResearchSources(snapshot *ResearchSnapshot, sources []ResearchSource)
 		seen[source.ID] = true
 	}
 	added := 0
+	mutated := false
 	for _, source := range sources {
 		if seen[source.ID] || source.ID == "" || strings.TrimSpace(source.Content) == "" || len(snapshot.Sources) >= 60 {
 			continue
 		}
 		if !source.PublishedAt.IsZero() && source.PublishedAt.After(snapshot.CutoffAt) {
-			snapshot.Limitations = uniqueStrings(append(snapshot.Limitations, "补充材料含分析时点之后的披露，已排除，重新分析后才可使用"), 24)
+			next := uniqueStrings(append(snapshot.Limitations, "补充材料含分析时点之后的披露，已排除，重新分析后才可使用"), 24)
+			if !slices.Equal(snapshot.Limitations, next) {
+				snapshot.Limitations = next
+				mutated = true
+			}
 			continue
 		}
 		seen[source.ID] = true
 		snapshot.Sources = append(snapshot.Sources, source)
 		added++
+		mutated = true
 	}
-	if added > 0 {
+	if mutated {
 		snapshot.Version++
 	}
 	return added

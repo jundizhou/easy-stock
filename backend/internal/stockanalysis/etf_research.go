@@ -209,20 +209,28 @@ func RunETFResearch(ctx context.Context, prompter agent.Prompter, snapshot *Rese
 				sources, loadErr := supplement(sub, *snapshot, *q)
 				cancel()
 				if loadErr == nil && len(sources) > 0 {
+					beforeVersion := snapshot.Version
 					AppendResearchSources(snapshot, sources)
 					q.EvidenceSourceIDs = availableResearchSourceIDs(*snapshot, sources)
 					accepted := map[string]bool{}
 					for _, id := range q.EvidenceSourceIDs {
 						accepted[id] = true
 					}
+					announcementMutated := false
 					for j := range snapshot.ETF.Announcements {
 						for _, source := range sources {
 							notice := &snapshot.ETF.Announcements[j]
 							if accepted[source.ID] && source.URL == notice.URL && source.Kind == "announcement" {
-								notice.Content = source.Content
-								notice.ContentStatus = source.ContentStatus
+								if notice.Content != source.Content || notice.ContentStatus != source.ContentStatus {
+									notice.Content = source.Content
+									notice.ContentStatus = source.ContentStatus
+									announcementMutated = true
+								}
 							}
 						}
+					}
+					if announcementMutated && snapshot.Version == beforeVersion {
+						snapshot.Version++
 					}
 					if len(q.EvidenceSourceIDs) > 0 {
 						q.Status = "retrieved"
