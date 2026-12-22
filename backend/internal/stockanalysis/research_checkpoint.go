@@ -44,6 +44,7 @@ type researchExecution struct {
 	checkpoint *ResearchCheckpoint
 	identity   string
 	save       func(*ResearchCheckpoint) error
+	onSnapshot func(*ResearchSnapshot)
 }
 
 func ResearchResumeData(ctx context.Context) *ResearchJob {
@@ -91,6 +92,9 @@ func saveResearchCheckpoint(ctx context.Context, cp *ResearchCheckpoint, snapsho
 	execution, _ := ctx.Value(researchExecutionKey{}).(*researchExecution)
 	if execution == nil || execution.save == nil {
 		return nil
+	}
+	if execution.onSnapshot != nil {
+		execution.onSnapshot(snapshot)
 	}
 	return execution.save(cp)
 }
