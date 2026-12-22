@@ -3,14 +3,14 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const HERMES_AGENT_VERSION = '0.22.5';
-export const HERMES_AGENT_TAG = 'v0.22.5';
+export const HERMES_AGENT_VERSION = '1.0.8';
+export const HERMES_AGENT_TAG = 'v1.0.8';
 export const HERMES_AGENT_SOURCE = `https://codeload.github.com/NousResearch/hermes-agent/tar.gz/refs/tags/${HERMES_AGENT_TAG}`;
-export const HERMES_SOURCE_SHA256 = 'a8f67e5ec14fea681acef6cc7ff1553f002bb6101fd2df22bfdd4b7eecc54eb2';
+export const HERMES_SOURCE_SHA256 = 'fd71bb59a1edd44c2cb88786d63055535694d7edce086c5616db7b6a33ce9307';
 export const HERMES_SOURCE_FILES = {
-	'hermes_cli/__init__.py': '6a4ab05b8621ec1cd66a5abbe30fa32ed5bddddea95903036da01f0af1af94ce',
-	'tui_gateway/entry.py': 'e58c125e3b5d7b2cfd310cd9d63f77590baa170cba2eb7ce589eb7e7e82b5736',
-	'pyproject.toml': '68325d6717bd4ebc3a7b015c5150bea4d5600c612259b9b7393e964caa828761',
+	'hermes_cli/__init__.py': '980efcc4bd80193e3258b85df02262e39de771352db445c7f3cad56bf6b41eb4',
+	'tui_gateway/entry.py': 'af3af89d6f0617d78d8f7455b6dacd3f5e01eabeef9ebf14a2570b7ac5c62fe3',
+	'pyproject.toml': '31164e0a1e0d8b9c53b40a79f1935606100b3865e782e93c5af26c28c68a3f02',
 };
 
 export function hermesRuntimePython(runtimeRoot, platform = process.platform) {
@@ -60,7 +60,7 @@ export function prepareHermesRuntime({
 			fs.mkdirSync(sourceRoot);
 			run('tar', ['-xzf', path.basename(archive), '-C', 'runtime/source', '--strip-components=1'], staging);
 			assertNoExternalSymlinks(sourceRoot);
-			const stamp = { schemaVersion: 2, commit: 'bf0203a794a07aac3ff764972ab9087baa4e4f4e', baseVersion: HERMES_AGENT_VERSION, displayVersion: HERMES_AGENT_VERSION, distance: 0, source: 'build', distribution: 'desktop-app', updateMechanism: 'external', payload: 'bootstrap' };
+			const stamp = { schemaVersion: 2, commit: 'a6a705983d77be85fa50121eb5f7768f4f6c321d', baseVersion: HERMES_AGENT_VERSION, displayVersion: HERMES_AGENT_VERSION, distance: 0, source: 'build', distribution: 'desktop-app', updateMechanism: 'external', payload: 'bootstrap' };
 			fs.writeFileSync(path.join(sourceRoot, 'install-stamp.json'), JSON.stringify(stamp) + '\n');
 			run(uv, ['venv', path.join(builtRoot, 'venv'), '--python', '3.14', '--managed-python', '--relocatable', '--link-mode', 'copy'], staging);
 			const venvPython = hermesVenvPython(builtRoot, platform);

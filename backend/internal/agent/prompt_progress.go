@@ -128,10 +128,13 @@ func (w *promptWatchdog) observe(frame rpcFrame) {
 		}
 	case "notification.show", "status.update", "thinking.delta":
 		// Retry/wait notices are diagnostics, never evidence of generation.
+		// Hermes 1.0+ emits both a thinking.delta and a lifecycle status.update
+		// for the same "(attempt N/M)" retry; deduplicate by attempt marker.
 		status := firstNonEmpty(eventText(frame, "kind"), eventText(frame, "key")) + " " + text
 		lower := strings.ToLower(status)
-		if (strings.Contains(lower, "retry") || strings.Contains(lower, "重试")) && status != w.lastRetry {
-			w.lastRetry = status
+		retryKey := retryDedupeKey(lower, status)
+		if (strings.Contains(lower, "retry") || strings.Contains(lower, "重试")) && retryKey != w.lastRetry {
+			w.lastRetry = retryKey
 			w.progress.RetryCount++
 			w.progress.Event = "retry"
 			retrying = true
@@ -149,4 +152,14 @@ func (w *promptWatchdog) observe(frame rpcFrame) {
 		w.lastNotified = time.Now()
 		w.options.OnProgress(w.snapshot())
 	}
+}
+
+func retryDedupeKey(lower, fallback string) string {
+	if idx := strings.Index(lower, "(attempt "); idx >= 0 {
+		rest := lower[idx:]
+		if end := strings.IndexByte(rest, ')'); end > 0 {
+			return rest[:end+1]
+		}
+	}
+	return fallback
 }

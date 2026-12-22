@@ -117,7 +117,7 @@ func (r *CodexRuntime) renderConfiguration(options PromptOptions) (string, map[s
 		fmt.Fprintf(&b, "model_reasoning_effort = %s\n", strconv.Quote(effort))
 	}
 	fmt.Fprintf(&b, "[model_providers.easy-stock]\nname = \"easy-stock\"\nbase_url = %s\nwire_api = \"responses\"\nenv_key = \"EASY_STOCK_MODEL_API_KEY\"\nrequires_openai_auth = false\nsupports_websockets = false\nstream_idle_timeout_ms = %d\n", strconv.Quote(strings.TrimRight(cfg.BaseURL, "/")), appsettings.NormalizeLLMResponseTimeoutSeconds(cfg.ResponseTimeoutSeconds)*1000)
-	b.WriteString("[skills]\nbundled = { enabled = false }\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n[shell_environment_policy]\ninherit = \"core\"\nignore_default_excludes = false\nexclude = [\"*KEY*\", \"*TOKEN*\", \"*SECRET*\", \"*PASSWORD*\", \"*COOKIE*\"]\n[features]\nmulti_agent = false\nmemories = false\nshell_snapshot = false\ngoals = false\nsleep_tool = false\nhooks = false\nplugins = false\napps = false\nskill_mcp_dependency_install = false\n")
+	b.WriteString("[skills]\nbundled = { enabled = false }\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n[shell_environment_policy]\ninherit = \"core\"\nignore_default_excludes = false\nexclude = [\"*KEY*\", \"*TOKEN*\", \"*SECRET*\", \"*PASSWORD*\", \"*COOKIE*\"]\n[features]\nmulti_agent = false\nmemories = false\nshell_snapshot = false\ngoals = false\nsleep_tool = false\nhooks = false\nplugins = false\napps = false\nskill_mcp_dependency_install = false\nomit_skill_descriptions = false\n")
 	if options.Sandbox || options.DisableTools {
 		b.WriteString("shell_tool = false\nunified_exec = false\nview_image = false\n[tools]\nview_image = false\nexperimental_request_user_input = { enabled = false }\nupdate_plan = { enabled = false }\n")
 	}

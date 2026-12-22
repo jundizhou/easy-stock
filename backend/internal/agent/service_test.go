@@ -155,3 +155,38 @@ func TestSkillsGenerationChangesOnRemoval(t *testing.T) {
 		t.Fatal("generation ignores skill resources")
 	}
 }
+
+func TestConfigurationIdentityIgnoresHermesRuntimeMetadata(t *testing.T) {
+	s := testService(t)
+	beforeConfigID := s.configurationID()
+	ctxBefore, releaseBefore, err := s.BindTask(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseBefore()
+	beforeBoundID := BoundConfigurationIdentity(ctxBefore)
+
+	// Hermes 1.0+ persists runtime metadata such as monitoring.install_id and
+	// _config_version into HERMES_HOME/config.yaml on first gateway startup.
+	config, err := s.readConfigMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config["monitoring"] = map[string]any{"install_id": "29155897-3f64-46d6-b5be-eaadfd2559c9"}
+	config["_config_version"] = 60
+	if err := s.writeConfigMap(config); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := s.configurationID(); got != beforeConfigID {
+		t.Fatalf("configurationID changed on unmanaged Hermes runtime metadata: got %s, want %s", got, beforeConfigID)
+	}
+	ctxAfter, releaseAfter, err := s.BindTask(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseAfter()
+	if got := BoundConfigurationIdentity(ctxAfter); got != beforeBoundID {
+		t.Fatalf("BoundConfigurationIdentity changed on unmanaged Hermes runtime metadata: got %s, want %s", got, beforeBoundID)
+	}
+}

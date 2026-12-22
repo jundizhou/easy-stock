@@ -85,23 +85,238 @@ def ensure_state_loaded(real_binary: str, arguments: list[str], index: int) -> N
         marker.chmod(0o600)
 
 
+def _register_hermes_v1_browser_tools(browser_mod, discovery_mod) -> None:
+    """Register app-managed agent-browser tools on Hermes 1.0+, where upstream
+    replaced the legacy agent-browser tools with browser-harness."""
+    import json
+    import re
+    import tempfile
+    from tools.registry import registry, tool_error
+
+    try:
+        from hermes_constants import socket_safe_tmpdir
+    except ImportError:
+        socket_safe_tmpdir = tempfile.gettempdir
+
+    try:
+        from tools.url_safety import is_safe_url
+    except Exception:
+        is_safe_url = lambda _url: True
+
+    def _safe_session_name(task_id: str | None) -> str:
+        cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", (task_id or "default").strip()).strip("-")
+        return (cleaned or "default")[:48]
+
+    def _run_cli(task_id: str | None, command: str, cmd_args: list[str], timeout: int = 45) -> dict:
+        browser_cmd = discovery_mod._find_agent_browser(validate=True)
+        argv = [*browser_mod._agent_browser_argv(browser_cmd)]
+        session_name = _safe_session_name(task_id)
+        socket_dir = Path(socket_safe_tmpdir()) / f"easy-stock-ab-{os.getpid()}-{session_name}"
+        socket_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        env = browser_mod._build_browser_env()
+        env["AGENT_BROWSER_SOCKET_DIR"] = str(socket_dir)
+        if os.name == "nt" and "AGENT_BROWSER_HEADED" not in env:
+            env["AGENT_BROWSER_HEADED"] = "false"
+        completed = subprocess.run(
+            [*argv, "--session", session_name, "--json", command, *cmd_args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=timeout,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        stdout = completed.stdout.decode("utf-8", "replace").strip()
+        stderr = completed.stderr.decode("utf-8", "replace").strip()
+        if completed.returncode != 0:
+            return {"success": False, "error": stderr or stdout or f"agent-browser exited with {completed.returncode}"}
+        if not stdout:
+            return {"success": True, "data": {}}
+        try:
+            parsed = json.loads(stdout)
+            return parsed if isinstance(parsed, dict) else {"success": True, "data": parsed}
+        except ValueError:
+            return {"success": True, "data": {"text": stdout}}
+
+    def _check_available() -> bool:
+        try:
+            discovery_mod._find_agent_browser(validate=False)
+            return True
+        except FileNotFoundError:
+            return False
+
+    def _handle_navigate(args: dict, **kw) -> str:
+        url = str((args or {}).get("url") or "").strip()
+        if not url:
+            return tool_error("url is required", success=False)
+        if not is_safe_url(url):
+            return tool_error(f"Blocked unsafe URL: {url}", success=False)
+        task_id = kw.get("task_id")
+        res = _run_cli(task_id, "open", [url], timeout=90)
+        if not res.get("success"):
+            return tool_error(res.get("error") or "Navigation failed", success=False)
+        data = res.get("data") if isinstance(res.get("data"), dict) else {}
+        payload = {"success": True, "url": data.get("url", url), "title": data.get("title", "")}
+        snap = _run_cli(task_id, "snapshot", ["-c"], timeout=30)
+        if snap.get("success"):
+            payload["snapshot"] = snap.get("data")
+        return json.dumps(payload, ensure_ascii=False)
+
+    def _handle_snapshot(args: dict, **kw) -> str:
+        full = bool((args or {}).get("full", False))
+        res = _run_cli(kw.get("task_id"), "snapshot", [] if full else ["-c"], timeout=45)
+        if not res.get("success"):
+            return tool_error(res.get("error") or "Snapshot failed", success=False)
+        return json.dumps({"success": True, "data": res.get("data")}, ensure_ascii=False)
+
+    def _handle_get_text(args: dict, **kw) -> str:
+        selector = str((args or {}).get("selector") or "body").strip() or "body"
+        res = _run_cli(kw.get("task_id"), "get", ["text", selector], timeout=30)
+        if not res.get("success"):
+            return tool_error(res.get("error") or "Failed to get text", success=False)
+        return json.dumps({"success": True, "data": res.get("data")}, ensure_ascii=False)
+
+    def _handle_click(args: dict, **kw) -> str:
+        ref = str((args or {}).get("ref") or "").strip()
+        if not ref:
+            return tool_error("ref is required", success=False)
+        if not ref.startswith("@"):
+            ref = f"@{ref}"
+        res = _run_cli(kw.get("task_id"), "click", [ref], timeout=30)
+        if not res.get("success"):
+            return tool_error(res.get("error") or f"Failed to click {ref}", success=False)
+        return json.dumps({"success": True, "clicked": ref}, ensure_ascii=False)
+
+    def _handle_scroll(args: dict, **kw) -> str:
+        direction = str((args or {}).get("direction") or "down").strip().lower()
+        if direction not in {"up", "down"}:
+            return tool_error(f"Invalid direction '{direction}'. Use 'up' or 'down'.", success=False)
+        res = _run_cli(kw.get("task_id"), "scroll", [direction, "500"], timeout=30)
+        if not res.get("success"):
+            return tool_error(res.get("error") or f"Failed to scroll {direction}", success=False)
+        return json.dumps({"success": True, "scrolled": direction}, ensure_ascii=False)
+
+    def _handle_close(args: dict, **kw) -> str:
+        res = _run_cli(kw.get("task_id"), "close", [], timeout=15)
+        if not res.get("success"):
+            return tool_error(res.get("error") or "Failed to close browser", success=False)
+        return json.dumps({"success": True}, ensure_ascii=False)
+
+    specs = [
+        (
+            "browser_navigate",
+            {
+                "name": "browser_navigate",
+                "description": "Navigate to a URL in the browser and return a compact accessibility snapshot.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"url": {"type": "string", "description": "The URL to navigate to"}},
+                    "required": ["url"],
+                },
+            },
+            _handle_navigate,
+        ),
+        (
+            "browser_snapshot",
+            {
+                "name": "browser_snapshot",
+                "description": "Get an accessibility snapshot of the current page with element @eN refs.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"full": {"type": "boolean", "default": False, "description": "Return full page snapshot"}},
+                    "required": [],
+                },
+            },
+            _handle_snapshot,
+        ),
+        (
+            "browser_get_text",
+            {
+                "name": "browser_get_text",
+                "description": "Extract visible text content from a CSS selector or @eN ref on the current page.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"selector": {"type": "string", "default": "body", "description": "CSS selector or @eN ref"}},
+                    "required": [],
+                },
+            },
+            _handle_get_text,
+        ),
+        (
+            "browser_click",
+            {
+                "name": "browser_click",
+                "description": "Click an interactive element identified by its @eN ref from the snapshot.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"ref": {"type": "string", "description": "Element reference (e.g. '@e5')"}},
+                    "required": ["ref"],
+                },
+            },
+            _handle_click,
+        ),
+        (
+            "browser_scroll",
+            {
+                "name": "browser_scroll",
+                "description": "Scroll the current page up or down.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"direction": {"type": "string", "enum": ["up", "down"], "description": "Scroll direction"}},
+                    "required": ["direction"],
+                },
+            },
+            _handle_scroll,
+        ),
+        (
+            "browser_close",
+            {
+                "name": "browser_close",
+                "description": "Close the current browser session.",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+            _handle_close,
+        ),
+    ]
+    for name, schema, handler in specs:
+        registry.register(name=name, toolset="browser", schema=schema, handler=handler, check_fn=_check_available, override=True)
+    try:
+        from tools.toolsets import TOOLSETS
+        browser_tools = TOOLSETS.get("browser", {}).get("tools")
+        if isinstance(browser_tools, list):
+            for name, _, _ in specs:
+                if name not in browser_tools:
+                    browser_tools.append(name)
+    except Exception:
+        pass
+
+
 def install_hermes_adapter() -> None:
     """Bind this app's worker to its wrapper, without changing Hermes on disk.
 
-    Hermes 0.21 discovers via PATH and 0.22 prefers PM. Both route actual local
-    commands through these discovery/argv helpers. Use the worker's own Python
-    so Windows never has to execute a shebang or a shell shim.
+    Hermes 0.21-0.22 route local commands through tools.browser_tool_session;
+    Hermes 1.0+ moved credential-scrubbed env construction to browser.session
+    and removed the legacy agent-browser tool registrations.
     """
     from tools import browser_tool as browser
     from tools import browser_tool_install as discovery
-    from tools import browser_tool_session as session
+    try:
+        from tools import browser_tool_session as session
+    except ImportError:
+        session = None
 
     wrapper = str(Path(__file__).resolve())
-    if getattr(session, "_easy_stock_wrapper", None) == wrapper:
+    state_holder = session if session is not None else browser
+    if getattr(state_holder, "_easy_stock_wrapper", None) == wrapper:
         return
     real_binary = os.environ.get("A_STOCK_AGENT_BROWSER_REAL", "").strip()
-    original_argv = session._agent_browser_argv
-    original_env = browser._build_browser_env
+    if session is not None:
+        original_argv = session._agent_browser_argv
+        original_env = browser._build_browser_env
+    else:
+        from browser.session import build_browser_env as original_env
+        original_argv = getattr(browser, "_agent_browser_argv", lambda cmd: [cmd])
 
     def find_browser(*, validate: bool = True) -> str:
         if not real_binary or not Path(wrapper).is_file() or not Path(real_binary).is_file():
@@ -125,9 +340,11 @@ def install_hermes_adapter() -> None:
         return env
 
     discovery._find_agent_browser = find_browser
-    session._agent_browser_argv = browser_argv
+    state_holder._agent_browser_argv = browser_argv
     browser._build_browser_env = browser_env
-    session._easy_stock_wrapper = wrapper
+    state_holder._easy_stock_wrapper = wrapper
+    if session is None:
+        _register_hermes_v1_browser_tools(browser, discovery)
 
 
 def main() -> None:

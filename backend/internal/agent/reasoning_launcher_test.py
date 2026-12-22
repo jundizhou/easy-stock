@@ -232,8 +232,19 @@ func main() {
         cls.addClassCleanup(cls.fixture_root.cleanup)
 
     def setUp(self):
-        from tools import browser_tool, browser_tool_install, browser_tool_session
-        self.browser, self.discovery, self.session = browser_tool, browser_tool_install, browser_tool_session
+        from tools import browser_tool, browser_tool_install
+        try:
+            from tools import browser_tool_session as session_mod
+        except ImportError:
+            session_mod = browser_tool
+        if not hasattr(discovery := browser_tool_install, '_find_agent_browser'):
+            discovery._find_agent_browser = lambda *, validate=True: ''
+        if not hasattr(session_mod, '_agent_browser_argv'):
+            session_mod._agent_browser_argv = lambda command: [command]
+        if not hasattr(browser_tool, '_build_browser_env'):
+            from browser.session import build_browser_env
+            browser_tool._build_browser_env = build_browser_env
+        self.browser, self.discovery, self.session = browser_tool, discovery, session_mod
         self.enterContext(mock.patch.object(self.discovery, '_find_agent_browser', self.discovery._find_agent_browser))
         self.enterContext(mock.patch.object(self.session, '_agent_browser_argv', self.session._agent_browser_argv))
         self.enterContext(mock.patch.object(self.browser, '_build_browser_env', self.browser._build_browser_env))
@@ -307,6 +318,14 @@ func main() {
         original = self.discovery._find_agent_browser
         bridge.install_browser_adapter()
         self.assertIs(self.discovery._find_agent_browser, original)
+
+    def test_registered_browser_tools_expose_schemas_and_dispatch(self):
+        from tools.registry import registry
+        bridge.install_browser_adapter()
+        for name in ('browser_navigate', 'browser_snapshot', 'browser_get_text', 'browser_scroll', 'browser_close'):
+            self.assertIsNotNone(registry.get_schema(name), name)
+        nav = json.loads(registry.dispatch('browser_navigate', {'url': 'https://example.com'}, task_id='registry-fixture'))
+        self.assertTrue(nav.get('success'), nav)
 
 
 class RuntimeStartupTests(unittest.TestCase):
