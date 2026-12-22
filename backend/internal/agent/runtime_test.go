@@ -98,6 +98,9 @@ func TestEmbeddedModelResponseErrorMapsProviderFailures(t *testing.T) {
 		{content: `{"error":{"code":"model_not_found","message":"unknown provider for model gpt-5.6-sol"}}`, want: "模型不可用"},
 		{content: "API call failed after 3 retries: HTTP 503: auth_unavailable: no auth available", want: "授权已失效"},
 		{content: "API call failed after 3 retries: HTTP 502", want: "上游模型调用失败"},
+		{content: "Custom returned a server error on all 4 attempts — it looks temporarily unavailable. Wait a minute and send /retry, or switch models with /model. To avoid this in future, add a backup provider with `hermes fallback add`.\n\nProvider said: HTTP 502 Bad Gateway", want: "模型临时连接失败"},
+		{content: "Custom rejected your API key, so the model can't be reached. Update it in Settings → Providers, or run `hermes setup` in a terminal.", want: "更新 API Key"},
+		{content: "Model 'gpt-5.6-sol' isn't available on Custom. Pick a different model with /model (or `hermes model` in a terminal).", want: "模型不可用"},
 	}
 	for _, test := range tests {
 		err := embeddedModelResponseError(test.content)
@@ -105,8 +108,24 @@ func TestEmbeddedModelResponseErrorMapsProviderFailures(t *testing.T) {
 			t.Fatalf("embeddedModelResponseError(%q) = %v, want %q", test.content, err, test.want)
 		}
 	}
+	if err := messageCompleteProtocolError(rpcFrame{Params: map[string]any{"status": "error", "failure_reason": "server_error", "error": "upstream 502"}}); !errors.Is(err, ErrModelTransport) {
+		t.Fatalf("expected structured protocol server_error mapped to ErrModelTransport, got %v", err)
+	}
+	if err := messageCompleteProtocolError(rpcFrame{Params: map[string]any{"failure_reason": "rate_limit"}}); err == nil || !strings.Contains(err.Error(), "额度") {
+		t.Fatalf("expected structured protocol rate_limit error, got %v", err)
+	}
 	if err := embeddedModelResponseError(`{"core_view":"正常观点"}`); err != nil {
 		t.Fatalf("valid model content was rejected: %v", err)
+	}
+	for _, validContent := range []string{
+		`{"executive_summary":"US inflation is cooling down."}`,
+		`{"core_view":"海外云厂商曾出现 HTTP 429 rate limit exceeded 与 model not found 报错，当前板块热度正在 cooling down"}`,
+		`{"error":null,"core_view":"正常返回且附带空 error 字段"}`,
+		"板块情绪正在 cooling down，虽然昨日某海外服务曾出现 HTTP 429 rate limit exceeded 的新闻，但与当前 A 股主线无关。",
+	} {
+		if err := embeddedModelResponseError(validContent); err != nil {
+			t.Fatalf("business content %q was misclassified as provider error: %v", validContent, err)
+		}
 	}
 }
 
