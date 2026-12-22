@@ -108,6 +108,16 @@ func TestEmbeddedModelResponseErrorMapsProviderFailures(t *testing.T) {
 	if err := embeddedModelResponseError(`{"core_view":"正常观点"}`); err != nil {
 		t.Fatalf("valid model content was rejected: %v", err)
 	}
+	for _, validContent := range []string{
+		`{"executive_summary":"US inflation is cooling down."}`,
+		`{"core_view":"海外云厂商曾出现 HTTP 429 rate limit exceeded 与 model not found 报错，当前板块热度正在 cooling down"}`,
+		`{"error":null,"core_view":"正常返回且附带空 error 字段"}`,
+		"板块情绪正在 cooling down，虽然昨日某海外服务曾出现 HTTP 429 rate limit exceeded 的新闻，但与当前 A 股主线无关。",
+	} {
+		if err := embeddedModelResponseError(validContent); err != nil {
+			t.Fatalf("business content %q was misclassified as provider error: %v", validContent, err)
+		}
+	}
 }
 
 func TestRuntimeAgentSettingsPreservesSecretsAndModelConfig(t *testing.T) {

@@ -870,8 +870,116 @@ func (r *HermesRuntime) prompt(ctx context.Context, prompt, browserStatePath str
 // retry. Auth, quota, model and unknown failures keep their actionable errors.
 var ErrModelTransport = errors.New("模型临时连接失败")
 
+var providerErrorEnvelopeKeys = map[string]bool{
+	"code":        true,
+	"detail":      true,
+	"details":     true,
+	"err_code":    true,
+	"err_msg":     true,
+	"error":       true,
+	"error_code":  true,
+	"error_msg":   true,
+	"error_type":  true,
+	"id":          true,
+	"message":     true,
+	"msg":         true,
+	"param":       true,
+	"req_id":      true,
+	"request_id":  true,
+	"status":      true,
+	"status_code": true,
+	"success":     true,
+	"type":        true,
+}
+
+func extractJSONErrorEnvelope(raw string) (string, bool) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil || len(obj) == 0 {
+		return "", false
+	}
+	for key := range obj {
+		if !providerErrorEnvelopeKeys[strings.ToLower(strings.TrimSpace(key))] {
+			return "", false
+		}
+	}
+	hasNonNull := func(keys ...string) bool {
+		for _, k := range keys {
+			for actual, val := range obj {
+				if strings.EqualFold(actual, k) {
+					trimmed := strings.TrimSpace(string(val))
+					if trimmed != "" && trimmed != "null" && trimmed != "{}" && trimmed != `""` {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	hasErrorField := hasNonNull("error")
+	hasCodeAndMessage := hasNonNull("code", "error_code", "err_code", "status", "status_code") &&
+		hasNonNull("message", "msg", "error_msg", "err_msg", "detail")
+	hasErrorType := false
+	for actual, val := range obj {
+		if strings.EqualFold(actual, "type") && strings.EqualFold(strings.Trim(string(val), `" `), "error") {
+			hasErrorType = true
+		}
+	}
+	if !hasErrorField && !hasCodeAndMessage && !(hasErrorType && hasNonNull("message", "msg", "detail")) {
+		return "", false
+	}
+	return strings.ToLower(raw), true
+}
+
+func hasGatewayErrorPrefix(value string) bool {
+	for _, prefix := range []string{
+		"api call failed",
+		"http 400",
+		"http 401",
+		"http 403",
+		"http 404",
+		"http 429",
+		"http 500",
+		"http 502",
+		"http 503",
+		"http 504",
+		"error:",
+		"model_not_found",
+		"unknown provider for model",
+		"model not found",
+		"invalid_api_key",
+		"invalid api key",
+		"rate limit exceeded",
+		"model_cooldown",
+	} {
+		if strings.HasPrefix(value, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func embeddedModelResponseError(content string) error {
-	value := strings.ToLower(strings.TrimSpace(content))
+	raw := strings.TrimSpace(content)
+	if raw == "" {
+		return nil
+	}
+	value := ""
+	fromEnvelope := false
+	if json.Valid([]byte(raw)) {
+		envelope, ok := extractJSONErrorEnvelope(raw)
+		if !ok {
+			return nil
+		}
+		value = envelope
+		fromEnvelope = true
+	} else {
+		lower := strings.ToLower(raw)
+		if !hasGatewayErrorPrefix(lower) {
+			return nil
+		}
+		value = lower
+	}
+
 	switch {
 	case strings.Contains(value, "model_not_found"), strings.Contains(value, "unknown provider for model"), strings.Contains(value, "model not found"):
 		return errors.New("Hermes 当前模型不可用，请在设置中切换可用模型或检查模型名称")
@@ -881,7 +989,10 @@ func embeddedModelResponseError(content string) error {
 		return errors.New("Hermes 模型鉴权失败，请在系统设置中更新 API Key")
 	case strings.HasPrefix(value, "http 403"):
 		return errors.New("Hermes 模型接口拒绝访问，请检查 API Key 权限和模型权限")
-	case strings.Contains(value, "http 429"), strings.Contains(value, "rate limit exceeded"), strings.Contains(value, "model_cooldown"), strings.Contains(value, "cooling down"), strings.Contains(value, "all credentials"):
+	case strings.HasPrefix(value, "http 429"),
+		strings.Contains(value, "rate limit exceeded"),
+		strings.Contains(value, "model_cooldown"),
+		(fromEnvelope || strings.HasPrefix(value, "api call failed")) && (strings.Contains(value, "cooling down") || strings.Contains(value, "all credentials")):
 		return errors.New("Hermes 模型接口请求过于频繁或额度不足，请稍后重试并检查账户额度")
 	case (strings.HasPrefix(value, "api call failed") || strings.HasPrefix(value, "http 502") || strings.HasPrefix(value, "http 503") || strings.HasPrefix(value, "http 504")) && transientModelTransport(value):
 		return fmt.Errorf("Hermes 上游模型调用失败：%w；未取得有效分析内容", ErrModelTransport)
