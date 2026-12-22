@@ -188,9 +188,15 @@ func (s *Server) settingsAgentSkillImport(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, "Hermes Skill 导入服务不可用")
 		return
 	}
-	if err := r.ParseMultipartForm(128 << 20); err != nil {
+	const maxSkillUploadRequestBytes = 136 << 20
+	const maxSkillUploadCumulativeBytes = 128 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxSkillUploadRequestBytes)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		writeError(w, http.StatusBadRequest, "读取 Skill 文件失败: "+err.Error())
 		return
+	}
+	if r.MultipartForm != nil {
+		defer func() { _ = r.MultipartForm.RemoveAll() }()
 	}
 	parts := r.MultipartForm.File["files"]
 	paths := r.MultipartForm.Value["paths"]
@@ -199,6 +205,7 @@ func (s *Server) settingsAgentSkillImport(w http.ResponseWriter, r *http.Request
 		return
 	}
 	files := make([]agent.SkillImportFile, 0, len(parts))
+	var cumulativeBytes int64
 	for index, header := range parts {
 		limit := int64(8 << 20)
 		if strings.HasSuffix(strings.ToLower(header.Filename), ".zip") {
@@ -221,6 +228,11 @@ func (s *Server) settingsAgentSkillImport(w http.ResponseWriter, r *http.Request
 		}
 		if int64(len(data)) > limit {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("文件 %s 超过 %d MB 限制", header.Filename, limit/(1<<20)))
+			return
+		}
+		cumulativeBytes += int64(len(data))
+		if cumulativeBytes > maxSkillUploadCumulativeBytes {
+			writeError(w, http.StatusBadRequest, "上传的 Skill 文件总大小超过 128 MB 限制")
 			return
 		}
 		name := header.Filename
@@ -446,6 +458,8 @@ func githubSkillArchiveURL(raw string) (string, string, error) {
 }
 
 func filterGitHubSkillArchive(data []byte, prefix string) ([]byte, error) {
+	const maxGitHubSkillFiles = 1000
+	const maxGitHubSkillTotalBytes = 64 << 20
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
@@ -454,6 +468,7 @@ func filterGitHubSkillArchive(data []byte, prefix string) ([]byte, error) {
 	var output bytes.Buffer
 	writer := zip.NewWriter(&output)
 	matched := 0
+	var totalBytes int64
 	for _, entry := range reader.File {
 		if entry.FileInfo().Mode()&os.ModeSymlink != 0 || strings.HasSuffix(entry.Name, "/") {
 			continue
@@ -466,6 +481,9 @@ func filterGitHubSkillArchive(data []byte, prefix string) ([]byte, error) {
 		if name == "" {
 			continue
 		}
+		if matched >= maxGitHubSkillFiles {
+			return nil, errors.New("目录内文件数量超过 1000 个限制")
+		}
 		rc, err := entry.Open()
 		if err != nil {
 			return nil, err
@@ -477,6 +495,10 @@ func filterGitHubSkillArchive(data []byte, prefix string) ([]byte, error) {
 		}
 		if len(content) > 8<<20 {
 			return nil, errors.New("目录内文件超过 8 MB 限制")
+		}
+		totalBytes += int64(len(content))
+		if totalBytes > maxGitHubSkillTotalBytes {
+			return nil, errors.New("目录内解压总大小超过 64 MB 限制")
 		}
 		file, err := writer.Create(name)
 		if err != nil {

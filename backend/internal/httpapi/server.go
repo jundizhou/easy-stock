@@ -680,11 +680,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.withCORS(loggedWriter, r)
 	if r.Method == http.MethodOptions {
+		if !s.allowedBrowserOrigin(r.Header.Get("Origin")) {
+			writeError(loggedWriter, http.StatusForbidden, "不允许跨站页面访问本机接口")
+			return
+		}
 		loggedWriter.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if !s.authorized(r) {
 		writeError(loggedWriter, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if !s.allowedBrowserOrigin(r.Header.Get("Origin")) {
+		writeError(loggedWriter, http.StatusForbidden, "不允许跨站页面访问本机接口")
 		return
 	}
 	s.mux.ServeHTTP(loggedWriter, r)
