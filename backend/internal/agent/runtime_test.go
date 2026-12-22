@@ -98,12 +98,21 @@ func TestEmbeddedModelResponseErrorMapsProviderFailures(t *testing.T) {
 		{content: `{"error":{"code":"model_not_found","message":"unknown provider for model gpt-5.6-sol"}}`, want: "模型不可用"},
 		{content: "API call failed after 3 retries: HTTP 503: auth_unavailable: no auth available", want: "授权已失效"},
 		{content: "API call failed after 3 retries: HTTP 502", want: "上游模型调用失败"},
+		{content: "Custom returned a server error on all 4 attempts — it looks temporarily unavailable. Wait a minute and send /retry, or switch models with /model. To avoid this in future, add a backup provider with `hermes fallback add`.\n\nProvider said: HTTP 502 Bad Gateway", want: "模型临时连接失败"},
+		{content: "Custom rejected your API key, so the model can't be reached. Update it in Settings → Providers, or run `hermes setup` in a terminal.", want: "更新 API Key"},
+		{content: "Model 'gpt-5.6-sol' isn't available on Custom. Pick a different model with /model (or `hermes model` in a terminal).", want: "模型不可用"},
 	}
 	for _, test := range tests {
 		err := embeddedModelResponseError(test.content)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("embeddedModelResponseError(%q) = %v, want %q", test.content, err, test.want)
 		}
+	}
+	if err := messageCompleteProtocolError(rpcFrame{Params: map[string]any{"status": "error", "failure_reason": "server_error", "error": "upstream 502"}}); !errors.Is(err, ErrModelTransport) {
+		t.Fatalf("expected structured protocol server_error mapped to ErrModelTransport, got %v", err)
+	}
+	if err := messageCompleteProtocolError(rpcFrame{Params: map[string]any{"failure_reason": "rate_limit"}}); err == nil || !strings.Contains(err.Error(), "额度") {
+		t.Fatalf("expected structured protocol rate_limit error, got %v", err)
 	}
 	if err := embeddedModelResponseError(`{"core_view":"正常观点"}`); err != nil {
 		t.Fatalf("valid model content was rejected: %v", err)
