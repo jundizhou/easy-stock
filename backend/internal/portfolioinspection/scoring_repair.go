@@ -146,11 +146,30 @@ func (r *scoringRepair) merge(content string) (string, error) {
 	}
 	for _, key := range r.Allowed {
 		value, ok := patch[key]
-		if !ok || string(value) == "null" {
+		if !ok {
+			return "", fmt.Errorf("修复缺少字段%s或试图删除内容", key)
+		}
+		if key == "etf_scoring" {
+			if !isEmptyDerivedObjectOrNull(value) {
+				return "", errors.New("后端派生字段etf_scoring不得由模型填写内容")
+			}
+			delete(merged, key)
+			continue
+		}
+		if string(value) == "null" {
 			return "", fmt.Errorf("修复缺少字段%s或试图删除内容", key)
 		}
 		merged[key] = value
 	}
 	data, err := json.Marshal(merged)
 	return string(data), err
+}
+
+func isEmptyDerivedObjectOrNull(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "null" {
+		return true
+	}
+	var obj map[string]json.RawMessage
+	return json.Unmarshal(raw, &obj) == nil && obj != nil && len(obj) == 0
 }
