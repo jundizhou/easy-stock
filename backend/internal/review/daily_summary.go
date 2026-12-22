@@ -25,9 +25,9 @@ const (
 )
 
 var dailySummaryPromptOptions = agent.PromptOptions{
-	Sandbox:     true,
-	AutoApprove: true,
-	Toolsets:    []string{"code_execution", "web"},
+	Sandbox:      true,
+	AutoApprove:  true,
+	DisableTools: true,
 }
 
 type reviewFreshnessWindow struct {
@@ -110,6 +110,7 @@ type dailySummaryModel struct {
 	TodaySurprises        []DailyStockView     `json:"today_surprises"`
 	TomorrowFocus         []DailyStockView     `json:"tomorrow_focus"`
 	TomorrowOutlook       string               `json:"tomorrow_outlook"`
+	PrimaryScenario       string               `json:"primary_scenario,omitempty"`
 	TomorrowPlaybook      DailyPlaybook        `json:"tomorrow_playbook"`
 	Catalysts             []string             `json:"catalysts"`
 	Risks                 []string             `json:"risks"`
@@ -135,6 +136,7 @@ type dailyTomorrowPlanModel struct {
 	TomorrowFocus         []DailyStockView         `json:"tomorrow_focus"`
 	AShareBaseline        string                   `json:"a_share_baseline"`
 	USMarketImpact        dailyUSMarketImpactModel `json:"us_market_impact"`
+	PrimaryScenario       string                   `json:"primary_scenario,omitempty"`
 	TomorrowOutlook       string                   `json:"tomorrow_outlook"`
 	TomorrowPlaybook      DailyPlaybook            `json:"tomorrow_playbook"`
 	Catalysts             []string                 `json:"catalysts"`
@@ -184,18 +186,18 @@ func (a *Automation) getSummaryForWindow(ctx context.Context, window reviewFresh
 		return nil, errors.New("复盘日记存储不可用")
 	}
 	summary, err := a.store.GetDailySummary(ctx, window.TradeDate)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	// A prompt-version change means the old cache does not satisfy the current
-	// author-first aggregation rules. Hide it so the next click regenerates it.
-	if summary.PromptVersion != dailySummaryPromptVersion || !summary.WindowStart.Equal(window.Start) || !summary.WindowEnd.Equal(window.End) {
-		return nil, nil
+	if err == nil && summary.PromptVersion == dailySummaryPromptVersion && summary.WindowStart.Equal(window.Start) && summary.WindowEnd.Equal(window.End) {
+		return &summary, nil
 	}
-	return &summary, nil
+	if attempt, attemptErr := a.store.GetLatestDailySummaryAttemptForWindow(ctx, window.TradeDate, window.Start, window.End); attemptErr == nil {
+		if attempt.PromptVersion == dailySummaryPromptVersion && (errors.Is(err, sql.ErrNoRows) || !summary.WindowStart.Equal(window.Start) || !summary.WindowEnd.Equal(window.End)) {
+			return &attempt, nil
+		}
+	}
+	return nil, nil
 }
 
 func (a *Automation) GetTodaySummaryJob(ctx context.Context) (DailySummaryJob, error) {
@@ -301,7 +303,7 @@ func (a *Automation) startSummary(ctx context.Context, force bool, window review
 		if err != nil {
 			return DailySummaryJob{}, err
 		}
-		if summary != nil {
+		if summary != nil && !summary.Partial && a.summaryMatchesWindowInputs(ctx, window, *summary) {
 			job := cachedDailySummaryJob(*summary)
 			saved, saveErr := a.store.SaveDailySummaryJob(ctx, job)
 			saved.SummaryAvailable = saveErr == nil
@@ -333,8 +335,28 @@ func (a *Automation) startSummary(ctx context.Context, force bool, window review
 		return DailySummaryJob{}, err
 	}
 	a.dailySummaryRunning = true
-	go a.runDailySummaryJob(job, window)
+	go a.runDailySummaryJob(job, window, force)
 	return job, nil
+}
+
+func (a *Automation) summaryMatchesWindowInputs(ctx context.Context, window reviewFreshnessWindow, summary DailySummary) bool {
+	if a == nil || a.store == nil {
+		return true
+	}
+	posts, err := a.store.ListPostsBetween(ctx, window.Start, window.End, maxDailySummaryPosts)
+	if err != nil || len(posts) == 0 {
+		return true
+	}
+	groups := selectDailySummaryAuthorGroups(dailySummaryAuthorGroups(posts))
+	if len(groups) != summary.AuthorCount {
+		return false
+	}
+	expectedArticles := 0
+	for _, g := range groups {
+		articles, _ := authorSummaryInputs(g)
+		expectedArticles += len(articles)
+	}
+	return expectedArticles == summary.ArticleCount
 }
 
 func cachedDailySummaryJob(summary DailySummary) DailySummaryJob {
@@ -377,13 +399,13 @@ func (a *Automation) dailySummaryJobIsRunning() bool {
 	return a.dailySummaryRunning
 }
 
-func (a *Automation) runDailySummaryJob(job DailySummaryJob, window reviewFreshnessWindow) {
+func (a *Automation) runDailySummaryJob(job DailySummaryJob, window reviewFreshnessWindow, force bool) {
 	defer func() {
 		a.dailySummaryJobMu.Lock()
 		a.dailySummaryRunning = false
 		a.dailySummaryJobMu.Unlock()
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(withSkipReviewCheckpoints(context.Background(), force), 20*time.Minute)
 	defer cancel()
 
 	var progressMu sync.Mutex
@@ -509,11 +531,16 @@ func (a *Automation) summarizeWindow(ctx context.Context, window reviewFreshness
 	if progress != nil {
 		progress("authors", 0, len(selectedGroups), len(posts), fmt.Sprintf("正在逐位归纳作者观点，共%d位作者", len(selectedGroups)))
 	}
-	results := a.summarizeDailyAuthors(ctx, selectedGroups, func(completed, total int) {
+	authorCtx, cancelAuthors := subStageTimeout(ctx, 0.72, 20*time.Millisecond, 3*time.Minute)
+	results := a.summarizeDailyAuthors(authorCtx, selectedGroups, func(completed, total int) {
 		if progress != nil {
 			progress("authors", completed, total, len(posts), fmt.Sprintf("已完成%d/%d位作者，完成后将进行跨作者总归纳", completed, total))
 		}
 	})
+	cancelAuthors()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return DailySummary{}, ctx.Err()
+	}
 
 	viewpoints := make([]DailyAuthorView, 0, len(results))
 	authors := make([]string, 0, len(results))
@@ -548,44 +575,60 @@ func (a *Automation) summarizeWindow(ctx context.Context, window reviewFreshness
 		progress("finalizing", len(selectedGroups), len(selectedGroups), articleCount, "作者观点卡已完成，正在生成跨作者共识与明日预期")
 	}
 
-	marketPrompt, tomorrowPrompt, compactedViews, err := a.prepareDailySummaryPhasePrompts(ctx, window, viewpoints, dailyMarket)
-	if err != nil {
-		return DailySummary{}, err
+	phaseCtx, cancelPhases := subStageTimeout(ctx, 0.88, 15*time.Millisecond, 15*time.Second)
+	marketPrompt, tomorrowPrompt, compactedViews, prepErr := a.prepareDailySummaryPhasePrompts(phaseCtx, window, viewpoints, dailyMarket)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		cancelPhases()
+		return DailySummary{}, ctx.Err()
 	}
-	marketResult := make(chan dailyFinalPhaseResult[dailyMarketSynthesisModel], 1)
-	tomorrowResult := make(chan dailyFinalPhaseResult[dailyTomorrowPlanModel], 1)
-	go func() {
-		model, promptErr := promptDailySummaryJSON(ctx, a.prompter, marketPrompt, "市场结构归纳", parseDailyMarketSynthesisModel)
-		marketResult <- dailyFinalPhaseResult[dailyMarketSynthesisModel]{Model: model, Err: promptErr}
-	}()
-	go func() {
-		parseForCapturedMarket := func(content string) (dailyTomorrowPlanModel, error) {
-			model, parseErr := parseDailyTomorrowPlanModel(content)
-			if parseErr != nil {
-				return dailyTomorrowPlanModel{}, parseErr
+	var marketPhase dailyFinalPhaseResult[dailyMarketSynthesisModel]
+	var tomorrowPhase dailyFinalPhaseResult[dailyTomorrowPlanModel]
+	generationErrors := []string{}
+	if prepErr != nil {
+		cancelPhases()
+		generationErrors = append(generationErrors, "跨作者汇总准备："+prepErr.Error())
+		marketPhase = dailyFinalPhaseResult[dailyMarketSynthesisModel]{Err: prepErr}
+		tomorrowPhase = dailyFinalPhaseResult[dailyTomorrowPlanModel]{Err: prepErr}
+	} else {
+		marketResult := make(chan dailyFinalPhaseResult[dailyMarketSynthesisModel], 1)
+		tomorrowResult := make(chan dailyFinalPhaseResult[dailyTomorrowPlanModel], 1)
+		go func() {
+			model, promptErr := promptDailySummaryJSON(phaseCtx, a.prompter, marketPrompt, "市场结构归纳", parseDailyMarketSynthesisModel)
+			marketResult <- dailyFinalPhaseResult[dailyMarketSynthesisModel]{Model: model, Err: promptErr}
+		}()
+		go func() {
+			parseForCapturedMarket := func(content string) (dailyTomorrowPlanModel, error) {
+				model, parseErr := parseDailyTomorrowPlanModel(content)
+				if parseErr != nil {
+					return dailyTomorrowPlanModel{}, parseErr
+				}
+				if !dailyUSMarketDataAvailable(dailyMarket) && model.USMarketImpact.Bias != "数据不可用" {
+					return dailyTomorrowPlanModel{}, errors.New("美股快照无有效行情，但模型仍调整了A股预期")
+				}
+				return model, nil
 			}
-			if !dailyUSMarketDataAvailable(dailyMarket) && model.USMarketImpact.Bias != "数据不可用" {
-				return dailyTomorrowPlanModel{}, errors.New("美股快照无有效行情，但模型仍调整了A股预期")
-			}
-			return model, nil
-		}
-		model, promptErr := promptDailySummaryJSON(ctx, a.prompter, tomorrowPrompt, "明日计划归纳", parseForCapturedMarket)
-		tomorrowResult <- dailyFinalPhaseResult[dailyTomorrowPlanModel]{Model: model, Err: promptErr}
-	}()
-	marketPhase := <-marketResult
-	tomorrowPhase := <-tomorrowResult
-	if ctx.Err() != nil {
+			model, promptErr := promptDailySummaryJSON(phaseCtx, a.prompter, tomorrowPrompt, "明日计划归纳", parseForCapturedMarket)
+			tomorrowResult <- dailyFinalPhaseResult[dailyTomorrowPlanModel]{Model: model, Err: promptErr}
+		}()
+		marketPhase = <-marketResult
+		tomorrowPhase = <-tomorrowResult
+		cancelPhases()
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return DailySummary{}, ctx.Err()
 	}
 	model := mergeDailySummaryPhases(marketPhase.Model, tomorrowPhase.Model)
-	generationErrors := []string{}
 	if marketPhase.Err != nil {
-		generationErrors = append(generationErrors, "市场结构归纳："+marketPhase.Err.Error())
+		if prepErr == nil {
+			generationErrors = append(generationErrors, "市场结构归纳："+marketPhase.Err.Error())
+		}
 		marketFallback := fallbackDailyMarketSynthesisModel(viewpoints)
 		model = mergeDailySummaryPhases(marketFallback, tomorrowPhase.Model)
 	}
 	if tomorrowPhase.Err != nil {
-		generationErrors = append(generationErrors, "明日计划归纳："+tomorrowPhase.Err.Error())
+		if prepErr == nil {
+			generationErrors = append(generationErrors, "明日计划归纳："+tomorrowPhase.Err.Error())
+		}
 		tomorrowFallback := fallbackDailyTomorrowPlanModel(viewpoints, dailyMarket)
 		if marketPhase.Err != nil {
 			model = mergeDailySummaryPhases(fallbackDailyMarketSynthesisModel(viewpoints), tomorrowFallback)
@@ -639,6 +682,7 @@ func (a *Automation) summarizeWindow(ctx context.Context, window reviewFreshness
 		TodaySurprises:        model.TodaySurprises,
 		TomorrowFocus:         model.TomorrowFocus,
 		TomorrowOutlook:       model.TomorrowOutlook,
+		PrimaryScenario:       model.PrimaryScenario,
 		TomorrowPlanDegraded:  tomorrowPhase.Err != nil,
 		TomorrowPlaybook:      model.TomorrowPlaybook,
 		Catalysts:             model.Catalysts,
@@ -648,7 +692,65 @@ func (a *Automation) summarizeWindow(ctx context.Context, window reviewFreshness
 		Partial:               len(generationErrors) > 0,
 		GenerationErrors:      generationErrors,
 	}
-	return a.store.SaveDailySummary(ctx, summary)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return DailySummary{}, ctx.Err()
+	}
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelSave()
+	if deletedErr := a.ensureSummaryAuthorsNotDeleted(saveCtx, results); deletedErr != nil {
+		return DailySummary{}, deletedErr
+	}
+	return a.store.SaveDailySummary(saveCtx, summary)
+}
+
+func subStageTimeout(ctx context.Context, ratio float64, minReserve, maxReserve time.Duration) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ctx, func() {}
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return ctx, func() {}
+	}
+	budget := time.Duration(float64(remaining) * ratio)
+	reserve := remaining - budget
+	if reserve < minReserve && remaining > minReserve*2 {
+		budget = remaining - minReserve
+	} else if maxReserve > 0 && reserve > maxReserve {
+		budget = remaining - maxReserve
+	}
+	if budget <= 0 || budget >= remaining {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, budget)
+}
+
+func (a *Automation) ensureSummaryAuthorsNotDeleted(ctx context.Context, results []authorSummaryResult) error {
+	if a == nil || a.store == nil {
+		return nil
+	}
+	checked := map[string]bool{}
+	for _, res := range results {
+		if res.Err != nil {
+			continue
+		}
+		for _, post := range res.Group.Posts {
+			source := strings.TrimSpace(post.Source)
+			authorID := strings.TrimSpace(post.AuthorID)
+			if source == "" || authorID == "" {
+				continue
+			}
+			key := source + "\x00" + authorID
+			if checked[key] {
+				continue
+			}
+			checked[key] = true
+			if deleted, err := a.store.IsAuthorDeleted(ctx, source, authorID); err == nil && deleted {
+				return fmt.Errorf("参与本次总结的作者「%s」已被删除，已中止写入旧总结", res.Group.Author)
+			}
+		}
+	}
+	return nil
 }
 
 func effectiveReviewWindow(now time.Time) reviewFreshnessWindow {
@@ -929,8 +1031,6 @@ func buildAuthorSummaryPrompt(author string, articles []dailySummaryArticle) (st
 6. 明日关注个股必须写清逻辑、确认条件、失效条件和风险，不得给买卖指令。股票代码只在原文明确提供时填写。
 7. evidence 使用“[时间/标题] 观点摘要”的短句，不得伪造原文引语。confidence 只能为“高”“中”“低”，依据作者观点是否完整、一致且有明确验证条件判断。
 
-工具规则：输入较多时可以调用 execute_code 做纯计算、去重、计数和结构整理，也可以使用只读 Web 工具核验公开背景；工具运行在临时沙箱中。工具结果只是中间材料，最终仍必须直接返回下述严格 JSON，不得把答案停留在工具调用中。
-
 只返回严格JSON，不要Markdown，不要解释，字段必须完整：
 {
   "core_view":"该作者当前最终核心观点，去重后100至250字",
@@ -1032,8 +1132,6 @@ func buildDailySummaryPrompt(window reviewFreshnessWindow, viewpoints []DailyAut
 17. 上述四个综合字段仍须区分盘面事实、作者共同解释与次日推演；“客观”指不按作者复述和不带个人口吻，不代表可以把作者共识写成未经验证的市场事实。内容以简明总结为主，避免重复同一结论。
 18. 美股隔夜数据是本次复盘发起时抓取的外部证据。必须先概括指数涨跌和板块强弱，再说明它对明日A股预期的可能影响；只允许使用输入快照中的数字。若数据质量有限或缺失，明确写“美股数据不可用/部分不可用”，不得补造行情。
 
-工具规则：输入较多时可以调用 execute_code 对作者卡进行纯计算、主题归并、去重和按作者计票，也可以使用只读 Web 工具核验公开背景；工具运行在临时沙箱中。任何工具结果都只是中间材料，完成计算后必须继续生成下述严格 JSON，不得把答案停留在工具调用中。
-
 只返回严格JSON，不要Markdown，不要解释，字段必须完整：
 {
   "executive_summary":"一句话式的跨作者综合市场结论，直接总结市场状态和核心变量，不出现作者姓名或逐人观点",
@@ -1094,7 +1192,6 @@ func buildDailySummaryPhasePromptsWithInput(window reviewFreshnessWindow, viewpo
 2. 只能使用输入数据，不得编造指数、成交额、公告、股票代码或盘中事实；预测必须与事实分开。
 3. executive_summary、market_analysis、market_framework 是统一归纳，不逐位复述作者；作者姓名只放在证据型字段。
 4. disagreements 保留不同作者的真实立场，不强行求同。directions 只保留观点卡有依据的方向和个股。
-5. 输入较多时可调用 execute_code 做主题归并、去重和按作者计票，也可用只读Web工具核验公开背景。工具结果只是中间材料，最终必须继续返回严格JSON。
 
 只返回一个合法JSON对象，不要Markdown、解释或思考过程。字段必须完整：
 {
@@ -1122,7 +1219,6 @@ func buildDailySummaryPhasePromptsWithInput(window reviewFreshnessWindow, viewpo
 	8. 个股 support_count 按不同作者计数，symbol 仅在观点卡明确提供时填写，不得猜测。
 	9. 明日剧本覆盖竞价/盘前、开盘前30分钟、盘中确认和收盘验证；不得给出直接买卖指令。
 	10. verification_checklist 给出5至10条可逐项核对的信号。识别拥挤、利好兑现、缩量加速、后排掉队和负反馈扩散风险。
-	11. 输入较多时可调用 execute_code 做去重、按作者计票和条件归类，也可用只读Web工具核验公开背景。工具结果只是中间材料，最终必须继续返回严格JSON。
 
 只返回一个合法JSON对象，不要Markdown、解释或思考过程。字段必须完整：
 {
@@ -1135,6 +1231,7 @@ func buildDailySummaryPhasePromptsWithInput(window reviewFreshnessWindow, viewpo
 	  "tomorrow_focus":[{"name":"个股","symbol":"仅明确提供时填写","logic":"关注逻辑","support_count":1,"authors":["作者"],"evidence":["[作者] 观点摘要"],"trigger":"明日确认信号","invalidation":"明日失效条件","risk":"风险"}],
 	  "a_share_baseline":"不考虑美股时，由作者观点卡归纳出的A股内部基础路径",
 	  "us_market_impact":{"bias":"强化/削弱/分化/中性/数据不可用","transmission":"美股行业强弱如何传导到输入中已有的A股方向；无可靠映射时明确中性","scenario_adjustment":"对基础、偏强、偏弱情景的具体调整","opening_verification":["A股竞价或开盘确认信号"]},
+	  "primary_scenario":"base/strong/weak（明确明日最主要路径枚举；未形成明确主情景时留空）",
 	  "tomorrow_outlook":"综合A股内部基线和美股条件式影响后的基础路径、调整与关键验证变量，不复述美股行情数字",
 	  "tomorrow_playbook":{"pre_open":["竞价/盘前观察"],"opening":["开盘前30分钟观察"],"intraday":["盘中确认"],"close":["收盘验证"]},
   "catalysts":["输入可支持的催化"],
@@ -1185,6 +1282,10 @@ func parseDailyTomorrowPlanModel(content string) (dailyTomorrowPlanModel, error)
 			return errors.New("美股传导、情景调整或开盘验证不完整")
 		}
 		parsed.USMarketImpact.OpeningVerification = cleanStringList(parsed.USMarketImpact.OpeningVerification)
+		parsed.PrimaryScenario = normalizePrimaryScenarioKey(parsed.PrimaryScenario)
+		if parsed.PrimaryScenario == "" {
+			parsed.PrimaryScenario, _ = inferPrimaryScenarioFromClause(parsed.TomorrowOutlook, parsed.AShareBaseline)
+		}
 		parsed.TomorrowOutlook = formatIntegratedTomorrowOutlook(parsed)
 		result = parsed
 		return nil
@@ -1195,7 +1296,8 @@ func parseDailyTomorrowPlanModel(content string) (dailyTomorrowPlanModel, error)
 }
 
 func formatIntegratedTomorrowOutlook(model dailyTomorrowPlanModel) string {
-	return fmt.Sprintf(
+	conclusion := trimDailySummaryClause(model.TomorrowOutlook)
+	structured := fmt.Sprintf(
 		"A股内部基线：%s；美股影响（%s）：%s；情景调整：%s；开盘验证：%s。",
 		trimDailySummaryClause(model.AShareBaseline),
 		strings.TrimSpace(model.USMarketImpact.Bias),
@@ -1203,6 +1305,24 @@ func formatIntegratedTomorrowOutlook(model dailyTomorrowPlanModel) string {
 		trimDailySummaryClause(model.USMarketImpact.ScenarioAdjustment),
 		trimDailySummaryClause(strings.Join(model.USMarketImpact.OpeningVerification, "、")),
 	)
+	if conclusion == "" || strings.Contains(conclusion, "A股内部基线：") {
+		return structured
+	}
+	conclusion = strings.TrimPrefix(conclusion, "综合判断：")
+	return fmt.Sprintf("综合判断：%s；%s", trimDailySummaryClause(conclusion), structured)
+}
+
+func normalizePrimaryScenarioKey(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "base", "基础", "基础情景":
+		return "base"
+	case "strong", "偏强", "偏强情景":
+		return "strong"
+	case "weak", "偏弱", "偏弱情景":
+		return "weak"
+	default:
+		return ""
+	}
 }
 
 func trimDailySummaryClause(value string) string {
@@ -1236,6 +1356,7 @@ func mergeDailySummaryPhases(market dailyMarketSynthesisModel, tomorrow dailyTom
 		TodaySurprises:        tomorrow.TodaySurprises,
 		TomorrowFocus:         tomorrow.TomorrowFocus,
 		TomorrowOutlook:       tomorrow.TomorrowOutlook,
+		PrimaryScenario:       tomorrow.PrimaryScenario,
 		TomorrowPlaybook:      tomorrow.TomorrowPlaybook,
 		Catalysts:             tomorrow.Catalysts,
 		Risks:                 tomorrow.Risks,
@@ -1287,16 +1408,17 @@ func promptDailySummaryJSON[T any](ctx context.Context, prompter agent.Prompter,
 	}
 	logInvalidDailySummaryOutput(label, "initial", response.Content, firstErr)
 
-	repairPrompt := `上一次输出无法解析为任务要求的JSON。请重新完成下面的原始任务，并只返回一个合法JSON对象：
+	repairPrompt := `上一次输出无法解析为任务要求的JSON，或未通过字段校验。请根据下方校验错误修正并只返回一个合法JSON对象：
+- 校验阶段与具体错误（` + label + `）：` + firstErr.Error() + `
 - 使用英文半角双引号；
 - 不要Markdown代码块、解释、思考过程或前后缀；
-- 所有字段严格遵循原始任务给出的结构；
-- 无法确定的数组返回[]，不要用自然语言拒答。
+- 所有字段严格遵循原始任务给出的结构与允许枚举值（confidence 仅限 高/中/低；scenarios.key 仅限 base/strong/weak；us_market_impact.bias 仅限 强化/削弱/分化/中性/数据不可用）；
+- 必填字段和任务要求的非空数组（如 scenarios、opening_verification）必须根据输入完整填写，仅无证据的可选列表才返回[]，不要用自然语言拒答。
 
 [原始任务]
 ` + prompt + "\n\n[上一次无效输出，仅用于纠错]\n" + truncateRunes(response.Content, 4000)
 	if len(repairPrompt) > maxReviewPromptBytes {
-		repairPrompt = prompt + "\n上次输出格式错误，请基于相同输入重新返回严格JSON，不要Markdown或解释。"
+		repairPrompt = prompt + "\n上次输出校验失败（" + firstErr.Error() + "），请基于相同输入修正错误字段并重新返回严格JSON，不要Markdown或解释。"
 	}
 	repaired, retryErr := promptReviewSummary(ctx, prompter, repairPrompt, options)
 	if retryErr != nil {

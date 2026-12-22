@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { DailyValidationEmpty, isTomorrowOutlookDegraded, visibleUSMarketSummary } from './ReviewDiary';
+import { DailySummaryJobPanel, DailySummaryPartialNotice, DailyValidationEmpty, isTomorrowOutlookDegraded, visibleUSMarketSummary } from './ReviewDiary';
 
 describe('daily validation empty states', () => {
 	it('keeps the summary accessible while waiting for Monday close', () => {
@@ -41,5 +41,34 @@ describe('isTomorrowOutlookDegraded', () => {
 	it('recognizes legacy summaries from their phase error', () => {
 		expect(isTomorrowOutlookDegraded({ generation_errors: ['明日计划归纳：上游模型超时'] })).toBe(true);
 		expect(isTomorrowOutlookDegraded({ generation_errors: ['市场结构归纳：上游模型超时'] })).toBe(false);
+	});
+});
+
+describe('partial summary detail and resume controls', () => {
+	it('displays author/article coverage and failed phases in partial summary details', () => {
+		const html = renderToStaticMarkup(
+			<DailySummaryPartialNotice
+				summary={{ partial: true, author_count: 4, article_count: 9, generation_errors: ['明日计划归纳：上游模型超时'] }}
+				onContinueFailed={() => {}}
+			/>,
+		);
+		expect(html).toContain('4 位作者');
+		expect(html).toContain('9 篇有效文章');
+		expect(html).toContain('明日计划归纳：上游模型超时');
+		expect(html).toContain('继续失败阶段');
+	});
+
+	it('separates resume failed stages from full regeneration on partial jobs', () => {
+		const html = renderToStaticMarkup(
+			<DailySummaryJobPanel
+				job={{ trade_date: '2026-10-23', status: 'partial', stage: 'partial', completed_authors: 3, total_authors: 3, article_count: 6, message: '部分完成', summary_available: true }}
+				onView={() => {}}
+				onResume={() => {}}
+				onRetry={() => {}}
+			/>,
+		);
+		expect(html).toContain('继续失败阶段');
+		expect(html).toContain('全部重新生成');
+		expect(html).toContain('查看结果');
 	});
 });

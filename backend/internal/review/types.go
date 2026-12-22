@@ -245,6 +245,7 @@ type DailySummary struct {
 	TodaySurprises        []DailyStockView     `json:"today_surprises"`
 	TomorrowFocus         []DailyStockView     `json:"tomorrow_focus"`
 	TomorrowOutlook       string               `json:"tomorrow_outlook"`
+	PrimaryScenario       string               `json:"primary_scenario,omitempty"`
 	TomorrowPlanDegraded  bool                 `json:"tomorrow_outlook_degraded,omitempty"`
 	TomorrowPlaybook      DailyPlaybook        `json:"tomorrow_playbook"`
 	Catalysts             []string             `json:"catalysts"`
@@ -260,6 +261,8 @@ type DailySummaryHistoryItem struct {
 	ArticleCount int       `json:"article_count"`
 	AuthorCount  int       `json:"author_count"`
 	GeneratedAt  time.Time `json:"generated_at"`
+	WindowEnd    time.Time `json:"window_end,omitempty"`
+	Partial      bool      `json:"partial,omitempty"`
 }
 
 type DailySummaryJob struct {

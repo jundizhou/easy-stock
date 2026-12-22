@@ -77,12 +77,20 @@ func (a *Automation) GetDailyValidation(ctx context.Context, summaryDate string)
 	if a == nil || a.store == nil {
 		return nil, errors.New("复盘日记存储不可用")
 	}
-	validation, err := a.store.GetDailyValidation(ctx, strings.TrimSpace(summaryDate))
+	summaryDate = strings.TrimSpace(summaryDate)
+	validation, err := a.store.GetDailyValidation(ctx, summaryDate)
 	if err != nil {
 		return nil, err
 	}
 	date, _, err := DailyValidationWindow(summaryDate)
 	if err != nil || validation.VerificationDate != date || ValidateDailyValidationSnapshot(summaryDate, validation.Snapshot) != nil {
+		return nil, sql.ErrNoRows
+	}
+	currentSummary, err := a.store.GetDailySummary(ctx, summaryDate)
+	if err != nil {
+		return nil, sql.ErrNoRows
+	}
+	if validation.SummaryHash == "" || validation.SummaryHash != dailySummaryHash(currentSummary) {
 		return nil, sql.ErrNoRows
 	}
 	return &validation, nil
@@ -277,7 +285,10 @@ func (a *Automation) runDailyValidation(summary DailySummary, collector DailyVal
 	job.UpdatedAt = time.Now().UTC()
 	updateJob(job)
 	if a.prompter != nil {
-		if err := EnrichDailyValidationWithAI(ctx, a.prompter, summary, snapshot, &validation); err != nil {
+		aiCtx, cancelAI := subStageTimeout(ctx, 0.85, 15*time.Millisecond, 15*time.Second)
+		err := EnrichDailyValidationWithAI(aiCtx, a.prompter, summary, snapshot, &validation)
+		cancelAI()
+		if err != nil {
 			validation.AIStatus = "rules"
 			validation.AIMessage = "Hermes 验证解释不可用，已保留规则核验结果：" + err.Error()
 		} else {
@@ -290,15 +301,18 @@ func (a *Automation) runDailyValidation(summary DailySummary, collector DailyVal
 	validation.Score, validation.Coverage, validation.CorrectCount, validation.PartialCount, validation.WrongCount, validation.UnverifiedCount = scoreValidation(validation)
 	validation.GeneratedAt = time.Now().UTC()
 	a.dailyValidationMu.Lock()
-	if a.dailyValidationRunning[summary.TradeDate] != run || ctx.Err() != nil {
+	if a.dailyValidationRunning[summary.TradeDate] != run || errors.Is(ctx.Err(), context.Canceled) {
 		a.dailyValidationMu.Unlock()
 		return
 	}
-	if _, err := a.store.SaveDailyValidation(context.Background(), validation); err != nil {
+	saveCtx, cancelSave := context.WithTimeout(context.Background(), 5*time.Second)
+	_, saveErr := a.store.SaveDailyValidation(saveCtx, validation)
+	cancelSave()
+	if saveErr != nil {
 		a.dailyValidationMu.Unlock()
 		job.Status = "failed"
 		job.Stage = "failed"
-		job.Error = err.Error()
+		job.Error = saveErr.Error()
 		job.Message = "保存昨日复盘验证失败"
 		job.UpdatedAt = time.Now().UTC()
 		job.CompletedAt = job.UpdatedAt
@@ -440,17 +454,94 @@ func validateScenario(summary DailySummary, snapshot DailyValidationSnapshot) Da
 }
 
 func expectedScenario(summary DailySummary) (string, string) {
-	value := strings.ToLower(summary.TomorrowOutlook + " " + summary.ExecutiveSummary)
-	switch {
-	case strings.Contains(value, "偏弱"), strings.Contains(value, "退潮"), strings.Contains(value, "防守"):
-		return "weak", "偏弱情景"
-	case strings.Contains(value, "偏强"), strings.Contains(value, "走强"), strings.Contains(value, "进攻"), strings.Contains(value, "主升"):
+	switch normalizePrimaryScenarioKey(summary.PrimaryScenario) {
+	case "strong":
 		return "strong", "偏强情景"
-	case strings.TrimSpace(summary.TomorrowOutlook) != "":
+	case "weak":
+		return "weak", "偏弱情景"
+	case "base":
 		return "base", "基础情景"
-	default:
+	}
+	if summary.TomorrowPlanDegraded {
 		return "", ""
 	}
+	outlook := strings.TrimSpace(summary.TomorrowOutlook)
+	if strings.Contains(outlook, "未提供可聚合的明日预期") || strings.Contains(outlook, "跨作者明日预期未完成") || strings.Contains(outlook, "作者观点卡中的明日预期：") {
+		return "", ""
+	}
+	primaryClause, baselineClause := extractPrimaryTomorrowClauses(outlook)
+	if key, name := inferPrimaryScenarioFromClause(primaryClause, baselineClause); key != "" {
+		return key, name
+	}
+	if strings.TrimSpace(summary.ExecutiveSummary) != "" {
+		return inferPrimaryScenarioFromSingleText(summary.ExecutiveSummary)
+	}
+	return "", ""
+}
+
+func extractPrimaryTomorrowClauses(outlook string) (string, string) {
+	text := strings.TrimSpace(outlook)
+	if text == "" {
+		return "", ""
+	}
+	for _, cutMarker := range []string{"；情景调整：", ";情景调整：", "情景调整：", "；开盘验证：", "开盘验证："} {
+		if idx := strings.Index(text, cutMarker); idx >= 0 {
+			text = strings.TrimSpace(text[:idx])
+		}
+	}
+	if idx := strings.Index(text, "；美股影响"); idx >= 0 {
+		text = strings.TrimSpace(text[:idx])
+	} else if strings.HasPrefix(text, "美股影响") {
+		text = ""
+	}
+	if strings.HasPrefix(text, "综合判断：") {
+		rest := strings.TrimPrefix(text, "综合判断：")
+		if idx := strings.Index(rest, "；A股内部基线："); idx >= 0 {
+			return strings.TrimSpace(rest[:idx]), strings.TrimSpace(strings.TrimPrefix(rest[idx:], "；A股内部基线："))
+		}
+		return strings.TrimSpace(rest), ""
+	}
+	if strings.HasPrefix(text, "A股内部基线：") {
+		return "", strings.TrimSpace(strings.TrimPrefix(text, "A股内部基线："))
+	}
+	return text, ""
+}
+
+func inferPrimaryScenarioFromClause(primary, baseline string) (string, string) {
+	if key, name := inferPrimaryScenarioFromSingleText(primary); key != "" {
+		return key, name
+	}
+	return inferPrimaryScenarioFromSingleText(baseline)
+}
+
+func inferPrimaryScenarioFromSingleText(raw string) (string, string) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" {
+		return "", ""
+	}
+	switch {
+	case strings.Contains(value, "主情景偏强"), strings.Contains(value, "偏强情景优先"), strings.Contains(value, "偏强为主"), strings.Contains(value, "主路径偏强"):
+		return "strong", "偏强情景"
+	case strings.Contains(value, "主情景偏弱"), strings.Contains(value, "偏弱情景优先"), strings.Contains(value, "偏弱为主"), strings.Contains(value, "主路径偏弱"):
+		return "weak", "偏弱情景"
+	case strings.Contains(value, "主情景基础"), strings.Contains(value, "基础情景优先"), strings.Contains(value, "基础情景为主"), strings.Contains(value, "主路径为基础"), strings.Contains(value, "维持修复基线"), strings.Contains(value, "基础路径"):
+		return "base", "基础情景"
+	}
+	hasStrong := strings.Contains(value, "偏强") || strings.Contains(value, "走强") || strings.Contains(value, "进攻") || strings.Contains(value, "主升")
+	hasWeak := strings.Contains(value, "偏弱") || strings.Contains(value, "退潮") || strings.Contains(value, "防守") || strings.Contains(value, "走弱")
+	if hasStrong && hasWeak {
+		return "", ""
+	}
+	if hasStrong {
+		return "strong", "偏强情景"
+	}
+	if hasWeak {
+		return "weak", "偏弱情景"
+	}
+	if strings.Contains(value, "基础情景") || strings.Contains(value, "震荡") || strings.Contains(value, "分歧") || strings.Contains(value, "修复") || strings.Contains(value, "轮动") || strings.Contains(value, "延续") {
+		return "base", "基础情景"
+	}
+	return "", ""
 }
 
 func actualScenario(snapshot DailyValidationSnapshot) (string, string) {

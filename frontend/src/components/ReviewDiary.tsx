@@ -420,7 +420,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 			window.setTimeout(() => document.getElementById('daily-summary-job')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 30);
 			return;
 		}
-		if (dailySummary && !regenerate) {
+		if (dailySummary && !dailySummary.partial && !selectedWindow && !regenerate) {
 			setReviewView('summary');
 			window.setTimeout(() => document.getElementById('daily-viewpoint-summary')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
 			return;
@@ -549,7 +549,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 			{!personalActive && <>
 			<ReviewSummaryHistory {...summaryHistory} onSelect={viewSavedSummary} onPage={summaryHistory.setOffset} onRetry={summaryHistory.refresh} />
 
-			{dailySummaryJob && dailySummaryJob.status !== 'idle' && <DailySummaryJobPanel job={dailySummaryJob} onView={() => { viewSavedSummary(dailySummaryJob.trade_date); window.setTimeout(() => document.getElementById('daily-viewpoint-summary')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }} onRetry={() => { const fallback = fallbackSummaryWindow(); setSummaryWindow({ start: dailySummaryJob.window_start ? toDateTimeLocal(new Date(dailySummaryJob.window_start)) : fallback.start, end: dailySummaryJob.window_end ? toDateTimeLocal(new Date(dailySummaryJob.window_end)) : fallback.end }); }} />}
+			{dailySummaryJob && dailySummaryJob.status !== 'idle' && <DailySummaryJobPanel job={dailySummaryJob} onView={() => { viewSavedSummary(dailySummaryJob.trade_date); window.setTimeout(() => document.getElementById('daily-viewpoint-summary')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }} onResume={() => { const fallback = fallbackSummaryWindow(); void summarizeToday(false, { start: dailySummaryJob.window_start ? toDateTimeLocal(new Date(dailySummaryJob.window_start)) : fallback.start, end: dailySummaryJob.window_end ? toDateTimeLocal(new Date(dailySummaryJob.window_end)) : fallback.end }); }} onRetry={() => { const fallback = fallbackSummaryWindow(); setSummaryWindow({ start: dailySummaryJob.window_start ? toDateTimeLocal(new Date(dailySummaryJob.window_start)) : fallback.start, end: dailySummaryJob.window_end ? toDateTimeLocal(new Date(dailySummaryJob.window_end)) : fallback.end }); }} />}
 			{dailyValidationJob && ['running', 'succeeded', 'failed'].includes(dailyValidationJob.status) && <DailyValidationJobPanel job={dailyValidationJob} onView={() => void openDailyValidation()} onRetry={() => void startDailyValidation(true)} />}
 
 			{error && <div className="review-error"><ShieldAlert size={16} /><span>{error}</span>{!isWechatListUnavailableMessage(error) && <button type="button" onClick={() => void loadDiary()}>刷新页面</button>}</div>}
@@ -558,7 +558,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 
 			{(reviewView === 'summary' || reviewView === 'authors') && summaryHistory.loadingSummary && <div className="review-empty" role="status"><RefreshCw className="spin" size={20} /><strong>正在读取已保存的复盘…</strong></div>}
 			{reviewView === 'summary' && !summaryHistory.loadingSummary && (visibleDailySummary
-				? <DailyViewpointSummary key={visibleDailySummary.trade_date} config={config} summary={visibleDailySummary} regenerating={summarizingDaily || dailySummaryRunning} onRegenerate={() => setSummaryWindow({ start: toDateTimeLocal(new Date(visibleDailySummary.window_start)), end: toDateTimeLocal(new Date(visibleDailySummary.window_end)) })} onShowAuthors={() => setReviewView('authors')} />
+				? <DailyViewpointSummary key={visibleDailySummary.trade_date} config={config} summary={visibleDailySummary} regenerating={summarizingDaily || dailySummaryRunning} onContinueFailed={visibleDailySummary.partial ? () => void summarizeToday(false, { start: toDateTimeLocal(new Date(visibleDailySummary.window_start)), end: toDateTimeLocal(new Date(visibleDailySummary.window_end)) }) : undefined} onRegenerate={() => setSummaryWindow({ start: toDateTimeLocal(new Date(visibleDailySummary.window_start)), end: toDateTimeLocal(new Date(visibleDailySummary.window_end)) })} onShowAuthors={() => setReviewView('authors')} />
 				: <ReviewSummaryEmpty running={!!dailySummaryRunning} onGenerate={openSummaryWindow} onOpenLibrary={() => setReviewView('library')} />)}
 
 			{reviewView === 'validation' && (dailyValidation
@@ -666,7 +666,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 	);
 }
 
-function DailySummaryJobPanel({ job, onView, onRetry }: { job: ReviewDailySummaryJob; onView: () => void; onRetry: () => void }) {
+export function DailySummaryJobPanel({ job, onView, onResume, onRetry }: { job: ReviewDailySummaryJob; onView: () => void; onResume?: () => void; onRetry: () => void }) {
 	const running = job.status === 'running';
 	const succeeded = job.status === 'succeeded';
 	const partial = job.status === 'partial';
@@ -675,7 +675,7 @@ function DailySummaryJobPanel({ job, onView, onRetry }: { job: ReviewDailySummar
 	return <section className={`daily-summary-job ${job.status}`} id="daily-summary-job">
 		<div className="daily-summary-job-icon">{running ? <RefreshCw className="spin" size={22} /> : succeeded ? <Sparkles size={22} /> : <ShieldAlert size={22} />}</div>
 		<div className="daily-summary-job-copy"><span>AI 总结任务 · {stageLabel}</span><strong>{running ? '总结耗时较长，可以先去浏览其他内容' : partial ? '成功内容已保存在本机，可在历史复盘中查看' : succeeded ? '结果已保存在本机，可在历史复盘中查看' : '本次总结已停止'}</strong><p>{job.error || job.message}</p>{running && <div className="daily-summary-job-progress"><i style={{ width: `${progress}%` }} /><small>{job.total_authors > 0 ? `${job.completed_authors}/${job.total_authors} 位作者` : '正在准备文章'} · {progress}%</small></div>}</div>
-		<div className="daily-summary-job-actions">{job.summary_available && <button type="button" onClick={onView}>查看结果</button>}{!running && !succeeded && <button type="button" onClick={onRetry}>重新生成</button>}{running && <small>离开此页面不会中断</small>}</div>
+		<div className="daily-summary-job-actions">{job.summary_available && <button type="button" onClick={onView}>查看结果</button>}{!running && !succeeded && onResume && <button type="button" onClick={onResume}>继续失败阶段</button>}{!running && !succeeded && <button type="button" onClick={onRetry}>全部重新生成</button>}{running && <small>离开此页面不会中断</small>}</div>
 	</section>;
 }
 
@@ -744,7 +744,20 @@ function ValidationBullets({ title, items }: { title: string; items?: string[] }
 
 type ExportAnonymizationReplacement = { from: string; to: string };
 
-function DailyViewpointSummary({ config, summary, regenerating, onRegenerate, onShowAuthors }: { config: BackendConfig | null; summary: ReviewDailySummary; regenerating: boolean; onRegenerate: () => void; onShowAuthors: () => void }) {
+export function DailySummaryPartialNotice({ summary, regenerating, onContinueFailed }: { summary: Pick<ReviewDailySummary, 'partial' | 'generation_errors' | 'author_count' | 'article_count'>; regenerating?: boolean; onContinueFailed?: () => void }) {
+	const errors = summary.generation_errors || [];
+	if (!summary.partial && errors.length === 0) return null;
+	return <section className="daily-summary-partial-banner" role="alert">
+		<ShieldAlert size={16} />
+		<div>
+			<strong>部分完成 · 已保留 {summary.author_count} 位作者 / {summary.article_count} 篇有效文章的已校验内容</strong>
+			{errors.length > 0 && <ul>{errors.map((err) => <li key={err}>{err}</li>)}</ul>}
+		</div>
+		{onContinueFailed && <button type="button" onClick={onContinueFailed} disabled={regenerating}>继续失败阶段</button>}
+	</section>;
+}
+
+function DailyViewpointSummary({ config, summary, regenerating, onContinueFailed, onRegenerate, onShowAuthors }: { config: BackendConfig | null; summary: ReviewDailySummary; regenerating: boolean; onContinueFailed?: () => void; onRegenerate: () => void; onShowAuthors: () => void }) {
 	const playbook = summary.tomorrow_playbook || { pre_open: [], opening: [], intraday: [], close: [] };
 	const framework = summary.market_framework || { cycle: '', capital_pricing: '', direction_competition: '', trading_method: '' };
 	const authorViews = summary.author_views || [];
@@ -829,8 +842,9 @@ function DailyViewpointSummary({ config, summary, regenerating, onRegenerate, on
 		<ReviewSummaryExportBrand summary={summary} />
 		<header className="daily-summary-heading">
 			<div><span><BrainCircuit size={15} />AI DAILY REVIEW</span><h2>{summary.trade_date} 市场复盘与次日剧本</h2><small>{summary.author_count} 位作者 / {summary.article_count} 篇有效文章 · {formatDateTime(summary.generated_at)} 生成</small>{summary.window_start && <small className="daily-summary-window">有效窗口 {formatSummaryWindow(summary.window_start, summary.window_end)} · {summary.freshness_rule}</small>}</div>
-			<div className="daily-summary-heading-actions"><PortfolioTomorrowExpectation config={config} summaryDate={summary.trade_date} /><div className="daily-summary-export-control"><button type="button" className="daily-summary-export-button" onClick={() => setExportOptionsOpen(true)} disabled={exporting} aria-haspopup="dialog" aria-expanded={exportOptionsOpen}>{exporting ? <RefreshCw className="spin" size={14} /> : <Download size={14} />}{exporting ? '正在生成…' : '导出长图'}</button></div><button type="button" onClick={onShowAuthors}><Users size={14} />查看作者观点</button><button type="button" onClick={onRegenerate} disabled={regenerating}>{regenerating ? <RefreshCw className="spin" size={14} /> : <RefreshCw size={14} />}重新生成</button></div>
+			<div className="daily-summary-heading-actions"><PortfolioTomorrowExpectation config={config} summaryDate={summary.trade_date} /><div className="daily-summary-export-control"><button type="button" className="daily-summary-export-button" onClick={() => setExportOptionsOpen(true)} disabled={exporting} aria-haspopup="dialog" aria-expanded={exportOptionsOpen}>{exporting ? <RefreshCw className="spin" size={14} /> : <Download size={14} />}{exporting ? '正在生成…' : '导出长图'}</button></div><button type="button" onClick={onShowAuthors}><Users size={14} />查看作者观点</button>{onContinueFailed && <button type="button" onClick={onContinueFailed} disabled={regenerating}>继续失败阶段</button>}<button type="button" onClick={onRegenerate} disabled={regenerating}>{regenerating ? <RefreshCw className="spin" size={14} /> : <RefreshCw size={14} />}{summary.partial ? '全部重新生成' : '重新生成'}</button></div>
 		</header>
+		<DailySummaryPartialNotice summary={summary} regenerating={regenerating} onContinueFailed={onContinueFailed} />
 		<div className="daily-summary-anonymous-note">作者已脱敏：使用圆桌成员 A/B/C… 代替真实作者名</div>
 		<section className="daily-summary-block daily-summary-lead"><span>{summary.market_regime || '样本不足'}</span><div><small>一句话市场结论 · 跨作者综合</small><p>{summary.executive_summary}</p></div></section>
 		<USMarketSnapshot market={summary.us_market} summary={summary.us_market_summary} />
