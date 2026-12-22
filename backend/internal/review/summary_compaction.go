@@ -33,6 +33,26 @@ type reviewSummarySession struct {
 	calls    atomic.Int32
 }
 type reviewSummarySessionKey struct{}
+type reviewCompactionStageKey struct{}
+type reviewSkipCheckpointsKey struct{}
+
+func withReviewCompactionStage(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reviewCompactionStageKey{}, true)
+}
+
+func isReviewCompactionStage(ctx context.Context) bool {
+	active, _ := ctx.Value(reviewCompactionStageKey{}).(bool)
+	return active
+}
+
+func withSkipReviewCheckpoints(ctx context.Context, skip bool) context.Context {
+	return context.WithValue(ctx, reviewSkipCheckpointsKey{}, skip)
+}
+
+func shouldSkipReviewCheckpoints(ctx context.Context) bool {
+	skip, _ := ctx.Value(reviewSkipCheckpointsKey{}).(bool)
+	return skip
+}
 
 func withReviewSummarySession(ctx context.Context, store *Store) context.Context {
 	if _, ok := ctx.Value(reviewSummarySessionKey{}).(*reviewSummarySession); ok {
@@ -52,7 +72,7 @@ func reviewSummaryCheckpointKey(ctx context.Context, label, prompt string) strin
 }
 
 func loadReviewSummaryCheckpoint(ctx context.Context, key string) (string, bool, error) {
-	if key == "" {
+	if key == "" || shouldSkipReviewCheckpoints(ctx) {
 		return "", false, nil
 	}
 	session := ctx.Value(reviewSummarySessionKey{}).(*reviewSummarySession)
@@ -93,7 +113,7 @@ func promptReviewSummary(ctx context.Context, prompter agent.Prompter, prompt st
 	if len(prompt) > maxReviewPromptBytes {
 		return agent.PromptResult{}, fmt.Errorf("复盘请求%d字节超过%d字节输入预算，原文已保留", len(prompt), maxReviewPromptBytes)
 	}
-	if options.DisableTools {
+	if isReviewCompactionStage(ctx) {
 		if session, _ := ctx.Value(reviewSummarySessionKey{}).(*reviewSummarySession); session != nil && session.calls.Add(1) > reviewMaxCompactCalls {
 			return agent.PromptResult{}, errors.New("复盘资料压缩已达到调用上限，已完成片段可在重试时复用，原文已保留")
 		}
@@ -234,7 +254,7 @@ func compactReviewRecords(ctx context.Context, prompter agent.Prompter, records 
 				})
 				return result, err
 			}
-			callCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			callCtx, cancel := context.WithTimeout(withReviewCompactionStage(ctx), 5*time.Minute)
 			callCtx = agent.WithCallTrace(callCtx, agent.CallTrace{NodeID: "review-compact", ProtocolVersion: reviewCompactionVersion})
 			result, err := promptDailySummaryJSON(callCtx, prompter, prompt, "复盘资料压缩", parse, agent.PromptOptions{Sandbox: true, AutoApprove: true, DisableTools: true, MaxAttempts: 1})
 			cancel()

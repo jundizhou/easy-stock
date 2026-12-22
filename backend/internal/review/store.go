@@ -122,6 +122,18 @@ func (s *Store) migrate(ctx context.Context) error {
 			author_count INTEGER NOT NULL,
 			generated_at TEXT NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS review_daily_summary_attempts (
+			id TEXT PRIMARY KEY,
+			trade_date TEXT NOT NULL,
+			window_start TEXT NOT NULL DEFAULT '',
+			window_end TEXT NOT NULL DEFAULT '',
+			partial INTEGER NOT NULL DEFAULT 0,
+			content_json TEXT NOT NULL,
+			article_count INTEGER NOT NULL,
+			author_count INTEGER NOT NULL,
+			generated_at TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS review_daily_summary_attempts_date ON review_daily_summary_attempts(trade_date, generated_at DESC);
 		CREATE TABLE IF NOT EXISTS review_daily_summary_jobs (
 			trade_date TEXT PRIMARY KEY,
 			window_start TEXT NOT NULL DEFAULT '',
@@ -273,6 +285,40 @@ func (s *Store) DeleteAuthor(ctx context.Context, source, authorID string) (Auth
 	if err := tx.QueryRowContext(ctx, `SELECT author_name FROM review_posts WHERE source=? AND author_id=? ORDER BY published_at DESC LIMIT 1`, source, authorID).Scan(&authorName); err != nil {
 		return AuthorDeleteResult{}, err
 	}
+	postRows, err := tx.QueryContext(ctx, `SELECT id,author_name,original_url,published_at FROM review_posts WHERE source=? AND author_id=?`, source, authorID)
+	if err != nil {
+		return AuthorDeleteResult{}, fmt.Errorf("list review author posts for deletion: %w", err)
+	}
+	deletedPostIDs := map[string]bool{}
+	deletedURLs := map[string]bool{}
+	deletedNames := map[string]bool{strings.TrimSpace(authorName): true}
+	affectedDates := map[string]bool{}
+	var deletedPostTimes []time.Time
+	for postRows.Next() {
+		var postID, postAuthor, originalURL, publishedRaw string
+		if scanErr := postRows.Scan(&postID, &postAuthor, &originalURL, &publishedRaw); scanErr != nil {
+			postRows.Close()
+			return AuthorDeleteResult{}, fmt.Errorf("scan review author post for deletion: %w", scanErr)
+		}
+		if id := strings.TrimSpace(postID); id != "" {
+			deletedPostIDs[id] = true
+		}
+		if u := strings.TrimSpace(originalURL); u != "" {
+			deletedURLs[u] = true
+		}
+		if name := strings.TrimSpace(postAuthor); name != "" {
+			deletedNames[name] = true
+		}
+		if publishedAt, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(publishedRaw)); parseErr == nil {
+			deletedPostTimes = append(deletedPostTimes, publishedAt)
+			affectedDates[publishedAt.UTC().Format("2006-01-02")] = true
+			affectedDates[publishedAt.In(shanghaiLocation()).Format("2006-01-02")] = true
+			affectedDates[effectiveReviewWindow(publishedAt).TradeDate] = true
+		}
+	}
+	if err := postRows.Close(); err != nil {
+		return AuthorDeleteResult{}, fmt.Errorf("close review author posts for deletion: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO review_deleted_authors (source,author_id,author_name,deleted_at)
 		VALUES(?,?,?,?) ON CONFLICT(source,author_id) DO UPDATE SET author_name=excluded.author_name,deleted_at=excluded.deleted_at`,
 		source, authorID, authorName, time.Now().UTC().Format(time.RFC3339)); err != nil {
@@ -290,17 +336,16 @@ func (s *Store) DeleteAuthor(ctx context.Context, source, authorID string) (Auth
 	if err != nil {
 		return AuthorDeleteResult{}, err
 	}
-	for _, table := range []string{"review_daily_summaries", "review_daily_summary_jobs", "review_daily_validations", "review_daily_validation_jobs", "review_summary_checkpoints"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
-			return AuthorDeleteResult{}, fmt.Errorf("clear review summary cache %s: %w", table, err)
-		}
+	cacheCleared, err := invalidateAuthorDerivedCaches(ctx, tx, source, deletedNames, deletedPostIDs, deletedURLs, affectedDates, deletedPostTimes)
+	if err != nil {
+		return AuthorDeleteResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return AuthorDeleteResult{}, fmt.Errorf("commit delete review author: %w", err)
 	}
 	return AuthorDeleteResult{
 		AuthorID: authorID, AuthorName: authorName, Source: source,
-		PostsDeleted: postsDeleted, SubscriptionsDeleted: subscriptionsDeleted, SummaryCacheCleared: true,
+		PostsDeleted: postsDeleted, SubscriptionsDeleted: subscriptionsDeleted, SummaryCacheCleared: cacheCleared,
 	}, nil
 }
 
@@ -425,17 +470,244 @@ func (s *Store) ListPostsBetween(ctx context.Context, start, end time.Time, limi
 }
 
 func (s *Store) SaveDailySummary(ctx context.Context, summary DailySummary) (DailySummary, error) {
+	if summary.GeneratedAt.IsZero() {
+		summary.GeneratedAt = time.Now().UTC()
+	}
+	existing, existingErr := s.GetDailySummary(ctx, summary.TradeDate)
+	hasExisting := existingErr == nil
+	if existingErr != nil && existingErr != sql.ErrNoRows {
+		return DailySummary{}, fmt.Errorf("check existing daily review summary: %w", existingErr)
+	}
+	preserveComplete := hasExisting && !existing.Partial && summary.Partial
+	if preserveComplete {
+		summary.Limitations = cleanStringList(append(summary.Limitations, "本机已保留同日上一份完整复盘，本次部分结果已另存且未覆盖历史完整版"))
+	}
 	content, err := json.Marshal(summary)
 	if err != nil {
 		return DailySummary{}, fmt.Errorf("encode daily review summary: %w", err)
 	}
+	generatedAtText := summary.GeneratedAt.UTC().Format(time.RFC3339)
+	windowStartText := ""
+	if !summary.WindowStart.IsZero() {
+		windowStartText = summary.WindowStart.UTC().Format(time.RFC3339)
+	}
+	windowEndText := ""
+	if !summary.WindowEnd.IsZero() {
+		windowEndText = summary.WindowEnd.UTC().Format(time.RFC3339)
+	}
+	partialInt := 0
+	if summary.Partial {
+		partialInt = 1
+	}
+	attemptID := stableID(fmt.Sprintf("%s\n%s\n%s\n%s\n%d\n%s", summary.TradeDate, windowStartText, windowEndText, generatedAtText, partialInt, string(content)))[:32]
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO review_daily_summary_attempts (id,trade_date,window_start,window_end,partial,content_json,article_count,author_count,generated_at)
+		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET content_json=excluded.content_json, article_count=excluded.article_count, author_count=excluded.author_count, generated_at=excluded.generated_at`,
+		attemptID, summary.TradeDate, windowStartText, windowEndText, partialInt, string(content), summary.ArticleCount, summary.AuthorCount, generatedAtText); err != nil {
+		return DailySummary{}, fmt.Errorf("save daily review summary attempt: %w", err)
+	}
+	if preserveComplete {
+		var savedAttempt DailySummary
+		if err := json.Unmarshal(content, &savedAttempt); err != nil {
+			return summary, nil
+		}
+		return savedAttempt, nil
+	}
+	if hasExisting && !existing.GeneratedAt.IsZero() && existing.GeneratedAt.After(summary.GeneratedAt) {
+		return existing, nil
+	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO review_daily_summaries (trade_date,content_json,article_count,author_count,generated_at)
 		VALUES(?,?,?,?,?) ON CONFLICT(trade_date) DO UPDATE SET content_json=excluded.content_json, article_count=excluded.article_count, author_count=excluded.author_count, generated_at=excluded.generated_at`,
-		summary.TradeDate, string(content), summary.ArticleCount, summary.AuthorCount, summary.GeneratedAt.UTC().Format(time.RFC3339))
+		summary.TradeDate, string(content), summary.ArticleCount, summary.AuthorCount, generatedAtText)
 	if err != nil {
 		return DailySummary{}, fmt.Errorf("save daily review summary: %w", err)
 	}
-	return s.GetDailySummary(ctx, summary.TradeDate)
+	saved, err := s.GetDailySummary(ctx, summary.TradeDate)
+	if err != nil {
+		return DailySummary{}, err
+	}
+	if hasExisting && dailySummaryHash(existing) != dailySummaryHash(saved) {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM review_daily_validations WHERE summary_date=?`, summary.TradeDate)
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM review_daily_validation_jobs WHERE summary_date=?`, summary.TradeDate)
+	}
+	return saved, nil
+}
+
+func (s *Store) GetLatestDailySummaryAttemptForWindow(ctx context.Context, tradeDate string, start, end time.Time) (DailySummary, error) {
+	var content string
+	err := s.db.QueryRowContext(ctx, `SELECT content_json FROM review_daily_summary_attempts WHERE trade_date=? AND window_start=? AND window_end=? ORDER BY generated_at DESC LIMIT 1`,
+		strings.TrimSpace(tradeDate), start.UTC().Format(time.RFC3339), end.UTC().Format(time.RFC3339)).Scan(&content)
+	if err != nil {
+		return DailySummary{}, err
+	}
+	var summary DailySummary
+	if err := json.Unmarshal([]byte(content), &summary); err != nil {
+		return DailySummary{}, fmt.Errorf("decode daily review summary attempt: %w", err)
+	}
+	return summary, nil
+}
+
+func invalidateAuthorDerivedCaches(
+	ctx context.Context,
+	tx *sql.Tx,
+	source string,
+	deletedNames, deletedPostIDs, deletedURLs, affectedDates map[string]bool,
+	deletedPostTimes []time.Time,
+) (bool, error) {
+	sourceDisplay := strings.TrimSpace(sourceName(source))
+	matchesSource := func(candidate string) bool {
+		c := strings.TrimSpace(candidate)
+		if c == "" {
+			return true
+		}
+		return strings.EqualFold(c, source) || (sourceDisplay != "" && strings.EqualFold(c, sourceDisplay))
+	}
+	summaryDependsOnAuthor := func(summary DailySummary) bool {
+		hasProvenance := len(summary.Sources) > 0 || len(summary.AuthorViews) > 0 || len(summary.Authors) > 0
+		if hasProvenance {
+			for _, src := range summary.Sources {
+				if (src.PostID != "" && deletedPostIDs[strings.TrimSpace(src.PostID)]) ||
+					(src.URL != "" && deletedURLs[strings.TrimSpace(src.URL)]) ||
+					(matchesSource(src.Source) && deletedNames[strings.TrimSpace(src.Author)]) {
+					return true
+				}
+			}
+			for _, view := range summary.AuthorViews {
+				if matchesSource(view.Source) && deletedNames[strings.TrimSpace(view.Author)] {
+					return true
+				}
+				for _, src := range view.Sources {
+					if (src.PostID != "" && deletedPostIDs[strings.TrimSpace(src.PostID)]) ||
+						(src.URL != "" && deletedURLs[strings.TrimSpace(src.URL)]) ||
+						(matchesSource(src.Source) && deletedNames[strings.TrimSpace(src.Author)]) {
+						return true
+					}
+				}
+			}
+			if len(summary.Sources) == 0 && len(summary.AuthorViews) == 0 {
+				for _, name := range summary.Authors {
+					if deletedNames[strings.TrimSpace(name)] {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		if !summary.WindowStart.IsZero() && !summary.WindowEnd.IsZero() {
+			for _, ts := range deletedPostTimes {
+				if !ts.Before(summary.WindowStart) && ts.Before(summary.WindowEnd) {
+					return true
+				}
+			}
+		}
+		return affectedDates[strings.TrimSpace(summary.TradeDate)]
+	}
+
+	invalidatedDates := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT trade_date, content_json FROM review_daily_summaries`)
+	if err != nil {
+		return false, fmt.Errorf("scan review summaries for author invalidation: %w", err)
+	}
+	for rows.Next() {
+		var tradeDate, raw string
+		if scanErr := rows.Scan(&tradeDate, &raw); scanErr != nil {
+			rows.Close()
+			return false, fmt.Errorf("read review summary for author invalidation: %w", scanErr)
+		}
+		var summary DailySummary
+		if unmarshalErr := json.Unmarshal([]byte(raw), &summary); unmarshalErr != nil {
+			if affectedDates[tradeDate] {
+				invalidatedDates[tradeDate] = true
+			}
+			continue
+		}
+		if summary.TradeDate == "" {
+			summary.TradeDate = tradeDate
+		}
+		if summaryDependsOnAuthor(summary) {
+			invalidatedDates[tradeDate] = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return false, fmt.Errorf("close review summaries for author invalidation: %w", err)
+	}
+
+	attemptRows, err := tx.QueryContext(ctx, `SELECT id, trade_date, content_json FROM review_daily_summary_attempts`)
+	if err != nil {
+		return false, fmt.Errorf("scan review summary attempts for author invalidation: %w", err)
+	}
+	var attemptIDsToDelete []string
+	for attemptRows.Next() {
+		var id, tradeDate, raw string
+		if scanErr := attemptRows.Scan(&id, &tradeDate, &raw); scanErr != nil {
+			attemptRows.Close()
+			return false, fmt.Errorf("read review summary attempt for author invalidation: %w", scanErr)
+		}
+		var summary DailySummary
+		if unmarshalErr := json.Unmarshal([]byte(raw), &summary); unmarshalErr != nil {
+			if affectedDates[tradeDate] {
+				attemptIDsToDelete = append(attemptIDsToDelete, id)
+			}
+			continue
+		}
+		if summary.TradeDate == "" {
+			summary.TradeDate = tradeDate
+		}
+		if summaryDependsOnAuthor(summary) {
+			attemptIDsToDelete = append(attemptIDsToDelete, id)
+		}
+	}
+	if err := attemptRows.Close(); err != nil {
+		return false, fmt.Errorf("close review summary attempts for author invalidation: %w", err)
+	}
+
+	clearedAny := false
+	for tradeDate := range invalidatedDates {
+		for _, stmt := range []struct{ table, col string }{
+			{"review_daily_summaries", "trade_date"},
+			{"review_daily_summary_attempts", "trade_date"},
+			{"review_daily_summary_jobs", "trade_date"},
+			{"review_daily_validations", "summary_date"},
+			{"review_daily_validation_jobs", "summary_date"},
+		} {
+			res, execErr := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s=?`, stmt.table, stmt.col), tradeDate)
+			if execErr != nil {
+				return false, fmt.Errorf("clear review summary cache %s for %s: %w", stmt.table, tradeDate, execErr)
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				clearedAny = true
+			}
+		}
+	}
+	for _, attemptID := range attemptIDsToDelete {
+		res, execErr := tx.ExecContext(ctx, `DELETE FROM review_daily_summary_attempts WHERE id=?`, attemptID)
+		if execErr != nil {
+			return false, fmt.Errorf("clear review summary attempt %s: %w", attemptID, execErr)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			clearedAny = true
+		}
+	}
+	for tradeDate := range affectedDates {
+		if invalidatedDates[tradeDate] {
+			continue
+		}
+		var hasSummary int
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_daily_summaries WHERE trade_date=?)`, tradeDate).Scan(&hasSummary); err == nil && hasSummary == 0 {
+			if res, execErr := tx.ExecContext(ctx, `DELETE FROM review_daily_summary_jobs WHERE trade_date=?`, tradeDate); execErr == nil {
+				if n, _ := res.RowsAffected(); n > 0 {
+					clearedAny = true
+				}
+			}
+		}
+	}
+	cpRes, err := tx.ExecContext(ctx, `DELETE FROM review_summary_checkpoints`)
+	if err != nil {
+		return false, fmt.Errorf("clear review summary checkpoints: %w", err)
+	}
+	if n, _ := cpRes.RowsAffected(); n > 0 {
+		clearedAny = true
+	}
+	return clearedAny, nil
 }
 
 func (s *Store) GetDailySummary(ctx context.Context, tradeDate string) (DailySummary, error) {
@@ -455,7 +727,7 @@ func (s *Store) ListDailySummaries(ctx context.Context, limit, offset int) ([]Da
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM review_daily_summaries`).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT trade_date,article_count,author_count,generated_at FROM review_daily_summaries ORDER BY trade_date DESC LIMIT ? OFFSET ?`, limit, offset)
+	rows, err := s.db.QueryContext(ctx, `SELECT trade_date,article_count,author_count,generated_at,content_json FROM review_daily_summaries ORDER BY trade_date DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -463,13 +735,21 @@ func (s *Store) ListDailySummaries(ctx context.Context, limit, offset int) ([]Da
 	items := make([]DailySummaryHistoryItem, 0)
 	for rows.Next() {
 		var item DailySummaryHistoryItem
-		var generatedAt string
-		if err := rows.Scan(&item.TradeDate, &item.ArticleCount, &item.AuthorCount, &generatedAt); err != nil {
+		var generatedAt, raw string
+		if err := rows.Scan(&item.TradeDate, &item.ArticleCount, &item.AuthorCount, &generatedAt, &raw); err != nil {
 			return nil, 0, err
 		}
 		item.GeneratedAt, err = time.Parse(time.RFC3339, generatedAt)
 		if err != nil {
 			return nil, 0, fmt.Errorf("decode daily review summary generation time: %w", err)
+		}
+		var meta struct {
+			WindowEnd time.Time `json:"window_end"`
+			Partial   bool      `json:"partial"`
+		}
+		if json.Unmarshal([]byte(raw), &meta) == nil {
+			item.WindowEnd = meta.WindowEnd
+			item.Partial = meta.Partial
 		}
 		items = append(items, item)
 	}
