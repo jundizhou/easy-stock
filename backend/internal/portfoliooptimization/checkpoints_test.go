@@ -348,3 +348,113 @@ func TestSavedOptimizationJournalRecovery(t *testing.T) {
 		t.Fatal("recovery changed target or score")
 	}
 }
+
+func TestReviewCheckpointNeitherVetoAndDistinctPatchErrors(t *testing.T) {
+	j, plan, score, r := checkpointReviewFixture()
+	r.Preferred = "neither"
+	comp := ReviewedInvestmentComparison{PreferredSymbol: "000858.SZ", OtherSymbol: "600519.SH", Dimension: "business", Reason: "企业比较", Tradeoff: "弹性"}
+	r.InvestmentComparisons = []ReviewedInvestmentComparison{comp}
+
+	c := new(ReviewCheckpoint)
+	_, _, got, err := c.validate(j, plan, jsonText(t, map[string]any{"a": score, "b": score, "assessment": r}))
+	if err != nil {
+		t.Fatalf("neither veto with extra comparisons should preserve veto and diagnostics: %v", err)
+	}
+	if got.Accepted || got.Preferred != "neither" || len(got.InvestmentComparisons) != 0 || got.Reason != r.Reason {
+		t.Fatalf("unexpected neither assessment: %+v", got)
+	}
+
+	// Verify distinct error messages for invalid wrapper JSON, unexpected keys, empty repairs, and fixing swapped comparison symbols.
+	_, plan2, good2, review2 := checkpointReviewFixture()
+	swapped := ReviewedInvestmentComparison{
+		PreferredSymbol: "600519.SH",
+		OtherSymbol:     "000858.SZ",
+		Dimension:       "business",
+		Reason:          "盈利用途更匹配",
+		Tradeoff:        "保留增长不确定性",
+		EvidenceRefs:    []pi.EvidenceRef{{ReportID: "report-600519.SH", SourceID: "s1"}, {ReportID: "report-000858.SZ", SourceID: "s1"}},
+	}
+	review2.InvestmentComparisons = []ReviewedInvestmentComparison{swapped}
+	c2 := new(ReviewCheckpoint)
+	_, _, _, initialErr := c2.validate(j, plan2, jsonText(t, map[string]any{"a": good2, "b": good2, "assessment": review2}))
+	if initialErr == nil {
+		t.Fatal("expected swapped comparison direction error")
+	}
+	_, _, _, badJSONErr := c2.validate(j, plan2, "not JSON")
+	_, _, _, emptyErr := c2.validate(j, plan2, partsPatch(t, map[string]any{}))
+	_, _, _, unknownKeyErr := c2.validate(j, plan2, partsPatch(t, map[string]any{"comparison:9": swapped}))
+	if badJSONErr == nil || emptyErr == nil || unknownKeyErr == nil {
+		t.Fatal("expected errors on malformed/empty/unknown-key patches")
+	}
+	seen := map[string]bool{
+		initialErr.Error():    true,
+		badJSONErr.Error():    true,
+		emptyErr.Error():      true,
+		unknownKeyErr.Error(): true,
+	}
+	if len(seen) != 4 {
+		t.Fatalf("expected distinct error feedback across failure kinds, got: initial=%q badJSON=%q empty=%q unknownKey=%q", initialErr, badJSONErr, emptyErr, unknownKeyErr)
+	}
+	fixed := swapped
+	fixed.PreferredSymbol, fixed.OtherSymbol = "000858.SZ", "600519.SH"
+	_, _, finalReview, fixErr := c2.validate(j, plan2, partsPatch(t, map[string]any{"comparison:0": fixed}))
+	if fixErr != nil || !finalReview.Accepted || len(finalReview.InvestmentComparisons) != 1 {
+		t.Fatalf("fixing swapped comparison symbols failed: err=%v review=%+v", fixErr, finalReview)
+	}
+}
+
+func TestOversizedRepairPromptCompactsAndUnrecoverablePromptAllowsRestart(t *testing.T) {
+	t.Run("oversized failed field compacts below 64 KiB and completes repair", func(t *testing.T) {
+		j, good := fixtureJob(), fixtureProposal()
+		j.ID, j.Version, j.Status, j.Stage = "oversize-compacted", Version, "running", "proposing"
+		j.LatestTradeDate, j.SnapshotAt = LatestSession(time.Now()), time.Now().UTC()
+		bad := cloneProposal(good)
+		bad.Alternatives[0].Allocations[0].Investment.Business = strings.Repeat("超", 21500)
+		out := programProposalJSON(t, bad)
+		if len(out) <= MaxModelPromptBytes {
+			t.Fatalf("fixture must exceed %d bytes, got %d", MaxModelPromptBytes, len(out))
+		}
+		patch := partsPatch(t, map[string]any{"allocation:600519.SH": programAllocation(good.Alternatives[0].Allocations[0])})
+		g := &checkpointGateway{testGateway: &testGateway{}, outputs: []string{out, patch}}
+		s, _, _ := setupService(t, g.testGateway)
+		s.gateway = g
+		s.run(context.Background(), j)
+		done, err := s.Get(context.Background(), j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done.Status != "succeeded" || done.SelectedPlan == nil || len(g.prompts) < 2 || len(g.prompts[1]) > MaxModelPromptBytes {
+			t.Fatalf("oversized repair did not compact and succeed: status=%s err=%q prompts=%d", done.Status, done.Error, len(g.prompts))
+		}
+	})
+
+	t.Run("genuinely unsendable oversized prompt marks ResumeAvailable false and unblocks RestartFrom", func(t *testing.T) {
+		g := &testGateway{}
+		s, _, _ := setupService(t, g)
+		j := fixtureJob()
+		j.ID, j.Version, j.Status, j.Stage = "unsendable-oversize", Version, "running", "proposing"
+		j.LatestTradeDate, j.SnapshotAt = LatestSession(time.Now()), time.Now().UTC()
+		oversizePrompt := strings.Repeat("x", MaxModelPromptBytes+100)
+		err := s.model(context.Background(), &j, oversizePrompt, func(string) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "未发送模型") {
+			t.Fatalf("expected oversize error, got %v", err)
+		}
+		j.Status = "incomplete"
+		j.Error = err.Error()
+		j.ResumeAvailable = checkpointCanResume(j)
+		if j.ResumeAvailable {
+			t.Fatal("unsendable prompt should not be marked ResumeAvailable")
+		}
+		if err := s.save(&j); err != nil {
+			t.Fatal(err)
+		}
+		restarted, err := s.Start(context.Background(), j.SourceID, Request{RestartFrom: j.ID})
+		if err != nil || restarted.ID == j.ID {
+			t.Fatalf("RestartFrom blocked on unsendable oversize task: %v", err)
+		}
+		done := waitDone(t, s, restarted.ID)
+		if done.Status != "succeeded" {
+			t.Fatalf("restarted job failed: %s %s", done.Status, done.Error)
+		}
+	})
+}

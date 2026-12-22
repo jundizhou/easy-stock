@@ -21,21 +21,66 @@ type reviewPart struct {
 	Problem string          `json:"problem"`
 	Value   json.RawMessage `json:"value,omitempty"`
 }
-type reviewPartsError struct{ state *ReviewCheckpoint }
+type reviewPartsError struct {
+	state  *ReviewCheckpoint
+	notice string
+}
 
 func (e *reviewPartsError) Error() string {
 	parts := []string{}
+	if e.notice != "" {
+		parts = append(parts, e.notice)
+	}
+	for _, p := range e.state.Pending {
+		parts = append(parts, p.Key+"："+p.Problem)
+	}
+	return "复评局部校验失败；" + strings.Join(parts, "；")
+}
+
+func (e *reviewPartsError) progressSignature() string {
+	parts := make([]string, 0, len(e.state.Pending))
 	for _, p := range e.state.Pending {
 		parts = append(parts, p.Key+"："+p.Problem)
 	}
 	return "复评局部校验失败；" + strings.Join(parts, "；")
 }
 func (e *reviewPartsError) prompt(original string) string {
-	pending, _ := modelJSON(e.state.Pending)
-	return original + `
-仅修复以下失败块，已通过的其他块由程序冻结，禁止重写或对调A/B，不为过关改分。key为a/b时返回该侧完整评分对象；assessment仅返回评价本身，不含investment_comparisons；comparison:N返回原来的单条投资比较，不能更换股票或维度。修正引用时同时核对本组实际持仓，另一组机会成本放assessment，不得虚构未知事实。仅返回{"repairs":[{"key":"待补key","value":完整修复对象}]}。
+	noticeLine := ""
+	if e.notice != "" {
+		noticeLine = "\n上次补丁问题：" + shortText(e.notice, 240)
+	}
+	build := func(items any) string {
+		pending, _ := modelJSON(items)
+		return original + noticeLine + `
+仅修复以下失败块，已通过的其他块由程序冻结，禁止重写或对调A/B，不为过关改分。key为a/b时返回该侧完整评分对象；assessment仅返回评价本身，不含investment_comparisons；comparison:N返回原来的单条投资比较，除problem明确指出比较股票与偏好方向相反外不能更换股票或维度。修正引用时同时核对本组实际持仓，另一组机会成本放assessment，不得虚构未知事实。仅返回{"repairs":[{"key":"待补key","value":完整修复对象}]}。
 [待补项]
 ` + pending
+	}
+	full := build(e.state.Pending)
+	if len(full) <= MaxModelPromptBytes {
+		return full
+	}
+	compact := make([]map[string]any, 0, len(e.state.Pending))
+	for _, p := range e.state.Pending {
+		var val any
+		if len(p.Value) > 0 {
+			_ = json.Unmarshal(p.Value, &val)
+			val = compactOversizedRepairValue(val, 160)
+		}
+		compact = append(compact, map[string]any{"key": p.Key, "problem": shortText(p.Problem, 240), "value": val})
+	}
+	if candidate := build(compact); len(candidate) <= MaxModelPromptBytes {
+		return candidate
+	}
+	for count := len(compact) - 1; count >= 1; count-- {
+		if batched := build(compact[:count]); len(batched) <= MaxModelPromptBytes {
+			return batched
+		}
+	}
+	if len(compact) >= 1 {
+		return build([]map[string]any{{"key": compact[0]["key"], "problem": compact[0]["problem"]}})
+	}
+	return full
 }
 func reviewSide(job Job, raw json.RawMessage, ra, rb pi.Report, side string) (pi.AIReport, error) {
 	var a pi.AIReport
@@ -112,6 +157,9 @@ func (c *ReviewCheckpoint) validate(job Job, plan Plan, content string) (pi.AIRe
 			c.Pending = append(c.Pending, reviewPart{Key: key})
 		}
 	} else {
+		if c.Preferred == "neither" {
+			c.pruneNeitherComparisons()
+		}
 		var patch struct {
 			Repairs []struct {
 				Key   string          `json:"key"`
@@ -119,21 +167,34 @@ func (c *ReviewCheckpoint) validate(job Job, plan Plan, content string) (pi.AIRe
 			} `json:"repairs"`
 		}
 		if err := decodeStrictPart(content, &patch); err != nil {
-			return a, b, assessment, &reviewPartsError{c}
+			return a, b, assessment, &reviewPartsError{state: c, notice: "补丁外壳JSON无效：" + err.Error()}
 		}
 		expected := map[string]bool{}
 		for _, part := range c.Pending {
 			expected[part.Key] = true
 		}
 		for _, row := range patch.Repairs {
-			if !expected[row.Key] || rows[row.Key] != nil {
-				return a, b, assessment, &reviewPartsError{c}
+			if rows[row.Key] != nil {
+				return a, b, assessment, &reviewPartsError{state: c, notice: "补丁包含重复key：" + row.Key}
+			}
+			if !expected[row.Key] {
+				return a, b, assessment, &reviewPartsError{state: c, notice: "补丁包含未要求的key：" + row.Key}
 			}
 			rows[row.Key] = row.Value
+		}
+		if len(patch.Repairs) == 0 && len(c.Pending) > 0 {
+			missing := make([]string, 0, len(c.Pending))
+			for _, part := range c.Pending {
+				missing = append(missing, part.Key)
+			}
+			return a, b, assessment, &reviewPartsError{state: c, notice: "补丁未提供待补key：" + strings.Join(missing, "、")}
 		}
 	}
 	pending := []reviewPart{}
 	for _, part := range c.Pending {
+		if c.Preferred == "neither" && strings.HasPrefix(part.Key, "comparison:") {
+			continue
+		}
 		raw, ok := rows[part.Key]
 		if !ok {
 			pending = append(pending, part)
@@ -180,8 +241,12 @@ func (c *ReviewCheckpoint) validate(job Job, plan Plan, content string) (pi.AIRe
 			}
 			if err == nil && len(part.Value) > 0 {
 				var old ReviewedInvestmentComparison
-				if json.Unmarshal(part.Value, &old) == nil && (old.PreferredSymbol != row.PreferredSymbol || old.OtherSymbol != row.OtherSymbol || old.Dimension != row.Dimension) {
-					err = fmt.Errorf("局部修复不能更换比较股票或维度")
+				if json.Unmarshal(part.Value, &old) == nil {
+					symbolsInvalid := invalidReviewedComparisonDirection(plan, c.Preferred, old)
+					dimValid := in(old.Dimension, "business", "growth", "valuation", "timing", "portfolio_fit", "risk")
+					if (!symbolsInvalid && (old.PreferredSymbol != row.PreferredSymbol || old.OtherSymbol != row.OtherSymbol)) || (dimValid && old.Dimension != row.Dimension) {
+						err = fmt.Errorf("局部修复不能更换比较股票或维度")
+					}
 				}
 			}
 			if err == nil {
@@ -203,8 +268,11 @@ func (c *ReviewCheckpoint) validate(job Job, plan Plan, content string) (pi.AIRe
 		}
 	}
 	c.Pending = pending
-	if len(pending) > 0 {
-		return a, b, assessment, &reviewPartsError{c}
+	if c.Preferred == "neither" {
+		c.pruneNeitherComparisons()
+	}
+	if len(c.Pending) > 0 {
+		return a, b, assessment, &reviewPartsError{state: c}
 	}
 	var err error
 	a, err = reviewSide(job, c.Blocks["a"], ra, rb, "a")
@@ -226,6 +294,28 @@ func (c *ReviewCheckpoint) validate(job Job, plan Plan, content string) (pi.AIRe
 		assessment.InvestmentComparisons = append(assessment.InvestmentComparisons, row)
 	}
 	return a, b, assessment, validateReviewedComparisons(job, plan, assessment)
+}
+
+func (c *ReviewCheckpoint) pruneNeitherComparisons() {
+	if c == nil || c.Preferred != "neither" {
+		return
+	}
+	keptKeys := make([]string, 0, len(c.Keys))
+	for _, key := range c.Keys {
+		if strings.HasPrefix(key, "comparison:") {
+			delete(c.Blocks, key)
+			continue
+		}
+		keptKeys = append(keptKeys, key)
+	}
+	c.Keys = keptKeys
+	keptPending := make([]reviewPart, 0, len(c.Pending))
+	for _, part := range c.Pending {
+		if !strings.HasPrefix(part.Key, "comparison:") {
+			keptPending = append(keptPending, part)
+		}
+	}
+	c.Pending = keptPending
 }
 
 // A factual/narrative repair cannot resample already explicit, valid dimension

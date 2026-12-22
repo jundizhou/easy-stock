@@ -181,7 +181,8 @@ func (s *Service) Start(ctx context.Context, sourceID string, req Request) (Job,
 		if e != nil {
 			return Job{}, e
 		}
-		if previous.SourceID != sourceID || previous.Status == "running" || previous.ResumeAvailable || previous.Status == "succeeded" && previous.Outcome != "review_invalid" {
+		blockedOversize := strings.Contains(previous.Error, "当前阶段输入") && strings.Contains(previous.Error, "未发送模型")
+		if previous.SourceID != sourceID || previous.Status == "running" || (previous.ResumeAvailable && !blockedOversize) || previous.Status == "succeeded" && previous.Outcome != "review_invalid" {
 			return Job{}, errors.New("该任务仍可恢复或已有完整结果，无需重新开始")
 		}
 	}
@@ -506,14 +507,34 @@ func (s *Service) executeFrozen(ctx context.Context, job *Job) error {
 			if frozenParts != nil {
 				var err error
 				p, err = repairProposalParts(ctx, *job, frozenParts, content)
-				var pending *proposalPartsError
-				if errors.As(err, &pending) {
-					frozenParts = pending
-				}
-				var rangeError *programRangeRepairError
-				if errors.As(err, &rangeError) {
-					copy := p
-					frozenRanges = &copy
+				frozenParts = nil
+				if err != nil {
+					var pending *proposalPartsError
+					if errors.As(err, &pending) {
+						frozenParts = pending
+					}
+					var rangeError *programRangeRepairError
+					if errors.As(err, &rangeError) {
+						copy := p
+						frozenRanges = &copy
+					}
+					var evidenceError *comparisonEvidenceError
+					if errors.As(err, &evidenceError) {
+						copy := p
+						frozenReferences = &copy
+						evidenceError.proposal = &copy
+						for _, c := range p.InvestmentComparisons {
+							var missing *comparisonEvidenceError
+							if errors.As(validateInvestmentComparison(*job, c), &missing) {
+								evidenceError.needed = append(evidenceError.needed, c)
+							}
+						}
+					}
+					var weightError *preferredWeightTotalError
+					if errors.As(err, &weightError) {
+						copy := p
+						frozenWeights = &copy
+					}
 				}
 				return err
 			}

@@ -393,12 +393,13 @@ func (s *Service) model(ctx context.Context, job *Job, original string, validate
 		lastErr = validate(output)
 		if i >= state.ProcessedOutputs {
 			if lastErr != nil {
-				if state.LastError == lastErr.Error() {
+				sig := failureSignature(lastErr)
+				if state.LastError == sig {
 					state.RepeatedFailure++
 				} else {
 					state.RepeatedFailure = 1
 				}
-				state.LastError = lastErr.Error()
+				state.LastError = sig
 				next, e := nextRepairPrompt(ctx, job, state, original, output, lastErr)
 				if e != nil {
 					return e
@@ -418,12 +419,13 @@ func (s *Service) model(ctx context.Context, job *Job, original string, validate
 		state.Completed = true
 		return s.save(job)
 	}
-	if state.NextPrompt == "" && lastErr != nil && state.Stopped == "" {
+	if (state.NextPrompt == "" || len(state.NextPrompt) > MaxModelPromptBytes) && lastErr != nil && state.Stopped == "" {
 		var err error
 		state.NextPrompt, err = nextRepairPrompt(ctx, job, state, original, state.Outputs[len(state.Outputs)-1], lastErr)
 		if err != nil {
 			return err
 		}
+		_ = s.save(job)
 	}
 	if state.Stopped != "" {
 		return &modelValidationError{cause: errors.New(state.Stopped)}
@@ -449,7 +451,10 @@ func (s *Service) model(ctx context.Context, job *Job, original string, validate
 		}
 		prompt := state.NextPrompt
 		if len(prompt) > MaxModelPromptBytes {
-			return fmt.Errorf("当前阶段输入%d字节超过%d KiB上限，未发送模型", len(prompt), MaxModelPromptBytes/1024)
+			msg := fmt.Sprintf("当前阶段输入%d字节超过%d KiB上限，未发送模型；无法继续局部恢复，请重新开始优化", len(prompt), MaxModelPromptBytes/1024)
+			state.Stopped = msg
+			_ = s.save(job)
+			return fmt.Errorf("%s", msg)
 		}
 		repairing := len(state.Outputs) > 0
 		if repairing {
@@ -567,14 +572,23 @@ func (s *Service) model(ctx context.Context, job *Job, original string, validate
 			return s.save(job)
 		}
 		job.ModelAttempts[len(job.ModelAttempts)-1].Error = err.Error()
-		if state.LastError == err.Error() {
+		sig := failureSignature(err)
+		if state.LastError == sig {
 			state.RepeatedFailure++
 		} else {
 			state.RepeatedFailure = 1
 		}
-		state.LastError = err.Error()
+		state.LastError = sig
 		var nextErr error
 		state.NextPrompt, nextErr = nextRepairPrompt(ctx, job, state, original, response.Content, err)
+		if nextErr == nil && len(state.NextPrompt) > MaxModelPromptBytes {
+			msg := fmt.Sprintf("当前阶段输入%d字节超过%d KiB上限，未发送模型；无法继续局部恢复，请重新开始优化", len(state.NextPrompt), MaxModelPromptBytes/1024)
+			state.Stopped = msg
+			if saveErr := s.save(job); saveErr != nil {
+				return saveErr
+			}
+			return fmt.Errorf("%s", msg)
+		}
 		if saveErr := s.save(job); saveErr != nil {
 			return saveErr
 		}
@@ -582,6 +596,17 @@ func (s *Service) model(ctx context.Context, job *Job, original string, validate
 			return nextErr
 		}
 	}
+}
+
+func failureSignature(err error) string {
+	if err == nil {
+		return ""
+	}
+	var reviewErr *reviewPartsError
+	if errors.As(err, &reviewErr) {
+		return reviewErr.progressSignature()
+	}
+	return err.Error()
 }
 
 func jobRepairUsed(job *Job) bool {
