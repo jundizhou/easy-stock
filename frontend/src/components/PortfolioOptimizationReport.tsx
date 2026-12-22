@@ -43,8 +43,9 @@ export function PortfolioOptimizationWorkspace({ config, sourceId, canStart, sta
  },[config,job?.id,job?.status,remember]);
  const control=async(action:'resume'|'cancel') => {if(!config||!job)return;setBusy(true);setError('');try {const p=await requestJSON<{data?:PortfolioOptimizationJob}>(config,`/api/v1/portfolio-optimizations/${encodeURIComponent(job.id)}/${action}`,{method:'POST'});if(action==='resume' && p.data)remember(p.data);}catch(cause){setError(cause instanceof Error?cause.message:'操作失败');}finally{setBusy(false);}};
  const completed = job?.status==='succeeded' && !launching;
- const preferredPlan = completed && job.selected_plan!==undefined ? job.plans[job.selected_plan] : undefined;
- const otherPlans = completed ? job.plans.filter((p) => p!==preferredPlan) : [];
+ const viewable = Boolean(job && !launching && job.status!=='running' && (completed || job.result_status?.viewable));
+ const preferredPlan = viewable && job?.selected_plan!==undefined ? (job.plans || [])[job.selected_plan] : undefined;
+ const otherPlans = job && !launching && job.status!=='running' ? (job.plans || []).filter((p) => p!==preferredPlan) : [];
  return <section ref={sectionRef} className="portfolio-optimization" aria-label="持仓优化">
   <div className="portfolio-optimization-process stock-ai-panel">
    <header className="portfolio-optimization-heading">
@@ -59,17 +60,17 @@ export function PortfolioOptimizationWorkspace({ config, sourceId, canStart, sta
    <div className="portfolio-optimization-status" aria-live="polite">
     {launching ? <p role="status">正在创建优化任务…</p> : job?.status==='running' ? <>
      <p role="status"><span className="portfolio-optimization-live-dot"/>{job.message || `正在${stageLabel[job.stage] || '处理'}`}</p>
-     <small>第{(job.revision_count || 0)+1}轮 · 候选 {job.candidates.length} 只 · 选中 {job.candidates.filter((c) => c.selected).length} 只 · 已完成研究 {job.completed_research ?? job.results.filter((r) => r.status==='succeeded').length} 份{job.model_progress && (job.stage==='proposing' || job.stage==='assessing') && ` · 本次模型 ${Math.round(job.model_progress.elapsed_ms/1000)} 秒 · ${job.model_progress.text_bytes>0?'正在生成结果':job.model_progress.reasoning_bytes>0?'正在思考':'等待响应'}`}</small>
+     <small>第{(job.revision_count || 0)+1}轮 · 候选 {(job.candidates || []).length} 只 · 选中 {(job.candidates || []).filter((c) => c.selected).length} 只 · 已完成研究 {job.completed_research ?? (job.results || []).filter((r) => r.status==='succeeded').length} 份{job.model_progress && (job.stage==='proposing' || job.stage==='assessing') && ` · 本次模型 ${Math.round(job.model_progress.elapsed_ms/1000)} 秒 · ${job.model_progress.text_bytes>0?'正在生成结果':job.model_progress.reasoning_bytes>0?'正在思考':'等待响应'}`}</small>
      {job.checkpoint_progress && <small>已保存股票判断 {job.checkpoint_progress.saved_stocks}/{job.checkpoint_progress.total_stocks} · 待补 {job.checkpoint_progress.pending_parts} 项 · 已保存复评部分 {job.checkpoint_progress.saved_review_blocks} 项 · 已复评 {job.checkpoint_progress.reviewed_configurations} 个配置</small>}
      <small>离开页面可继续，完成后自动显示持仓对比。</small>
-    </> : completed ? <p><ShieldCheck size={15}/>{outcomeLabel[job.outcome || ''] || '评估完成'} · {dateLabel(job.completed_at || job.updated_at)}</p> : job?.resume_available ? <p>{job.status==='cancelled'?'优化已停止':'优化尚未完成'}，已保存报告与方案，可恢复当前阶段。</p> : <p>开始优化后，可在这里查看当前进度。</p>}
+    </> : completed ? <p>{job.outcome==='review_invalid' ? <CircleAlert size={15}/> : <ShieldCheck size={15}/>}{outcomeLabel[job.outcome || ''] || '评估完成'} · {dateLabel(job.completed_at || job.updated_at)}</p> : job?.resume_available ? <p>{job.status==='cancelled'?'优化已停止':'优化未完成'}，已保存报告与方案，可恢复当前阶段。</p> : job ? <p><CircleAlert size={15}/>{job.status==='cancelled'?'优化已停止':'优化未完成'} · {dateLabel(job.completed_at || job.updated_at)}</p> : <p>开始优化后，可在这里查看当前进度。</p>}
    </div>
    {job?.resume_available && !launching && <div className="portfolio-report-warning portfolio-recovery"><CircleAlert size={16}/><span>{job.error || job.message}</span><button type="button" disabled={busy} onClick={() => void control('resume')}>恢复缺失阶段</button></div>}
    {job && !job.resume_available && !launching && job.status!=='running' && (job.status!=='succeeded' || job.outcome==='review_invalid') && <div className="portfolio-report-warning portfolio-recovery"><CircleAlert size={16}/><span>{job.error || job.outcome_reason || job.message}。可重新开始，24小时内有效研究继续复用。</span><button type="button" disabled={busy || !canStart} onClick={() => void start()}>重新开始优化</button></div>}
    {error && <div className="portfolio-error" role="alert"><CircleAlert size={16}/><span>{error}</span>{(error.includes('过期') || error.includes('先刷新巡检')) && <button type="button" disabled={applyBusy} onClick={onRefreshSource}>刷新原巡检</button>}</div>}
    {!canStart && <div className="portfolio-report-warning"><CircleAlert size={16}/><span>请先补齐或刷新巡检，完成当前口径的四维评分后再优化。24小时内有效个股研究会复用。</span><button type="button" disabled={applyBusy} onClick={onRefreshSource}>刷新原巡检</button></div>}
   </div>
-  {completed && <OptimizationPrimaryResult job={job} applyBusy={applyBusy} onApplyToPlan={onApplyToPlan} originalPlanName={originalPlanName} applyingToPlan={applyingToPlan} onApply={onApply} onOpenStockAnalysis={onOpenStockAnalysis}/>}
+  {viewable && job && <OptimizationPrimaryResult job={job} applyBusy={applyBusy} onApplyToPlan={onApplyToPlan} originalPlanName={originalPlanName} applyingToPlan={applyingToPlan} onApply={onApply} onOpenStockAnalysis={onOpenStockAnalysis}/>}
   {!!job?.revision_history?.length && <details className="stock-ai-panel portfolio-optimization-fold"><summary>查看方案改进记录（{job.revision_history.length}）</summary><div>{job.revision_history.map((r,i) => <article key={i}><p>第{r.round}轮 · {r.name} · 独立复评 {r.conclusion.total_score ?? '未知'}分 / 优化目标70分</p><p>{r.error}</p>{r.conclusion.dimensions?.map((d) => <p key={d.key}>{d.label} {d.score}：{d.reason}</p>)}<p>{r.assessment?.residual_risks?.join('；')}</p></article>)}</div></details>}
   {!!job?.proposal?.range_adjustments?.length && <details className="stock-ai-panel portfolio-optimization-fold"><summary>查看配仓范围调整</summary><div>{job.proposal.range_adjustments.map((r) => <p key={r.symbol}>{job.results.find((s) => s.holding.symbol===r.symbol)?.holding.name || r.symbol} · AI范围建议 {r.min_weight}%–{r.max_weight}% · {r.reason}</p>)}{job.proposal.range_bound_corrections?.map((text,i) => <p key={i}>{text}</p>)}</div></details>}
   {otherPlans.length>0 && <details className="stock-ai-panel portfolio-optimization-fold"><summary>{otherPlans.every((p) => p.status==='invalid_review')?'查看复评异常方案':'查看其他方案'}（{otherPlans.length}）</summary><div>{otherPlans.map((p,i) => <OptimizationPlan key={i} job={job!} plan={p} selected={false} applyBusy={applyBusy} onApply={onApply} onOpenStockAnalysis={onOpenStockAnalysis}/>)}</div></details>}
@@ -112,13 +113,16 @@ function OptimizationTimeline({job,launching}: {job:PortfolioOptimizationJob|nul
 
 function UnchangedResult({job}: {job:PortfolioOptimizationJob}) {
  const holdings = job.source_report.request?.holdings || job.source_report.holdings.map((r) => r.holding);
- return <ResearchPanel label="评估完成" title={job.outcome==='below_target_score'?'评分与改善要求未通过，保留原持仓':job.outcome==='no_feasible_plan'?'未生成可行调整方案':job.outcome==='review_invalid'?'独立复评无效，原持仓未调整':'本次未生成调整方案'} icon={job.outcome==='below_target_score'?CircleAlert:ShieldCheck} className="portfolio-optimization-result"><p className="portfolio-optimization-decision">{job.outcome_reason || '当前投资比较与约束下未形成可采纳的新组合，原持仓暂未调整，不代表已通过优化推荐。'}</p><HoldingComparison original={holdings} target={holdings} targetLabel="原持仓（暂未调整）"/></ResearchPanel>;
+ const invalidReview = job.outcome==='review_invalid';
+ const label = invalidReview ? '复评无效' : '评估完成 · 未调整';
+ const icon = invalidReview || job.outcome==='below_target_score' ? CircleAlert : ShieldCheck;
+ return <ResearchPanel label={label} title={job.outcome==='below_target_score'?'评分与改善要求未通过，保留原持仓':job.outcome==='no_feasible_plan'?'未生成可行调整方案':invalidReview?'独立复评无效，原持仓未调整':'本次未生成调整方案'} icon={icon} className="portfolio-optimization-result"><p className="portfolio-optimization-decision">{job.outcome_reason || '当前投资比较与约束下未形成可采纳的新组合，原持仓暂未调整，不代表已通过优化推荐。'}</p><HoldingComparison original={holdings} target={holdings} targetLabel="原持仓（暂未调整）"/></ResearchPanel>;
 }
 
 export function OptimizationPlan({job,plan,selected,onApply,onOpenStockAnalysis,applyBusy,onApplyToPlan,originalPlanName,applyingToPlan}: ApplyToPlanProps & {job:PortfolioOptimizationJob;plan:PortfolioOptimizationPlan;selected:boolean;onApply:Props['onApply'];onOpenStockAnalysis:Props['onOpenStockAnalysis'];applyBusy:boolean}) {
  if (!plan.checks?.valid) return <ResearchPanel label="方案校验" title={plan.name} icon={CircleAlert}><p>{plan.error || plan.checks?.errors.join('；') || '未形成可行配置'}</p></ResearchPanel>;
- const savedSelection = job.selected_plan!==undefined && job.plans[job.selected_plan]===plan;
- const current = job.source_report.request!.holdings;
+ const savedSelection = job.selected_plan!==undefined && (job.plans || [])[job.selected_plan]===plan;
+ const current = job.source_report.request?.holdings || job.source_report.holdings.map((r) => r.holding);
  const rows = [...current.map((h) => h.symbol),...plan.target.filter((h) => !current.some((o) => o.symbol===h.symbol)).map((h) => h.symbol),...plan.allocations.filter((a) => !current.some((h) => h.symbol===a.symbol) && !plan.target.some((h) => h.symbol===a.symbol)).map((a) => a.symbol)];
  const originalMap=new Map(current.map((h) => [h.symbol,h]));const targetMap=new Map(plan.target.map((h) => [h.symbol,h]));
  const reviewed=Boolean(plan.assessment && !['invalid_review','pending_review','not_reviewed','unchanged'].includes(plan.status));
@@ -129,8 +133,10 @@ export function OptimizationPlan({job,plan,selected,onApply,onOpenStockAnalysis,
  const total=current.reduce((sum,h) => sum+h.weight_percent,0);
  const waitsForEntry=(a:PortfolioOptimizationPlan['allocations'][number]) => a.investment?.action==='wait' || (a.allocation_conditions || []).some((c) => c.kind==='entry' && c.status==='pending');
  const evidenceReport: PortfolioInspectionReport={...plan.original_comparison,holdings:job.results,facts:{...plan.original_comparison.facts,...job.union_facts}};
- const apply=() => { const request:PortfolioResearchRequest={...job.source_report.request!,holdings:plan.target.map((h) => ({...h,cost_price:h.weight_percent>(originalMap.get(h.symbol)?.weight_percent || 0)?undefined:h.cost_price})),source_optimization_id:job.id,force_symbols:[]};onApply(request); };
- return <ResearchPanel label={selected?(plan.target_comparison.conclusion.total_score!<70?'合格备选 · 未达70分目标':'通过复评 · 条件性目标'):savedSelection?'已保存目标方案 · 仅供查看':plan.status==='invalid_review'?'复评异常 · 暂无有效评分':plan.status==='pending_review'?'方案尚未完成复评':'未采纳方案'} title="持仓优化结果" icon={ShieldCheck} className="portfolio-optimization-result">
+ const baseRequest: Omit<PortfolioResearchRequest, 'holdings'> = job.source_report.request || { horizon: 'swing', trader_profile: 'balanced' };
+ const apply=() => { const request:PortfolioResearchRequest={...baseRequest,holdings:plan.target.map((h) => ({...h,cost_price:h.weight_percent>(originalMap.get(h.symbol)?.weight_percent || 0)?undefined:h.cost_price})),source_optimization_id:job.id,force_symbols:[]};onApply(request); };
+ const belowTarget = (plan.target_comparison.conclusion.total_score ?? 70) < 70;
+ return <ResearchPanel label={selected?(belowTarget?'合格备选 · 未达70分目标':'通过复评 · 条件性目标'):savedSelection?'已保存目标方案 · 仅供查看':plan.status==='invalid_review'?'复评异常 · 暂无有效评分':plan.status==='pending_review'?'方案尚未完成复评':'未采纳方案'} title="持仓优化结果" icon={ShieldCheck} className="portfolio-optimization-result">
   {plan.status==='invalid_review' && <p role="alert" className="portfolio-report-warning">复评发生数据引用错误，尚无有效评分，不能判断这份方案是否值得采纳。{plan.error}</p>}
   {plan.allocations.some((a) => waitsForEntry(a) && (targetMap.get(a.symbol)?.weight_percent || 0)>(originalMap.get(a.symbol)?.weight_percent || 0)) && <p className="portfolio-report-warning">等待买点：目标组合在相应价格或条件满足后再调整，当前实际持仓仍为左侧原组合。</p>}
   <div className="stock-ai-tags">{plan.allocations.filter((a) => (targetMap.get(a.symbol)?.weight_percent || 0)>(originalMap.get(a.symbol)?.weight_percent || 0)).map((a) => <span key={a.symbol}>{targetMap.get(a.symbol)?.name || a.symbol} · {a.investment?.role || '建议配置'} · {waitsForEntry(a)?'等待买点':selected?'优先配置':'方案拟配置'}</span>)}</div>
@@ -138,7 +144,7 @@ export function OptimizationPlan({job,plan,selected,onApply,onOpenStockAnalysis,
   <HoldingComparison original={current} target={plan.target} targetLabel={selected?'建议持仓':savedSelection?'已保存目标（仅供查看）':plan.status==='invalid_review'?'候选目标（复评异常）':'候选目标（未采纳）'} originalScore={originalScore} targetScore={targetScore}/>
   {scoreImprovement !== undefined && <p className="portfolio-scoring-scope">本次优化复评 {originalScore} → {targetScore} 分 · 本次优化改善 {scoreImprovement > 0 ? '+' : ''}{scoreImprovement} 分（同次独立复评）。总仓位和现金比例不参与评分。</p>}
   <div className="stock-ai-tags"><span>总仓位 {total}% → {plan.checks.total_position_percent}%</span><span>现金 {100-total}% → {plan.checks.cash_percent}%</span><span>相对初始替换 {plan.checks.replacement_ratio_percent.toFixed(1)}% / 上限70%</span><span>保留重叠 {plan.checks.retained_percent}% 总资产</span></div>
-  {plan.status!=='invalid_review' && <p className="portfolio-optimization-decision">{selected && plan.target_comparison.conclusion.total_score!<70 ? job.outcome_reason : (!selected && (plan.rejection_reasons?.join('；') || plan.error)) || plan.assessment?.reason || '方案仅为建议配置，尚未成交。'}</p>}
+  {plan.status!=='invalid_review' && <p className="portfolio-optimization-decision">{selected && belowTarget ? job.outcome_reason : (!selected && (plan.rejection_reasons?.join('；') || plan.error)) || plan.assessment?.reason || '方案仅为建议配置，尚未成交。'}</p>}
   {selected && <div className="portfolio-optimization-apply">
    <button type="button" className="primary" disabled={applyBusy || !onApplyToPlan} onClick={() => onApplyToPlan?.(plan.target)}>{applyingToPlan ? '正在获取现价并应用…' : '应用到原方案'}</button>
    <button type="button" disabled={applyBusy} onClick={apply}>使用该方案发起新巡检</button>

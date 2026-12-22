@@ -106,6 +106,32 @@ func TestLocalScoringRepairFreezesScoresAndRejectsForeignPatches(t *testing.T) {
 	if r == nil || !oneOf("dimensions", r.Allowed...) || !oneOf("risk_level", r.Allowed...) {
 		t.Fatal("risk dependency not invalidated")
 	}
+
+	// Backend-derived etf_scoring violation is recorded, acknowledged with empty object, stripped, and recomputed on full revalidation.
+	validRaw, _ := json.Marshal(fixtureContractReport(report, buildScoringCatalog(req, results, metrics, at)))
+	var withDerived map[string]any
+	_ = json.Unmarshal(validRaw, &withDerived)
+	withDerived["style_match"] = "部分偏离"
+	withDerived["etf_scoring"] = map[string]any{"premium_penalty": 0}
+	derivedJSON, _ := json.Marshal(withDerived)
+	_, derivedIssues := validateScoringOutput(string(derivedJSON), req, results, metrics, at)
+	derivedRepair, _ := makeScoringRepair(base, string(derivedJSON), derivedIssues)
+	if derivedRepair == nil || !reflect.DeepEqual(derivedRepair.Allowed, []string{"etf_scoring"}) {
+		t.Fatalf("expected isolated etf_scoring repair, got %+v issues=%v", derivedRepair, derivedIssues)
+	}
+	nonEmptyPatch, _ := json.Marshal(map[string]any{"base_digest": derivedRepair.Digest, "replacements": map[string]any{"etf_scoring": map[string]any{"premium_penalty": 0}}})
+	if _, err := derivedRepair.merge(string(nonEmptyPatch)); err == nil {
+		t.Fatal("accepted non-empty model value for backend-derived etf_scoring")
+	}
+	emptyPatch, _ := json.Marshal(map[string]any{"base_digest": derivedRepair.Digest, "replacements": map[string]any{"etf_scoring": map[string]any{}}})
+	mergedDerived, err := derivedRepair.merge(string(emptyPatch))
+	if err != nil {
+		t.Fatalf("empty acknowledgement for etf_scoring rejected: %v", err)
+	}
+	revalidated, finalIssues := validateScoringOutput(mergedDerived, req, results, metrics, at)
+	if len(finalIssues) > 0 || revalidated.ETFScoring == nil || revalidated.ETFScoring.PremiumPenalty <= 0 {
+		t.Fatalf("backend-derived etf_scoring failed full revalidation: issues=%v etf=%+v", finalIssues, revalidated.ETFScoring)
+	}
 }
 
 func TestCompactInputFrozenCoverageMatrix(t *testing.T) {

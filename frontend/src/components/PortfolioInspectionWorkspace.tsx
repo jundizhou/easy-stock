@@ -82,6 +82,7 @@ export function PortfolioInspectionWorkspace({ config, refreshKey, onOpenSetting
  const [savingSchedule, setSavingSchedule] = useState(false);
 	const [error, setError] = useState('');
 	const [notice, setNotice] = useState('');
+	const [pollInterrupted, setPollInterrupted] = useState(false);
  const [optimizationSignal,setOptimizationSignal] = useState(0);
 
 	const running = job?.status === 'running';
@@ -180,22 +181,34 @@ export function PortfolioInspectionWorkspace({ config, refreshKey, onOpenSetting
 	};
 
 	useEffect(() => {
+		setPollInterrupted(false);
 		if (!config || !job || job.status !== 'running') return;
 		let active = true;
+		let pending = false;
+		let failures = 0;
+		const controller = new AbortController();
 		const poll = async () => {
+			if (pending) return;
+			pending = true;
 			try {
-				const payload = await requestJSON<{ data: PortfolioInspectionJob }>(config, `/api/v1/portfolio-inspections/${encodeURIComponent(job.id)}`);
-				if (!active || viewRef.current !== viewKey) return;
+				const payload = await requestJSON<{ data: PortfolioInspectionJob }>(config, `/api/v1/portfolio-inspections/${encodeURIComponent(job.id)}`, { signal: controller.signal });
+				if (!active || controller.signal.aborted || viewRef.current !== viewKey) return;
+				failures = 0;
+				setPollInterrupted(false);
 				rememberJob(payload.data);
 				if (payload.data.status === 'succeeded') setNotice('持仓 AI 分析已完成，组合评分与报告已保存');
 				if (payload.data.status === 'partial') setNotice(payload.data.results.every((r) => r.status === 'succeeded') ? '标的报告已保存，组合评估尚未完成，可重试组合评估' : '部分标的研究未完成，已有报告已保存，可补齐失败标的');
 			} catch {
-				// Reopening this workspace recovers the persisted task state.
+				if (!active || controller.signal.aborted) return;
+				failures += 1;
+				if (failures >= 3) setPollInterrupted(true);
+			} finally {
+				pending = false;
 			}
 		};
 		void poll();
 		const timer = window.setInterval(() => void poll(), 3000);
-		return () => { active = false; window.clearInterval(timer); };
+		return () => { active = false; controller.abort(); window.clearInterval(timer); };
 	}, [config, job?.id, job?.status, viewKey]);
 
 	const deletePlan = async () => {
@@ -336,9 +349,11 @@ export function PortfolioInspectionWorkspace({ config, refreshKey, onOpenSetting
 				<PortfolioSetupForm config={config} key={activePlan.id} showResearchOptions draft={draft} directory={directory} disabled={mutationBusy || Boolean(running)} busy={mutationBusy || Boolean(running)} actionLabel="开始 AI 巡检" busyLabel={running ? '巡检进行中' : '正在启动'} onChange={(next) => changePlan(() => writePortfolioDraft(next, activePlan.id))} onSubmit={(holdings) => void startInspection([], undefined, holdings)} />
 			</>}
 
+			{pollInterrupted && running && <div className="portfolio-report-warning" role="status"><CircleAlert size={16} /><span>状态同步暂时中断，正在后台自动重试；已有结果仍会保留。</span></div>}
 			{job?.status === 'running' && <><InspectionProgress job={job} /><button type="button" className="portfolio-task-action" disabled={starting} onClick={() => void cancelInspection()}>停止持仓分析</button></>}
 			{job?.resume_available && !running && <div className="portfolio-report-warning portfolio-recovery"><CircleAlert size={16} /><span>{job.error || '上次任务未完成，已有报告已保存'}</span><button type="button" disabled={mutationBusy} onClick={() => void resumeInspection()}>{job.results.every((r) => r.status === 'succeeded') ? '重试组合评估' : '补齐失败标的'}</button></div>}
-			{job?.resume_available && !running && <PortfolioValidationIssues issues={job.validation_issues} />}
+			{job && !job.resume_available && !running && (job.status === 'failed' || job.status === 'interrupted' || (job.status !== 'succeeded' && Boolean(job.error))) && <div className="portfolio-error" role="alert"><CircleAlert size={16} /><span>{job.error || job.message || '持仓巡检任务未完成'}</span></div>}
+			{job && !running && <PortfolioValidationIssues issues={job.validation_issues} />}
    {job?.report && job.status !== 'running' && (['portfolio-ai-score-v3', portfolioScoringVersion].includes(job.report.algorithm_version || '')
     ? <PortfolioAIReportView report={job.report} afterSummary={optimization} busy={mutationBusy} onOptimize={job.status === 'succeeded' && job.report.algorithm_version === portfolioScoringVersion && job.report.conclusion.score_available ? () => setOptimizationSignal((n) => n+1) : undefined} onNew={() => setJob(null)} onOpenStockAnalysis={onOpenStockAnalysis} onRefresh={(symbol) => void startInspection([symbol], sourceRequest)} />
     : <PortfolioReportView report={job.report} afterSummary={optimization} status={job.status} onNew={() => setJob(null)} onOpenStockAnalysis={onOpenStockAnalysis} />)}

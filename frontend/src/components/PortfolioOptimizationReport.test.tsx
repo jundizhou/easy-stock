@@ -98,4 +98,19 @@ describe('backend optimization applicability', () => {
   const html=renderToStaticMarkup(<OptimizationPrimaryResult job={job} applyBusy={false} onApply={() => {}} onOpenStockAnalysis={() => {}}/>);
   expect(html).toContain('持仓优化结果');expect(html).not.toContain('使用该方案发起新巡检');
  });
+ it('distinguishes review_invalid from unchanged outcomes and falls back when source_report.request is absent', () => {
+  const {job, plan} = fixture();
+  job.source_report = { ...job.source_report, request: undefined, holdings: [{ holding: { symbol: '600001.SH', name: '测试持仓', weight_percent: 80 } }] } as unknown as PortfolioInspectionReport;
+  const planHtml = renderToStaticMarkup(<OptimizationPlan job={job} plan={plan} selected={false} applyBusy={false} onApply={() => {}} onOpenStockAnalysis={() => {}}/>);
+  expect(planHtml).toContain('测试持仓');
+
+  const invalidJob = { ...job, status: 'succeeded', outcome: 'review_invalid', outcome_reason: '复评引用未通过', selected_plan: undefined } as unknown as PortfolioOptimizationJob;
+  const invalidHtml = renderToStaticMarkup(<OptimizationPrimaryResult job={invalidJob} applyBusy={false} onApply={() => {}} onOpenStockAnalysis={() => {}}/>);
+  expect(invalidHtml).toContain('复评无效');
+  expect(invalidHtml).toContain('独立复评无效，原持仓未调整');
+
+  const unchangedJob = { ...job, status: 'succeeded', outcome: 'unchanged', selected_plan: undefined } as unknown as PortfolioOptimizationJob;
+  const unchangedHtml = renderToStaticMarkup(<OptimizationPrimaryResult job={unchangedJob} applyBusy={false} onApply={() => {}} onOpenStockAnalysis={() => {}}/>);
+  expect(unchangedHtml).toContain('评估完成 · 未调整');
+ });
 });
