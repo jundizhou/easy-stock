@@ -155,16 +155,27 @@ func (s *Server) enrichHermesPrompt(parent context.Context, payload []byte) []by
 		return payload
 	}
 	prompt := strings.TrimSpace(rpcString(params["text"]))
+	_, hasAnalysisID := params["analysis_id"]
+	id := strings.TrimSpace(rpcString(params["analysis_id"]))
+	if hasAnalysisID {
+		delete(params, "analysis_id")
+	}
 	if prompt == "" {
-		return payload
+		if !hasAnalysisID {
+			return payload
+		}
+		updated, err := json.Marshal(frame)
+		if err != nil || len(updated) > maxAgentGatewayFrameBytes {
+			return payload
+		}
+		return updated
 	}
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	contexts := []string{}
 	bound := false
-	if id := strings.TrimSpace(rpcString(params["analysis_id"])); id != "" {
+	if id != "" {
 		bound = true
-		delete(params, "analysis_id")
 		if s.stockResearchStore != nil {
 			if report, err := s.stockResearchChatContext(ctx, id); err == nil {
 				contexts = append(contexts, report)
@@ -182,6 +193,9 @@ func (s *Server) enrichHermesPrompt(parent context.Context, payload []byte) []by
 	}
 	if len(contexts) > 0 {
 		params["text"] = strings.Join(contexts, "\n\n") + "\n\n[用户当前问题]\n" + prompt
+	}
+	if !hasAnalysisID && len(contexts) == 0 {
+		return payload
 	}
 	updated, err := json.Marshal(frame)
 	if err != nil || len(updated) > maxAgentGatewayFrameBytes {

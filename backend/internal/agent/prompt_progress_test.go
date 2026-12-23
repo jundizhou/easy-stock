@@ -124,3 +124,19 @@ printf '%s\n' '{"method":"message.complete","params":{"content":"must not succee
 		t.Fatalf("retry loop escaped its limit or draft was lost: %+v %v", result, err)
 	}
 }
+
+func TestPromptProgressDeduplicatesHermesV1DualRetryFramesAndRejectsErrorComplete(t *testing.T) {
+	r := progressFixture(t, `printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"thinking.delta","payload":{"text":"waiting on provider — retrying in 3s (attempt 1/3)"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"status.update","payload":{"kind":"lifecycle","text":"Retrying in 3.0s (attempt 1/3)..."}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","payload":{"status":"error","error":"HTTP 502 — Bad Gateway","text":"custom did not answer after 3 attempts"}}}'
+`)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := r.PromptWithOptions(ctx, "test", PromptOptions{Sandbox: true, MaxAttempts: 2})
+	if !errors.Is(err, ErrModelTransport) {
+		t.Fatalf("error = %v, want ErrModelTransport", err)
+	}
+	if result.Progress.RetryCount != 1 {
+		t.Fatalf("RetryCount = %d, want 1 deduplicated attempt", result.Progress.RetryCount)
+	}
+}

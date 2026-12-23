@@ -855,6 +855,18 @@ func (r *HermesRuntime) prompt(ctx context.Context, prompt, browserStatePath str
 					return failure(err)
 				}
 				result.Content = strings.TrimSpace(firstNonEmpty(eventText(frame, "content"), eventText(frame, "text"), streamed.String()))
+				if status := strings.ToLower(strings.TrimSpace(eventText(frame, "status"))); status == "error" || status == "failed" {
+					rawErr := strings.TrimSpace(firstNonEmpty(eventText(frame, "error"), result.Content))
+					if err := embeddedModelResponseError(rawErr); err != nil {
+						return failure(err)
+					}
+					if rawErr != "" {
+						if err := embeddedModelResponseError("API call failed: " + rawErr); err != nil {
+							return failure(err)
+						}
+					}
+					return failure(r.hermesFailure(firstNonEmpty(rawErr, "Hermes 执行失败"), diagnostics.String()))
+				}
 				if result.Content == "" {
 					return failure(errors.New("Hermes 没有返回有效内容"))
 				}

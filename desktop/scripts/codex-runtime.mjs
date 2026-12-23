@@ -16,6 +16,7 @@ export function verifyCodexArchive(bytes, integrity) {
 
 export async function prepareCodexRuntime({ runtimeRoot, platform = process.platform, arch = process.arch, archive = process.env.CODEX_RUNTIME_ARCHIVE } = {}) {
   if (!runtimeRoot) throw new Error('runtimeRoot is required');
+  runtimeRoot = path.resolve(runtimeRoot);
   if (platform !== process.platform || arch !== process.arch) throw new Error('Codex must be packaged and verified on its target OS and architecture');
   const asset = codexLock.platforms[`${platform}-${arch}`];
   if (!asset) throw new Error(`Unsupported Codex platform: ${platform}-${arch}`);
@@ -70,6 +71,7 @@ function assertRegularTree(root) {
 }
 
 export async function verifyCodexRuntime(root) {
+  root = path.resolve(root);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'runtime-manifest.json'), 'utf8'));
   const asset = codexLock.platforms[`${process.platform}-${process.arch}`];
   if (manifest.version !== codexLock.version || manifest.platform !== process.platform || manifest.arch !== process.arch || manifest.integrity !== asset?.integrity) throw new Error('Codex runtime manifest does not match the locked target');

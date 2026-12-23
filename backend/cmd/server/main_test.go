@@ -17,7 +17,7 @@ func TestHermesRuntimeDiscoveryChecksBundledSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkout := filepath.Join(cwd, "desktop", "resources", "hermes-runtime")
-	cache := filepath.Join(cwd, ".runtime", "hermes-runtime-0.22.5")
+	cache := filepath.Join(cwd, ".runtime", "hermes-runtime-1.0.8")
 	for _, file := range []string{
 		agent.BundledHermesPython(checkout),
 		agent.BundledHermesPython(cache),

@@ -70,7 +70,7 @@ Electron 开发模式同样读取这两个变量。若 `desktop/resources/hermes
 
 ## 安装包
 
-运行时固定使用 Hermes GitHub 标签 `v0.22.5` 与 Python 3.14。准备脚本校验源码归档的 SHA-256，保留上游源码及资源文件，并从上游 `uv.lock` 安装带摘要的依赖；同时包含应用支持的 Anthropic 依赖。构建使用上游锁文件中的依赖覆盖，不通过 PyPI 分发包版本推断 GitHub 版本。
+运行时固定使用 Hermes GitHub 标签 `v1.0.8` 与 Python 3.14。准备脚本校验源码归档的 SHA-256，保留上游源码及资源文件，并从上游 `uv.lock` 安装带摘要的依赖；同时包含应用支持的 Anthropic 依赖。构建使用上游锁文件中的依赖覆盖，不通过 PyPI 分发包版本推断 GitHub 版本。
 
 可用 `HERMES_AGENT_ARCHIVE=/path/to/archive.tar.gz` 指定离线归档，仍会验证相同摘要。`HERMES_RUNTIME_SOURCE=/path/to/hermes-runtime` 可以复制已准备好的同版本 Runtime；旧版或来源不符的 Runtime 会被拒绝。构建在临时目录完成验证后才替换现有 Runtime。
 

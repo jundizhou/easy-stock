@@ -316,7 +316,7 @@ export function streamAgentPrompt(request: AgentStreamRequest): Promise<AgentStr
 				const status = eventText(frame, 'status');
 				const content = (eventText(frame, 'content') || eventText(frame, 'text') || streamed).trim();
 				if (status === 'error' || status === 'failed') {
-					finish(new Error(content || 'Agent 执行失败'));
+					finish(new Error(content || eventText(frame, 'error').trim() || 'Agent 执行失败'));
 					return;
 				}
 				if (!content) {

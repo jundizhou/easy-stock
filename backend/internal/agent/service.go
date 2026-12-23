@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"easy-stock/backend/internal/appsettings"
+	"gopkg.in/yaml.v3"
 )
 
 const Hermes = "hermes"
@@ -95,12 +97,42 @@ func (s *Service) Status() Status {
 func (s *Service) configurationID() string {
 	hash := sha256.New()
 	hash.Write([]byte(s.active))
-	for _, name := range []string{"config.yaml", ".env"} {
-		if data, err := os.ReadFile(filepath.Join(s.home, name)); err == nil {
-			hash.Write(data)
-		}
+	if data, err := os.ReadFile(filepath.Join(s.home, "config.yaml")); err == nil {
+		hash.Write(managedConfigurationDigest(data))
+	}
+	if data, err := os.ReadFile(filepath.Join(s.home, ".env")); err == nil {
+		hash.Write(data)
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+var managedHermesConfigurationKeys = []string{
+	"model", "providers", "agent", "terminal", "memory", "curator", "security", "skills", "mcp_servers",
+}
+
+func managedConfigurationDigest(data []byte) []byte {
+	if len(strings.TrimSpace(string(data))) == 0 {
+		sum := sha256.Sum256(data)
+		return sum[:]
+	}
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		sum := sha256.Sum256(data)
+		return sum[:]
+	}
+	managed := make(map[string]any, len(managedHermesConfigurationKeys))
+	for _, key := range managedHermesConfigurationKeys {
+		if value, ok := raw[key]; ok {
+			managed[key] = value
+		}
+	}
+	encoded, err := json.Marshal(managed)
+	if err != nil {
+		sum := sha256.Sum256(data)
+		return sum[:]
+	}
+	sum := sha256.Sum256(encoded)
+	return sum[:]
 }
 
 func (s *Service) activeStatus() Status {
@@ -336,8 +368,7 @@ func BoundConfigurationIdentity(ctx context.Context) string {
 		if err != nil {
 			return binding.identity
 		}
-		hash := sha256.Sum256(data)
-		return binding.identity + ":" + hex.EncodeToString(hash[:])
+		return binding.identity + ":" + hex.EncodeToString(managedConfigurationDigest(data))
 	}
 	return ""
 }
