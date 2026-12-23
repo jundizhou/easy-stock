@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,13 +14,17 @@ import (
 
 type stubAnnouncementPrefetchProvider struct {
 	fakeMarketOverviewProvider
+	mu     sync.Mutex
 	bodies map[string]string
 	calls  []string
 }
 
 func (p *stubAnnouncementPrefetchProvider) MarketAnnouncementContent(_ context.Context, id string) (string, error) {
+	p.mu.Lock()
 	p.calls = append(p.calls, id)
-	if body, ok := p.bodies[id]; ok {
+	body, ok := p.bodies[id]
+	p.mu.Unlock()
+	if ok {
 		return body, nil
 	}
 	return "", errors.New("not found")

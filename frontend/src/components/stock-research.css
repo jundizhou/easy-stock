@@ -143,8 +143,8 @@
 .stock-research-logic-item > header > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .stock-research-market-badge { padding: 3px 8px; border: 1px solid var(--line-soft); border-radius: 6px; color: var(--theme-muted, #6d8198); font-size: var(--fs-caption); }
 .stock-research-market-badge.supported { color: var(--theme-green, #21866a); }
-.stock-research-market-badge.proxy_supported { color: var(--theme-accent, #2563eb); }
-.stock-research-market-badge.fundamental_only { color: var(--theme-ink-soft, #475569); background: var(--theme-surface-muted, #f1f5f9); }
+.stock-research-market-badge.proxy_supported { color: var(--theme-blue, #175ea9); }
+.stock-research-market-badge.fundamental_only { color: var(--theme-text, #4b535b); background: var(--theme-surface-soft, #f9fbfd); }
 .stock-research-disclosures { padding: 12px 16px; }
 .stock-research-disclosures > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--theme-muted, #6d8198); font-size: var(--fs-caption); list-style: none; }
 .stock-research-disclosures > summary::-webkit-details-marker { display: none; }
