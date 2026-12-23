@@ -112,6 +112,26 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		"volume_unit":       "沿用数据源原始单位，仅用于同源相对量比，禁止当作跨源统一股数", "intraday_caution": "当日收盘前的日线可能尚未完成，不能作为已完成收盘确认",
 	}, lastDate)
 	addMetric("m-quote", "行情快照（不等于收盘价）", analysis.Quote, analysis.Quote.TradeTime.Format(time.RFC3339))
+	if val := input.Quote.Valuation; val != nil && !input.Quote.Meta.Stale && (foundation.PositiveMultiple(val.PETTM) || foundation.PositiveMultiple(val.PB)) {
+		valAt := input.Quote.Meta.FetchedAt
+		if valAt.IsZero() {
+			valAt = cutoff
+		}
+		if val.Current(input.Symbol, valAt) || (!val.Meta.Stale && !val.TradeTime.After(cutoff.Add(24*time.Hour))) {
+			payload := map[string]any{
+				"trade_date": val.TradeTime.In(foundation.AStockLocation).Format("2006-01-02"),
+				"source":     val.Meta.Source,
+				"definition": "PE-TTM为滚动归母净利润口径，PB为市净率；仅反映当前估值倍数，不含历史分位或公允价值预测",
+			}
+			if foundation.PositiveMultiple(val.PETTM) {
+				payload["pe_ttm"] = round2(*val.PETTM)
+			}
+			if foundation.PositiveMultiple(val.PB) {
+				payload["pb"] = round2(*val.PB)
+			}
+			addMetric("f-valuation", "行情估值快照（PE-TTM / PB）", payload, val.TradeTime.In(foundation.AStockLocation).Format("2006-01-02"))
+		}
+	}
 	financials := researchFinancialHistory(input, cutoff)
 	financialSupplement := financialEvidenceAt(input.FinancialSupplement, snapshot.Symbol, cutoff)
 	if len(financials) == 0 {
@@ -204,7 +224,11 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		}
 		AppendResearchSources(&snapshot, []ResearchSource{source})
 	}
-	snapshot.Limitations = append(snapshot.Limitations, "新闻与公告为有限检索结果；未检索到不能推断不存在风险", "价格和事件同时出现不证明因果；模型记忆不是本次证据", "没有次日竞价、开盘或逐笔资金数据，不得描述为已经发生")
+	snapshot.StandardDisclosures = append(snapshot.StandardDisclosures,
+		"新闻与公告为有限检索结果；未检索到不能推断不存在风险",
+		"价格和事件同时出现不证明因果；模型记忆不是本次证据",
+		"没有次日竞价、开盘或逐笔资金数据，不得描述为已经发生",
+	)
 	if len(snapshot.DailyBars) < 20 {
 		snapshot.Limitations = append(snapshot.Limitations, "历史样本不足20日，不足以判断成熟趋势；样本不足本身也不能证明是新上市公司")
 	}
@@ -226,21 +250,38 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 	if len(snapshot.DailyBars) >= 60 {
 		addAnchor("ma60", "60日均价", analysis.Trend.MA60)
 	}
+	var hi20, lo20 float64
+	if len(snapshot.DailyBars) > 1 {
+		bars := snapshot.DailyBars[max(0, len(snapshot.DailyBars)-20):]
+		hi20, lo20 = bars[0].High, bars[0].Low
+		for _, bar := range bars {
+			hi20 = math.Max(hi20, bar.High)
+			lo20 = math.Min(lo20, bar.Low)
+		}
+		addAnchor("range_high", "样本最近至多20日最高", hi20)
+		addAnchor("range_low", "样本最近至多20日最低", lo20)
+	}
 	if len(snapshot.DailyBars) >= 120 {
 		addAnchor("ma120", "120日均价", analysis.Trend.MA120)
 	}
-	if len(snapshot.DailyBars) > 1 {
-		bars := snapshot.DailyBars[max(0, len(snapshot.DailyBars)-20):]
-		hi, lo := bars[0].High, bars[0].Low
-		for _, bar := range bars {
-			hi = math.Max(hi, bar.High)
-			lo = math.Min(lo, bar.Low)
+	if len(snapshot.DailyBars) >= 60 {
+		bars60 := snapshot.DailyBars[len(snapshot.DailyBars)-60:]
+		hi60, lo60 := bars60[0].High, bars60[0].Low
+		for _, bar := range bars60 {
+			hi60 = math.Max(hi60, bar.High)
+			lo60 = math.Min(lo60, bar.Low)
 		}
-		addAnchor("range_high", "样本最近至多20日最高", hi)
-		addAnchor("range_low", "样本最近至多20日最低", lo)
+		if math.Abs(round2(hi60)-round2(hi20)) >= 0.01 {
+			addAnchor("range_high_60", "样本最近60日最高", hi60)
+		}
+		if math.Abs(round2(lo60)-round2(lo20)) >= 0.01 {
+			addAnchor("range_low_60", "样本最近60日最低", lo60)
+		}
 	}
 	snapshot.Version = 1
-	snapshot.Limitations = uniqueStrings(snapshot.Limitations, 24)
+	materialLimitations, extraDisclosures := partitionResearchLimitations(snapshot.Limitations)
+	snapshot.Limitations = uniqueStrings(materialLimitations, 24)
+	snapshot.StandardDisclosures = uniqueStrings(append(snapshot.StandardDisclosures, extraDisclosures...), 12)
 	return snapshot
 }
 

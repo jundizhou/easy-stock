@@ -13,11 +13,13 @@ const researchTradingLogicRules = `
 优先识别输入原文中的具体产品、应用、业绩兑现、订单、资本事件及板块共同修复；可以提出端侧AI、SoC等细分逻辑，不限于预设题材名称。端侧NPU、消费电子SoC不能自动等同于云端算力、光通信或CPO；必须说明具体公司关系。事实与市场解释分开：公司涉及某业务不证明该业务主导涨价，逻辑解释一律inference。
 公司经营预期与最近两日上涨原因分别判断：有公司披露或可信报道支持的新品、客户导入、量产和业绩逻辑，即使没有异动当天新公告，仍可列为候选并标注盘面待验证。候选排序须比较具体经营进展、兑现阶段、风险与事件时效，不能仅因资本公告日期较新就排在主线。公司预计、有望、客户预测不等于已量产或已实现收入，不能删去原文限定条件。
 business是有来源的主营背景；mainlines最多2项、secondary最多2项、catalysts最多3条，每项name至多24字、explanation至多140字。只有输入证据支持的候选才能输出，没有依据就空数组并在gaps写具体缺口，不能凭模型记忆填事实。催化事件必须交代来源日期，日期未知须明示，旧消息不能当作新催化。新闻检索摘要不是全文，第三方报道不能自动升级为公司披露。
-每项的evidence_level仅评价公司关系与事件依据，取sufficient/limited/insufficient；market_status单独取supported/mixed/unverified。market_evidence引用同日期、与候选相关的m-sector样本或usable_for_current_move=true的m-themes节点，说明样本范围；它只是价格对照研究推断，不能证明因果、资金流或完整板块表现。泛行业样本不能确认细分题材，缺少相关数据就unverified并写gaps。没有确认盘面时保留有依据的候选，不能回退为泛行业名称。以市场逻辑为假设，比较已有alternatives，不强求唯一主线。
-trading_logic内每个explanation、business、catalyst、market_evidence都用ResearchClaim结构text/kind/source_ids/可选quote，引用本次输入编号；gaps只写尚未解决的具体缺口，不伪造引用。缺少证据时business和market_evidence可为null。
+每项需标明logic_type（fundamental=公司基本面/业绩/红利主线；theme_sector=行业/板块/题材驱动主线）。evidence_level仅评价公司关系与事件依据，取sufficient/limited/insufficient；market_status单独取supported/mixed/proxy_supported/fundamental_only/unverified。
+- 若为fundamental（基本面/高股息/稳健盈利主线），不强求当日题材共振；没有同日题材对照时填market_status="fundamental_only"，无需把“缺少题材共振”写进gaps；若引用m-price趋势对照也可作为market_evidence。
+- 若为theme_sector，market_evidence引用同日期、与候选主题相关的m-sector样本或usable_for_current_move=true的m-themes节点，说明样本范围；宽行业回退样本可标为proxy_supported（行业样本参考），不能把泛行业样本张冠李戴为无关细分题材；确实缺少相关盘面对照时标unverified并写具体gaps。没有确认盘面时保留有依据的候选，不能回退为泛行业名称。以市场逻辑为假设，比较已有alternatives，不强求唯一主线。
+trading_logic内每个explanation、business、catalyst、market_evidence都用ResearchClaim结构text/kind/source_ids/可选quote，引用本次输入编号；gaps只写尚未解决的具体缺口（无实质缺口可空数组），不伪造引用。缺少证据时business和market_evidence可为null。
 `
 
-const researchTradingLogicSchema = `"trading_logic":{"business":null,"mainlines":[{"name":"具体逻辑候选","explanation":{"text":"公司关系、预期及限制","kind":"inference","source_ids":["编号"]},"evidence_level":"sufficient|limited|insufficient","market_status":"supported|mixed|unverified","market_evidence":null,"gaps":["盘面或事件待核实事项"]}],"secondary":[],"catalysts":[{"text":"事件、日期及原文实际披露内容","kind":"fact|opinion|inference","source_ids":["编号"]}],"gaps":[]}`
+const researchTradingLogicSchema = `"trading_logic":{"business":null,"mainlines":[{"name":"具体逻辑候选","logic_type":"fundamental|theme_sector","explanation":{"text":"公司关系、预期及限制","kind":"inference","source_ids":["编号"]},"evidence_level":"sufficient|limited|insufficient","market_status":"supported|mixed|proxy_supported|fundamental_only|unverified","market_evidence":null,"gaps":[]}],"secondary":[],"catalysts":[{"text":"事件、日期及原文实际披露内容","kind":"fact|opinion|inference","source_ids":["编号"]}],"gaps":[]}`
 
 func normalizeTradingLogic(logic *ResearchTradingLogic, snapshot ResearchSnapshot, validateClaim func(*ResearchClaim) error) []string {
 	if logic == nil {
@@ -73,17 +75,45 @@ func normalizeTradingLogic(logic *ResearchTradingLogic, snapshot ResearchSnapsho
 				item.EvidenceLevel = "limited"
 				item.Gaps = append(item.Gaps, "公司关系或事件缺少披露内容或可追溯报道，仍需补证")
 			}
+			if item.LogicType != "fundamental" && item.LogicType != "theme_sector" {
+				item.LogicType = ""
+			}
 			if item.MarketEvidence != nil && !valid(item.MarketEvidence) {
 				item.MarketEvidence = nil
 			}
-			marketUsable := false
+			marketUsable, proxyOnly := false, false
+			hasPriceEvidence := false
 			if item.MarketEvidence != nil {
 				item.MarketEvidence.Kind = "inference"
 				for _, id := range item.MarketEvidence.SourceIDs {
-					marketUsable = marketUsable || tradingLogicMarketUsable(sources[id], item.Name, snapshot.CutoffAt)
+					if id == "m-price" || id == "m-relative" {
+						hasPriceEvidence = true
+					}
+					matched, proxy := tradingLogicMarketMatch(sources[id], item.Name, snapshot.CutoffAt)
+					if matched {
+						if !marketUsable {
+							marketUsable, proxyOnly = true, proxy
+						} else if !proxy {
+							proxyOnly = false
+						}
+					}
 				}
 			}
-			if !marketUsable || (item.MarketStatus != "supported" && item.MarketStatus != "mixed") {
+			isFundamental := item.LogicType == "fundamental" && companyEvidence(item.Explanation)
+			if isFundamental && !marketUsable {
+				item.MarketStatus = "fundamental_only"
+				if !hasPriceEvidence {
+					item.MarketEvidence = nil
+				}
+			} else if marketUsable {
+				if proxyOnly {
+					if item.MarketStatus != "mixed" {
+						item.MarketStatus = "proxy_supported"
+					}
+				} else if item.MarketStatus != "supported" && item.MarketStatus != "mixed" {
+					item.MarketStatus = "supported"
+				}
+			} else if !marketUsable || (item.MarketStatus != "supported" && item.MarketStatus != "mixed") {
 				item.MarketStatus = "unverified"
 				if !marketUsable {
 					item.MarketEvidence = nil
@@ -144,9 +174,51 @@ func boundedLogicGaps(values []string, limit int) []string {
 }
 
 func tradingLogicMarketUsable(source ResearchSource, name string, cutoff time.Time) bool {
-	sameTopic := func(topic string) bool {
-		return strings.EqualFold(strings.ReplaceAll(strings.TrimSpace(topic), " ", ""), strings.ReplaceAll(name, " ", ""))
+	matched, proxyOnly := tradingLogicMarketMatch(source, name, cutoff)
+	return matched && !proxyOnly
+}
+
+func tradingLogicTopicMatches(topic, name string) bool {
+	clean := func(value string) string {
+		value = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(value), " ", ""))
+		return strings.TrimSuffix(value, "概念")
 	}
+	a, b := clean(topic), clean(name)
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	shorter, longer := a, b
+	if len([]rune(shorter)) > len([]rune(longer)) {
+		shorter, longer = b, a
+	}
+	return len([]rune(shorter)) >= 2 && strings.Contains(longer, shorter)
+}
+
+func tradingLogicPeerTopics(group string) []string {
+	raw := strings.TrimSpace(group)
+	for _, prefix := range []string{"行业概念：", "概念目录：", "行业目录：", "行业："} {
+		if strings.HasPrefix(raw, prefix) {
+			raw = strings.TrimPrefix(raw, prefix)
+			break
+		}
+	}
+	parts := strings.Split(raw, "/")
+	topics := make([]string, 0, len(parts)+1)
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			topics = append(topics, trimmed)
+		}
+	}
+	if trimmed := strings.TrimSpace(raw); trimmed != "" {
+		topics = append(topics, trimmed)
+	}
+	return uniqueStrings(topics, 4)
+}
+
+func tradingLogicMarketMatch(source ResearchSource, name string, cutoff time.Time) (bool, bool) {
 	fresh := func(date string) bool {
 		lag, valid := foundation.AStockSessionLag(date, cutoff)
 		return valid && lag <= 5
@@ -158,18 +230,30 @@ func tradingLogicMarketUsable(source ResearchSource, name string, cutoff time.Ti
 			Scope   string                        `json:"selection_scope"`
 			Windows map[string]researchPeerWindow `json:"windows"`
 		}
-		if json.Unmarshal([]byte(source.Content), &data) != nil || !fresh(data.AsOf) || data.Scope == "broad_industry_fallback" {
-			return false
+		if json.Unmarshal([]byte(source.Content), &data) != nil || !fresh(data.AsOf) {
+			return false, false
 		}
-		topic := strings.TrimPrefix(strings.TrimPrefix(data.Group, "概念目录："), "行业目录：")
-		if !sameTopic(topic) {
-			return false
-		}
-		for _, window := range data.Windows {
-			if window.SampleSize >= 2 && window.EndDate == data.AsOf {
-				return true
+		topicMatched := false
+		for _, topic := range tradingLogicPeerTopics(data.Group) {
+			if tradingLogicTopicMatches(topic, name) {
+				topicMatched = true
+				break
 			}
 		}
+		if !topicMatched {
+			return false, false
+		}
+		hasWindow := false
+		for _, window := range data.Windows {
+			if window.SampleSize >= 2 && window.EndDate == data.AsOf {
+				hasWindow = true
+				break
+			}
+		}
+		if !hasWindow {
+			return false, false
+		}
+		return true, data.Scope == "broad_industry_fallback"
 	}
 	if source.ID == "m-themes" {
 		var themes []struct {
@@ -180,13 +264,13 @@ func tradingLogicMarketUsable(source ResearchSource, name string, cutoff time.Ti
 			Provisional bool   `json:"provisional"`
 		}
 		if json.Unmarshal([]byte(source.Content), &themes) != nil {
-			return false
+			return false, false
 		}
 		for _, theme := range themes {
-			if sameTopic(theme.Name) && fresh(theme.Date) && theme.Usable && !theme.Carry && !theme.Provisional {
-				return true
+			if tradingLogicTopicMatches(theme.Name, name) && fresh(theme.Date) && theme.Usable && !theme.Carry && !theme.Provisional {
+				return true, false
 			}
 		}
 	}
-	return false
+	return false, false
 }

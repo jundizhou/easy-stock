@@ -92,4 +92,43 @@ describe('Evidence-led stock research',()=>{
 			expect(markup).not.toContain('停止本次研究');
 		}
 	});
+	it('renders fundamental_only and proxy_supported trading logic badges and collapsible standard disclosures',()=>{
+		const richReport: ResearchReport = {
+			...report,
+			evidence_level: 'sufficient',
+			limitations: [],
+			standard_disclosures: ['新闻与公告为有限检索结果；未检索到不能推断不存在风险'],
+			trading_logic: {
+				business: { text: '主营京沪高铁线路运输', kind: 'fact', source_ids: ['m-price'] },
+				mainlines: [
+					{ name: '京沪线客运盈利稳增', logic_type: 'fundamental', explanation: { text: '三季报稳健增长', kind: 'inference', source_ids: ['m-price'] }, evidence_level: 'sufficient', market_status: 'fundamental_only', gaps: [] },
+					{ name: '公路铁路板块修复', logic_type: 'theme_sector', explanation: { text: '板块温和共振', kind: 'inference', source_ids: ['m-price'] }, evidence_level: 'sufficient', market_status: 'proxy_supported', gaps: [] },
+				],
+				secondary: [],
+				catalysts: [],
+				gaps: [],
+			},
+		};
+		const logicMarkup = renderToStaticMarkup(<StockResearchTradingLogic report={richReport} />);
+		expect(logicMarkup).toContain('基本面主线');
+		expect(logicMarkup).toContain('行业样本参考');
+		const reportMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: richReport }} />);
+		expect(reportMarkup).not.toContain('信息缺口与限制');
+		expect(reportMarkup).toContain('数据口径与研究边界');
+		expect(reportMarkup).toContain('有限检索结果');
+	});
+	it('offers a deep-research supplement action when gaps or title-only notices remain',()=>{
+		const standardLimited: ResearchReport = {
+			...report,
+			analysis_level: 'standard',
+			evidence_level: 'limited',
+			evidence_reasons: ['中期分红实施公告正文暂未取得'],
+			sources: [{ id: 's-notice', kind: 'announcement', content_status: 'title_only', title: '分红公告', content: '分红公告', provider: 'eastmoney', captured_at: '2026-09-08T13:00:00Z', time_status: 'dated' }],
+		};
+		const standardMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: standardLimited }} onDeepen={() => {}} />);
+		expect(standardMarkup).toContain('升级深度补证');
+		const deepLimited: ResearchReport = { ...standardLimited, analysis_level: 'deep' };
+		const deepMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: deepLimited }} onDeepen={() => {}} />);
+		expect(deepMarkup).toContain('重新拉取并重评');
+	});
 });

@@ -10,8 +10,8 @@ import (
 	"easy-stock/backend/internal/foundation"
 )
 
-const ResearchPromptVersion = "stock-research-v10"
-const ResearchValidationVersion = "stock-research-validation-v4"
+const ResearchPromptVersion = "stock-research-v11"
+const ResearchValidationVersion = "stock-research-validation-v5"
 
 type ResearchRequest struct {
 	InstrumentType string        `json:"instrument_type,omitempty"`
@@ -57,9 +57,10 @@ type ResearchSnapshot struct {
 	CutoffAt       time.Time             `json:"cutoff_at"`
 	Quote          foundation.Quote      `json:"quote"`
 	Sources        []ResearchSource      `json:"sources"`
-	Anchors        []PriceAnchor         `json:"anchors"`
-	Limitations    []string              `json:"limitations"`
-	DailyBars      []AIDailyBar          `json:"daily_bars"`
+	Anchors             []PriceAnchor         `json:"anchors"`
+	Limitations         []string              `json:"limitations"`
+	StandardDisclosures []string              `json:"standard_disclosures,omitempty"`
+	DailyBars           []AIDailyBar          `json:"daily_bars"`
 	Baseline       Scorecard             `json:"rule_baseline"`
 }
 
@@ -72,6 +73,7 @@ type ResearchClaim struct {
 
 type ResearchLogicItem struct {
 	Name           string         `json:"name"`
+	LogicType      string         `json:"logic_type,omitempty"`
 	Explanation    ResearchClaim  `json:"explanation"`
 	EvidenceLevel  string         `json:"evidence_level"`
 	MarketStatus   string         `json:"market_status"`
@@ -155,10 +157,11 @@ type ResearchSynthesis struct {
 	Counter          []ResearchClaim        `json:"counter"`
 	Alternatives     []ResearchClaim        `json:"alternatives"`
 	MainConflict     string                 `json:"main_conflict"`
-	EvidenceLevel    string                 `json:"evidence_level"`
-	EvidenceReasons  []string               `json:"evidence_reasons,omitempty"`
-	Limitations      []string               `json:"limitations"`
-	Conditions       []ResearchCondition    `json:"conditions"`
+	EvidenceLevel       string                 `json:"evidence_level"`
+	EvidenceReasons     []string               `json:"evidence_reasons,omitempty"`
+	Limitations         []string               `json:"limitations"`
+	StandardDisclosures []string               `json:"standard_disclosures,omitempty"`
+	Conditions          []ResearchCondition    `json:"conditions"`
 	InvalidationIDs  []string               `json:"invalidation_ids"`
 	Scenarios        []ResearchScenario     `json:"scenarios"`
 	Decision         ResearchDecision       `json:"decision"`
@@ -179,9 +182,10 @@ type ResearchCoreSynthesis struct {
 	Counter          []ResearchClaim        `json:"counter"`
 	Alternatives     []ResearchClaim        `json:"alternatives"`
 	MainConflict     string                 `json:"main_conflict"`
-	EvidenceLevel    string                 `json:"evidence_level"`
-	Limitations      []string               `json:"limitations"`
-	BaselineRelation string                 `json:"baseline_relation"`
+	EvidenceLevel       string                 `json:"evidence_level"`
+	Limitations         []string               `json:"limitations"`
+	StandardDisclosures []string               `json:"standard_disclosures,omitempty"`
+	BaselineRelation    string                 `json:"baseline_relation"`
 	BaselineReason   string                 `json:"baseline_reason"`
 }
 

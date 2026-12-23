@@ -2,9 +2,9 @@ import type { InstrumentAnalysis } from './backend';
 
 export type ResearchAnalysisLevel = 'quantitative' | 'quick' | 'standard' | 'deep';
 export type ResearchRequest = { instrument_type?: 'stock' | 'etf'; symbol: string; purpose: 'observe' | 'new_position' | 'holding'; horizon: 'short' | 'swing' | 'medium'; cost_price?: number; analysis_level?: ResearchAnalysisLevel };
-export type ResearchSource = { id: string; kind: string; title: string; content: string; provider: string; url?: string; published_at?: string; captured_at: string; report_date?: string; time_status: string };
+export type ResearchSource = { id: string; content_status?: string; kind: string; title: string; content: string; provider: string; url?: string; published_at?: string; captured_at: string; report_date?: string; time_status: string };
 export type ResearchClaim = { text: string; kind: string; source_ids: string[]; quote?: string };
-export type ResearchLogicItem = { name: string; explanation: ResearchClaim; evidence_level: string; market_status: 'supported' | 'mixed' | 'unverified'; market_evidence?: ResearchClaim | null; gaps: string[] };
+export type ResearchLogicItem = { name: string; logic_type?: 'fundamental' | 'theme_sector'; explanation: ResearchClaim; evidence_level: string; market_status: 'supported' | 'mixed' | 'proxy_supported' | 'fundamental_only' | 'unverified'; market_evidence?: ResearchClaim | null; gaps: string[] };
 export type ResearchTradingLogic = { business?: ResearchClaim | null; mainlines: ResearchLogicItem[]; secondary: ResearchLogicItem[]; catalysts: ResearchClaim[]; gaps: string[] };
 export type ResearchCondition = { id: string; text: string; metric: string; operator: string; anchor_id?: string; threshold?: number; window: string; source_ids: string[]; status: string };
 export type ResearchScenario = { key: string; name: string; description: string; condition_ids: string[]; response: string };
@@ -13,7 +13,7 @@ export type ResearchReport = {
 	etf_judgments?: { technical?: ETFJudgment; news?: ETFJudgment; underlying: ETFJudgment; product: ETFJudgment; entry: ETFJudgment };
 	trading_logic?: ResearchTradingLogic | null;
 	headline: string; thesis: ResearchClaim; support: ResearchClaim[]; counter: ResearchClaim[]; alternatives: ResearchClaim[];
-	main_conflict: string; evidence_level: string; evidence_reasons?: string[]; limitations: string[]; conditions: ResearchCondition[]; invalidation_ids: string[];
+	main_conflict: string; evidence_level: string; evidence_reasons?: string[]; limitations: string[]; standard_disclosures?: string[]; conditions: ResearchCondition[]; invalidation_ids: string[];
 	scenarios: ResearchScenario[];
 	decision: { status: string; mode: string; horizon: string; new_position: string; existing_position: string; reason: string; blockers?: string[]; price_plan?: { entry_anchor: string; stop_anchor: string; target_anchor?: string; reason: string; source_ids: string[] } | null };
 	baseline_relation: string; baseline_reason: string; snapshot_id: string; snapshot_version: number; prompt_version: string; validation_version?: string;
@@ -31,7 +31,7 @@ export type ResearchJob = { id: string; request: ResearchRequest; status: string
 export type ResearchJobSummary = Pick<ResearchJob, 'id' | 'request' | 'status' | 'stage' | 'message' | 'started_at' | 'updated_at'> & { name: string; headline: string; score?: number };
 
 export const isResearchRunning = (job?: Pick<ResearchJob, 'status'> | null) => !!job && (job.status === 'queued' || job.status === 'running');
-export const etfJudgmentStatusLabel = (status: string) => ({rising:'趋势向上',falling:'趋势向下',not_applicable:'不适用',supported:'有支持',mixed:'有分歧',weakened:'逻辑转弱',insufficient:'依据不足',suitable:'条件适配',limited:'适配有限',unverified:'尚未核实',conditional:'条件观察',wait:'等待',avoid:'暂回避',unknown:'条件未明'}[status] || '待核实');
+export const etfJudgmentStatusLabel = (status: string) => ({rising:'趋势向上',falling:'趋势向下',not_applicable:'不适用',supported:'有支持',mixed:'有分歧',weakened:'逻辑转弱',quiet:'近期消息平稳',insufficient:'依据不足',suitable:'条件适配',limited:'适配有限',unverified:'尚未核实',conditional:'条件观察',wait:'等待',avoid:'暂回避',unknown:'条件未明'}[status] || '待核实');
 export const evidenceLevelLabel = (level: string) => ({ sufficient: '较充分', limited: '有限', insufficient: '不足' }[level] || '未评估');
 export function researchEvidenceReasons(report: ResearchReport) {
 	if (report.evidence_level === 'sufficient') return [];
@@ -40,7 +40,7 @@ export function researchEvidenceReasons(report: ResearchReport) {
 	return [...new Set([...reasons, report.main_conflict].filter(Boolean))].slice(0, 4);
 }
 export const researchLevelLabel = (level?: ResearchAnalysisLevel) => ({ quantitative: '量化速览', quick: 'AI快速研判', standard: 'AI标准研判', deep: 'AI深度研究' }[level || 'deep'] || 'AI深度研究');
-export const researchMarketStatusLabel = (status: string) => ({ supported: '盘面对照支持', mixed: '盘面对照有分歧', unverified: '盘面待验证' }[status] || '盘面待验证');
+export const researchMarketStatusLabel = (status: string) => ({ supported: '盘面对照支持', mixed: '盘面对照有分歧', proxy_supported: '行业样本参考', fundamental_only: '基本面主线', unverified: '盘面待验证' }[status] || '盘面待验证');
 export const conditionStatusLabel = (status: string) => ({ pending: '待观察', met: '已满足', not_met: '窗口结束未满足', not_yet: '尚未满足', unavailable: '数据不足', manual_review: '需人工核实' }[status] || '待观察');
 export function safeResearchURL(value?: string) {
 	try { const url = new URL(value || ''); return ['https:', 'http:'].includes(url.protocol) ? url.href : undefined; } catch { return undefined; }

@@ -434,15 +434,30 @@ func (s *Server) supplementStockResearch(ctx context.Context, snapshot stockanal
 		}
 		if provider, ok := s.marketOverview.(MarketAnnouncementContentProvider); ok && id != "" {
 			body, bodyErr := provider.MarketAnnouncementContent(ctx, id)
+			if bodyErr == nil && strings.TrimSpace(body) != "" {
+				source := stockanalysis.NewResearchSource("announcement", original.Title, body, original.Provider, original.URL, original.PublishedAt, time.Now().UTC())
+				source.ExternalID = id
+				return []stockanalysis.ResearchSource{source}, nil
+			}
+			if fallback, ok := s.marketOverview.(announcementBodyFallbackProvider); ok {
+				items := []foundation.MarketResearchItem{{
+					Kind:        "announcement",
+					ID:          id,
+					Symbol:      snapshot.Symbol,
+					Title:       original.Title,
+					PublishedAt: original.PublishedAt,
+					URL:         original.URL,
+				}}
+				if fallback.FillStockAnnouncementBodies(ctx, snapshot.Symbol, items, []int{0}) > 0 && strings.TrimSpace(items[0].Content) != "" {
+					source := stockanalysis.NewResearchSource("announcement", original.Title, items[0].Content, "sina:announcement", original.URL, original.PublishedAt, time.Now().UTC())
+					source.ExternalID = id
+					return []stockanalysis.ResearchSource{source}, nil
+				}
+			}
 			if bodyErr != nil {
 				return nil, fmt.Errorf("读取公告正文失败: %w", bodyErr)
 			}
-			if strings.TrimSpace(body) == "" {
-				return nil, fmt.Errorf("公告正文为空")
-			}
-			source := stockanalysis.NewResearchSource("announcement", original.Title, body, original.Provider, original.URL, original.PublishedAt, time.Now().UTC())
-			source.ExternalID = id
-			return []stockanalysis.ResearchSource{source}, nil
+			return nil, fmt.Errorf("公告正文为空")
 		}
 		items, _, err = s.marketOverview.MarketAnnouncements(ctx, original.Title, snapshot.Symbol, "all", 4)
 		filtered := items[:0]

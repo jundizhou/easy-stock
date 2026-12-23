@@ -304,4 +304,15 @@ func TestETFDirectionMoneyUsesIncomeInsteadOfPriceTrend(t *testing.T) {
 	if err := validateETFJudgments(core.ETFJudgments, s); err == nil {
 		t.Fatal("coverage metadata fabricated positive news")
 	}
+	// When direction news search succeeded cleanly ("retrieved") with no breaking items,
+	// "quiet" is allowed while "supported" remains blocked.
+	s.ETF.Direction.NewsCoverage.Status = "retrieved"
+	core.ETFJudgments.News = &etfanalysis.Judgment{Status: "quiet", Text: "近30日方向消息平稳，无重大突发事件", EvidenceLevel: "limited", SourceIDs: []string{"e-direction-news-coverage"}}
+	if err := validateETFJudgments(core.ETFJudgments, s); err != nil {
+		t.Fatalf("expected quiet news allowed when coverage retrieved: %v", err)
+	}
+	s.ETF.Direction.NewsCoverage.Status = "failed"
+	if err := validateETFJudgments(core.ETFJudgments, s); err == nil {
+		t.Fatal("quiet news should be rejected when news search failed")
+	}
 }

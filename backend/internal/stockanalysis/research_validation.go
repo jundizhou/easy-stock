@@ -132,6 +132,13 @@ func validateResearch(result *ResearchSynthesis, snapshot ResearchSnapshot) ([]s
 			}
 		}
 	}
+	materialModelLimitations, modelDisclosures := partitionResearchLimitations(result.Limitations)
+	materialSnapshotLimitations, snapshotDisclosures := partitionResearchLimitations(snapshot.Limitations)
+	result.Limitations = uniqueStrings(append(materialSnapshotLimitations, materialModelLimitations...), 16)
+	result.StandardDisclosures = uniqueStrings(append(append(append([]string{}, snapshot.StandardDisclosures...), snapshotDisclosures...), modelDisclosures...), 12)
+	if len(result.Counter) == 0 {
+		result.StandardDisclosures = uniqueStrings(append(result.StandardDisclosures, "尚未取得直接反证，不表示不存在反对理由"), 12)
+	}
 	if result.EvidenceLevel != "sufficient" {
 		result.EvidenceReasons = uniqueStrings(append(result.EvidenceReasons, result.Limitations...), 4)
 		if len(result.EvidenceReasons) == 0 && result.MainConflict != "" {
@@ -140,10 +147,6 @@ func validateResearch(result *ResearchSynthesis, snapshot ResearchSnapshot) ([]s
 	} else {
 		result.EvidenceReasons = nil
 	}
-	if len(result.Counter) == 0 {
-		result.Limitations = append(result.Limitations, "尚未取得直接反证，不表示不存在反对理由")
-	}
-	result.Limitations = uniqueStrings(append(append([]string{}, snapshot.Limitations...), result.Limitations...), 24)
 	conditionIDs := map[string]bool{}
 	if len(result.Conditions) > 6 {
 		result.Conditions = result.Conditions[:6]
@@ -723,7 +726,7 @@ func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot Research
 		}
 		analysis.Conclusion = Conclusion{Headline: report.Headline, Summary: report.Thesis.Text, Action: action, MainRisk: strings.Join(report.Limitations, "；"), Source: "etf-research"}
 		analysis.Risks = claimTexts(report.Counter)
-		analysis.AI = AISynthesisStatus{Status: "ready", Model: report.Model, Message: "ETF研究完成，已校验来源引用与条件结构"}
+		analysis.AI = AISynthesisStatus{Status: "ready", Model: report.Model, Message: fmt.Sprintf("ETF研究完成 · 已核验 %d 份证据来源", len(report.Sources))}
 		return
 	}
 	analysis.Scorecard = snapshot.Baseline
@@ -810,8 +813,41 @@ func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot Research
 		}
 		analysis.NextDay.Scenarios = append(analysis.NextDay.Scenarios, NextDayScenario{Key: scenario.Key, Name: scenario.Name, Priority: "条件情景，非概率预测", Trigger: scenario.Description, Confirmation: strings.Join(triggers, "；"), Action: scenario.Response, Invalidation: strings.Join(invalidations, "；")})
 	}
-	analysis.AI = AISynthesisStatus{Status: "ready", Model: report.Model, Message: "AI研究完成；来源结构已检查，语义与未来情景仍需验证"}
+	analysis.AI = AISynthesisStatus{Status: "ready", Model: report.Model, Message: fmt.Sprintf("AI研究完成 · 已核验 %d 份证据来源", len(report.Sources))}
 	analysis.GeneratedAt = report.GeneratedAt
+}
+
+func isStandardResearchDisclosure(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	return containsAnyFold(trimmed,
+		"有限检索结果；未检索到不能推断不存在风险",
+		"价格和事件同时出现不证明因果",
+		"没有次日竞价、开盘或逐笔资金数据",
+		"无次日及分时、资金流数据",
+		"尚未取得直接反证，不表示不存在反对理由",
+		"可能转录同一披露，不构成独立经营证据",
+		"报告期不等于公告发布时间，不可用于严格历史回测",
+	)
+}
+
+func partitionResearchLimitations(items []string) ([]string, []string) {
+	material := make([]string, 0, len(items))
+	disclosures := make([]string, 0, 4)
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if isStandardResearchDisclosure(trimmed) {
+			disclosures = append(disclosures, trimmed)
+		} else {
+			material = append(material, trimmed)
+		}
+	}
+	return material, disclosures
 }
 
 func claimTexts(claims []ResearchClaim) []string {

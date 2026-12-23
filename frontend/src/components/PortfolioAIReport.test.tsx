@@ -72,4 +72,18 @@ describe('portfolio AI report', () => {
   const text = markup(value);
   expect(text).toContain('共同驱动需核验'); expect(text).toContain('涉及持仓：界面测试股票'); expect(text).toContain('成本证据缺口'); expect(text.match(/未填写成本/g)?.length).toBeGreaterThanOrEqual(2);
  });
+ it('displays PE-TTM and PB valuation facts on holding cards and facts table', () => {
+  const withVal = {
+   ...report,
+   facts: {
+    ...report.facts,
+    '600519.SH.valuation.pe_ttm': { available: true, value: 21.4, method: 'tencent:stock-valuation' },
+    '600519.SH.valuation.pb': { available: true, value: 6.85, method: 'tencent:stock-valuation' },
+   },
+  } as unknown as PortfolioInspectionReport;
+  const text = markup(withVal);
+  expect(text).toContain('PE-TTM 21.4');
+  expect(text).toContain('PB 6.85');
+  expect(text).toContain('市净率 PB');
+ });
 });

@@ -1126,7 +1126,7 @@ func buildDailySummaryPrompt(window reviewFreshnessWindow, viewpoints []DailyAut
 11. 识别可能的叙事拥挤、幸存者偏差、盘后归因、情绪一致性过高、利好兑现、缩量加速、后排掉队等风险。
 12. 明日剧本必须覆盖竞价/盘前、开盘前30分钟、盘中确认和收盘验证，写成可观察条件，而不是确定性预测。
 13. verification_checklist 给出5至10条次日可以逐项核对的信号，优先关注主线强弱、核心股反馈、容量/高度/补涨关系、分歧修复、负反馈扩散和量价承接。
-14. evidence 使用“[作者] 观点摘要”的短句，不能杜撰原文引语。limitations 要主动说明样本数量、作者同质化、数据缺口和低置信度结论。
+14. evidence 使用“[作者] 观点摘要”的短句，不能杜撰原文引语。limitations 只列真正影响本次复盘判断的具体样本或数据缺口（如覆盖作者偏少、关键分支未提供），不堆砌通用免责声明；有效作者观点卡已能支撑明确周期判断时直接给出清晰 market_regime，不要动辄退回“样本不足”。
 15. 语言应简洁、专业、可复盘。避免空泛表述，避免“建议买入/卖出”，避免把大V共识当作事实真相。
 16. executive_summary、market_framework、market_analysis、tomorrow_outlook 是四个独立的跨作者综合结论板块。必须先消化全部有效作者观点，再直接输出统一、客观、简洁的归纳结果；不得按作者逐人解释，不得出现“作者甲认为”“某作者指出”“A和B都认为”等串联作者的表达，不得罗列作者姓名或票数。作者归属和证据只放在 consensus、disagreements、directions、个股观点及 evidence 字段中。
 17. 上述四个综合字段仍须区分盘面事实、作者共同解释与次日推演；“客观”指不按作者复述和不带个人口吻，不代表可以把作者共识写成未经验证的市场事实。内容以简明总结为主，避免重复同一结论。
@@ -1192,6 +1192,7 @@ func buildDailySummaryPhasePromptsWithInput(window reviewFreshnessWindow, viewpo
 2. 只能使用输入数据，不得编造指数、成交额、公告、股票代码或盘中事实；预测必须与事实分开。
 3. executive_summary、market_analysis、market_framework 是统一归纳，不逐位复述作者；作者姓名只放在证据型字段。
 4. disagreements 保留不同作者的真实立场，不强行求同。directions 只保留观点卡有依据的方向和个股。
+5. 当输入作者观点卡已明确覆盖主要盘面结构时，直接给出清晰的 market_regime 和 executive_summary，不要因为个别次要数据缺失就机械写“样本不足”；limitations 仅记录真正影响判断的实质缺口（无实质缺口可空数组）。
 
 只返回一个合法JSON对象，不要Markdown、解释或思考过程。字段必须完整：
 {

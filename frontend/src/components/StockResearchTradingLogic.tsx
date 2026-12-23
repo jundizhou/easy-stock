@@ -23,7 +23,7 @@ export function StockResearchTradingLogic({ report }: { report: ResearchReport }
 		{item.gaps.length > 0 && <ul className="stock-research-logic-gaps">{item.gaps.map((gap, i) => <li key={i}>{gap}</li>)}</ul>}
 	</article>;
 	return <ResearchPanel label="AI市场归因" title="近期交易逻辑" icon={Target} className="stock-research-trading-logic" ariaLabel="近期交易逻辑">
-		<p className="stock-research-muted">主线与次线均为研究候选；公司证据和盘面状态分别评估，上涨原因仍需验证。</p>
+		<p className="stock-research-muted">区分公司基本面主线与市场题材联动，所有来源均可点击核验。</p>
 		{logic ? <>
 			<div className="stock-research-logic-columns"><div><h3>主线候选</h3>{logic.mainlines.length ? logic.mainlines.map(renderItem) : <p>尚未取得足够依据形成近期主线候选</p>}</div><div><h3>次线候选</h3>{logic.secondary.length ? logic.secondary.map(renderItem) : <p>暂未形成有依据的次线候选</p>}</div></div>
 			<div className="stock-research-logic-columns stock-research-logic-context"><div><h3>催化事件</h3>{logic.catalysts.length ? logic.catalysts.map((claim, i) => <div key={i}><ResearchClaimView claim={claim} onSource={openSource} /><small className="stock-research-muted">{claim.source_ids.map((id) => `${id} · ${sourceDate(report.sources.find((entry) => entry.id === id))}`).join('；')}</small></div>) : <p>尚未取得可引用的近期催化事件</p>}</div><div><h3>主营背景</h3>{logic.business ? <ResearchClaimView claim={logic.business} onSource={openSource} /> : <p>主营资料尚待补充</p>}</div></div>
