@@ -282,3 +282,70 @@ func TestCompactSelectorsRestoreCanonicalEvidenceAndActions(t *testing.T) {
 		}
 	})
 }
+
+func TestCompactInputPreservesUnsortedCorrelationsAndOmitsUnverifiedConditions(t *testing.T) {
+	req, baseResults, _, _, at := etfScoringFixture(0.2, 50)
+	symbols := []string{"601816.SH", "600519.SH", "300750.SZ", "002345.SZ", "000858.SZ", "000001.SZ"}
+	req.Holdings = nil
+	results := make([]HoldingResult, 0, len(symbols))
+	for i, symbol := range symbols {
+		raw, _ := json.Marshal(baseResults[0])
+		var r HoldingResult
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		r.Holding = Holding{Symbol: symbol, Name: symbol, Weight: 15}
+		r.Analysis.Symbol = symbol
+		r.AnalysisID = fmt.Sprintf("report-%d", i)
+		r.ResearchCutoffAt = at.Add(-2 * time.Hour)
+		r.Analysis.ResearchReport.CutoffAt = r.ResearchCutoffAt
+		// Populate 25 daily closes with slightly different deterministic curves so every pair has >=20 return samples.
+		chart := make([]stockanalysis.TrendPoint, 25)
+		baseDate := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+		for day := 0; day < 25; day++ {
+			closePrice := 10.0 + float64(day)*0.15 + float64((day*(i+2))%5)*0.08
+			chart[day] = stockanalysis.TrendPoint{Date: baseDate.AddDate(0, 0, day).Format("2006-01-02"), Close: closePrice}
+		}
+		r.Analysis.Chart = chart
+		r.Analysis.ResearchReport.Anchors = []stockanalysis.PriceAnchor{{ID: "a1", Price: 12.0, SourceID: r.Analysis.ResearchReport.Sources[0].ID}}
+		r.Analysis.ResearchReport.Conditions = []stockanalysis.ResearchCondition{
+			{ID: "c1", Text: "收盘价不低于12元", Metric: "close", Operator: "gte", AnchorID: "a1", Window: "5d"},
+			{ID: "c2", Text: "成交量温和放大", Metric: "volume_ratio", Operator: "gte", Window: "5d"},
+		}
+		if i == 0 {
+			quote := r.Analysis.Quote
+			quote.Price = 12.5
+			quote.TradeTime = at.Add(-10 * time.Minute)
+			quote.Meta.Stale = false
+			quote.Meta.CarryForward = false
+			r.CurrentQuote = &quote
+		} else {
+			r.CurrentQuote = nil
+		}
+		req.Holdings = append(req.Holdings, r.Holding)
+		results = append(results, r)
+	}
+	rules, _ := RulesFor(req.TraderProfile)
+	metrics := metricsForReport(req, results, rules)
+	input := buildCompactScoringInput(req, results, metrics, rules, at)
+
+	corrCount := 0
+	for key, f := range input.Facts {
+		if strings.HasPrefix(key, "correlation.") {
+			if !f.Available {
+				t.Fatalf("expected available correlation for %s", key)
+			}
+			corrCount++
+		}
+		if !f.Available && strings.Contains(key, ".condition.") {
+			t.Fatalf("unverified condition fact should be omitted from compact prompt: %s", key)
+		}
+	}
+	wantPairs := len(symbols) * (len(symbols) - 1) / 2
+	if corrCount != wantPairs {
+		t.Fatalf("expected all %d pairwise correlations in compact input for unsorted holdings, got %d", wantPairs, corrCount)
+	}
+	if verified, ok := input.Facts["601816.SH.condition.c1"]; !ok || !verified.Available {
+		t.Fatalf("expected verified post-cutoff quote condition to remain in compact input, got ok=%v fact=%+v", ok, verified)
+	}
+}

@@ -16,6 +16,9 @@ export function PortfolioAIReportView({ report, onNew, onOpenStockAnalysis, onRe
  const score = ai.score_available && typeof ai.total_score === 'number' && Number.isFinite(ai.total_score) ? ai.total_score : undefined;
  const containsETF = report.holdings.some(r => r.analysis?.instrument_type === 'etf');
  const stopCoverage = metrics.stop_loss_coverage_percent ?? 0;
+ const factEntries = Object.entries(report.facts || {});
+ const visibleFacts = factEntries.filter(([key, f]) => f.available || !key.includes('.condition.'));
+ const unverifiedConditionCount = factEntries.length - visibleFacts.length;
  return <div className="portfolio-report stock-research-report portfolio-ai-report">
   <header className={`stock-ai-verdict portfolio-report-verdict ${ai.risk_level.includes('高') || ai.risk_level === '中' ? 'risk' : 'strong'}`}>
    <div className="stock-ai-identity"><span>持仓 AI 分析</span><h2>{report.profile.label}型组合</h2><div className={`portfolio-total-score${score === undefined ? ' pending' : ''}`} role="group" aria-label="本次持仓分析综合评分"><span>巡检综合评分</span><strong>{score ?? '待完成'}{score !== undefined && <small>/ 100</small>}</strong></div><small>{portfolioDate(report.generated_at)} · {horizonLabel(report.request?.horizon)}</small></div>
@@ -67,7 +70,8 @@ export function PortfolioAIReportView({ report, onNew, onOpenStockAnalysis, onRe
    <p>AI 研究覆盖 {successful}/{report.holdings.length} 只 · {coverage}% 持仓；持仓 {metrics.total_position_percent}% · 现金 {metrics.cash_percent}%。</p>
    <p>静态止损预算：{stopCoverage === 0 ? '未设置有效静态止损方案，无法估算此项' : `${metrics.stop_loss_risk_percent.toFixed(2)}% 总资产损失估算 · 覆盖 ${stopCoverage}% 持仓`}{stopCoverage > 0 && stopCoverage < 100 && '（仅已知部分，其他仓位风险未知）'}。不包含跳空、滑点等实际偏差。</p>
    <p>固定止损预算与综合评分分别评估，缺少固定止损价不代表零风险。</p>
-   <div className="portfolio-facts-table"><table><thead><tr><th>指标</th><th>数值</th><th>口径与限制</th></tr></thead><tbody>{Object.entries(report.facts || {}).map(([key, f]) => <tr key={key}><td>{factLabel(key, names, containsETF)}</td><td>{f.available ? displayFact(f.value) : '未知'}</td><td>{f.method}{f.as_of && <small>证据时点 {portfolioDate(f.as_of)}</small>}{f.limitation && <small>{f.limitation}</small>}</td></tr>)}</tbody></table></div>
+   <div className="portfolio-facts-table"><table><thead><tr><th>指标</th><th>数值</th><th>口径与限制</th></tr></thead><tbody>{visibleFacts.map(([key, f]) => <tr key={key}><td>{factLabel(key, names, containsETF)}</td><td>{f.available ? displayFact(f.value) : '未知'}</td><td>{f.method}{f.as_of && <small>证据时点 {portfolioDate(f.as_of)}</small>}{f.limitation && <small>{f.limitation}</small>}</td></tr>)}</tbody></table></div>
+   {unverifiedConditionCount > 0 && <p className="portfolio-evidence-limitation">另有 {unverifiedConditionCount} 条个股研究观察/失效条件尚未在盘中自动核验，详见上方各持仓卡片。</p>}
    <ReportList report={report} field="data_limitations" items={ai.data_limitations || []} empty="没有额外列出的研究限制" />
    <small>生成 {portfolioDate(report.generated_at)} · 评分版本 {report.algorithm_version} {report.model && `· 模型 ${report.model}`}</small>
   </details>
@@ -115,6 +119,11 @@ function factLabel(key: string, names: Map<string, string>, containsETF = false)
  Object.assign(labels, { 'instrument_type': '标的类型', 'etf.asset_class': 'ETF 底层资产类别', 'etf.cross_border': '跨境属性', 'etf.tracking_target': '跟踪对象', 'etf.holdings': '披露持仓', 'etf.execution_blockers': 'ETF 执行限制', 'etf.direction.classification': '方向分类与依据', 'etf.direction.technical': '方向技术事实', 'etf.direction.news_coverage': '方向消息覆盖', 'etf.diversification': 'ETF 分散增益依据', 'etf.premium_assessment': 'ETF 参考溢价与扣分依据', 'etf.premium_scoring_eligible': '溢价扣分资格', 'etf.spread_percent': '原盘口买卖价差 %', 'etf.premium_announcements': '基金溢价公告' });
  if (containsETF) for (const key of Object.keys(labels)) labels[key] = labels[key].replace('股票持仓', '证券持仓');
  if (key.startsWith('correlation.')) { const symbols = [...names.keys()].filter((s) => key.includes(s)); return `历史相关性 · ${symbols.map((s) => names.get(s)).join(' / ')}`; }
- for (const [symbol, name] of names) { if (key.startsWith(`${symbol}.`)) return `${name} · ${labels[key.slice(symbol.length + 1)] || key}`; }
+ for (const [symbol, name] of names) {
+  if (!key.startsWith(`${symbol}.`)) continue;
+  const suffix = key.slice(symbol.length + 1);
+  if (suffix.startsWith('condition.')) return `${name} · 研究条件 ${suffix.slice('condition.'.length)}`;
+  return `${name} · ${labels[suffix] || key}`;
+ }
  return labels[key] || key;
 }
