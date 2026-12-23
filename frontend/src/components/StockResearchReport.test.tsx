@@ -117,4 +117,18 @@ describe('Evidence-led stock research',()=>{
 		expect(reportMarkup).toContain('数据口径与研究边界');
 		expect(reportMarkup).toContain('有限检索结果');
 	});
+	it('offers a deep-research supplement action when gaps or title-only notices remain',()=>{
+		const standardLimited: ResearchReport = {
+			...report,
+			analysis_level: 'standard',
+			evidence_level: 'limited',
+			evidence_reasons: ['中期分红实施公告正文暂未取得'],
+			sources: [{ id: 's-notice', kind: 'announcement', content_status: 'title_only', title: '分红公告', content: '分红公告', provider: 'eastmoney', captured_at: '2026-09-08T13:00:00Z', time_status: 'dated' }],
+		};
+		const standardMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: standardLimited }} onDeepen={() => {}} />);
+		expect(standardMarkup).toContain('升级深度补证');
+		const deepLimited: ResearchReport = { ...standardLimited, analysis_level: 'deep' };
+		const deepMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: deepLimited }} onDeepen={() => {}} />);
+		expect(deepMarkup).toContain('重新拉取并重评');
+	});
 });

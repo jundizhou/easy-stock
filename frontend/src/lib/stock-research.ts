@@ -2,7 +2,7 @@ import type { InstrumentAnalysis } from './backend';
 
 export type ResearchAnalysisLevel = 'quantitative' | 'quick' | 'standard' | 'deep';
 export type ResearchRequest = { instrument_type?: 'stock' | 'etf'; symbol: string; purpose: 'observe' | 'new_position' | 'holding'; horizon: 'short' | 'swing' | 'medium'; cost_price?: number; analysis_level?: ResearchAnalysisLevel };
-export type ResearchSource = { id: string; kind: string; title: string; content: string; provider: string; url?: string; published_at?: string; captured_at: string; report_date?: string; time_status: string };
+export type ResearchSource = { id: string; content_status?: string; kind: string; title: string; content: string; provider: string; url?: string; published_at?: string; captured_at: string; report_date?: string; time_status: string };
 export type ResearchClaim = { text: string; kind: string; source_ids: string[]; quote?: string };
 export type ResearchLogicItem = { name: string; logic_type?: 'fundamental' | 'theme_sector'; explanation: ResearchClaim; evidence_level: string; market_status: 'supported' | 'mixed' | 'proxy_supported' | 'fundamental_only' | 'unverified'; market_evidence?: ResearchClaim | null; gaps: string[] };
 export type ResearchTradingLogic = { business?: ResearchClaim | null; mainlines: ResearchLogicItem[]; secondary: ResearchLogicItem[]; catalysts: ResearchClaim[]; gaps: string[] };
