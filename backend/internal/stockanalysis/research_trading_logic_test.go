@@ -130,3 +130,120 @@ func TestTargetedNewsSurvivesEvidenceCompressionAndPrompt(t *testing.T) {
 		t.Fatal("missing structured logic instructions")
 	}
 }
+
+func TestTradingLogicMatchesIndustryPrefixProxyAndFundamentalMainlines(t *testing.T) {
+	cutoff := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	sector := ResearchSource{
+		ID:      "m-sector",
+		Content: `{"as_of":"2026-12-22","peer_group":"行业：公路铁路","selection_scope":"industry_directory","windows":{"1d":{"sample_size":24,"end_date":"2026-12-22"}}}`,
+	}
+	if matched, proxy := tradingLogicMarketMatch(sector, "公路铁路温和共振", cutoff); !matched || proxy {
+		t.Fatalf("expected industry prefix + substring match, got matched=%v proxy=%v", matched, proxy)
+	}
+	intersection := ResearchSource{
+		ID:      "m-sector",
+		Content: `{"as_of":"2026-12-22","peer_group":"行业概念：电力设备 / 锂电池","selection_scope":"industry_business_concept_intersection","windows":{"2d":{"sample_size":12,"end_date":"2026-12-22"}}}`,
+	}
+	if matched, proxy := tradingLogicMarketMatch(intersection, "锂电池景气修复", cutoff); !matched || proxy {
+		t.Fatalf("expected intersection concept match, got matched=%v proxy=%v", matched, proxy)
+	}
+	broad := ResearchSource{
+		ID:      "m-sector",
+		Content: `{"as_of":"2026-12-22","peer_group":"行业：电力设备","selection_scope":"broad_industry_fallback","windows":{"2d":{"sample_size":24,"end_date":"2026-12-22"}}}`,
+	}
+	if matched, proxy := tradingLogicMarketMatch(broad, "电力设备板块修复", cutoff); !matched || !proxy {
+		t.Fatalf("expected broad industry proxy match, got matched=%v proxy=%v", matched, proxy)
+	}
+	if matched, _ := tradingLogicMarketMatch(broad, "端侧AI", cutoff); matched {
+		t.Fatal("broad industry must still reject unrelated theme")
+	}
+
+	_, snapshot := researchFixture(t)
+	result := validResearch()
+	result.TradingLogic = &ResearchTradingLogic{
+		Mainlines: []ResearchLogicItem{
+			{
+				Name:          "京沪线客运盈利稳增",
+				LogicType:     "fundamental",
+				Explanation:   ResearchClaim{Text: "三季报营收与净利稳步增长", Kind: "inference", SourceIDs: []string{"f-business"}},
+				EvidenceLevel: "sufficient",
+				MarketStatus:  "fundamental_only",
+				Gaps:          []string{},
+			},
+		},
+		Secondary: []ResearchLogicItem{},
+		Catalysts: []ResearchClaim{},
+		Gaps:      []string{},
+	}
+	if _, err := validateResearch(&result, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	item := result.TradingLogic.Mainlines[0]
+	if item.MarketStatus != "fundamental_only" {
+		t.Fatalf("expected fundamental_only, got %q", item.MarketStatus)
+	}
+	if len(item.Gaps) != 0 {
+		t.Fatalf("fundamental mainline should not get forced resonance gap: %+v", item.Gaps)
+	}
+}
+
+func TestMoveAttributionGateAndDisclosureSeparation(t *testing.T) {
+	// Normal fluctuation (+1.32% vs peers +0.11%, 2d excess -0.07pp) must gate off single-day attribution rules.
+	bars := make([]AIDailyBar, 25)
+	for i := range bars {
+		bars[i] = AIDailyBar{Date: fmt.Sprintf("2026-11-%02d", i+1), Close: 5.30, Volume: 1000}
+	}
+	bars[24].Close = 5.37
+	bars[24].Volume = 1100
+	normal := classifyResearchMoveRegime("601816.SH", bars, map[string]float64{"1d": 1.32, "2d": 1.13}, map[string]researchPeerWindow{
+		"1d": {SampleSize: 24, RisingCount: 14, MeanReturn: 0.11, StockReturn: 1.32, StockExcess: 1.21},
+		"2d": {SampleSize: 24, RisingCount: 15, MeanReturn: 1.20, StockReturn: 1.13, StockExcess: -0.07},
+	}, false)
+	if normal.Regime != "normal_fluctuation" || normal.NeedsCatalyst {
+		t.Fatalf("expected normal_fluctuation, got %+v", normal)
+	}
+	resonance := classifyResearchMoveRegime("601816.SH", bars, map[string]float64{"1d": 3.8, "2d": 5.4}, map[string]researchPeerWindow{
+		"1d": {SampleSize: 24, RisingCount: 20, MeanReturn: 3.1, StockReturn: 3.8, StockExcess: 0.7},
+		"2d": {SampleSize: 24, RisingCount: 21, MeanReturn: 4.5, StockReturn: 5.4, StockExcess: 0.9},
+	}, false)
+	if resonance.Regime != "sector_resonance" || resonance.NeedsCatalyst {
+		t.Fatalf("expected sector_resonance, got %+v", resonance)
+	}
+	idiosyncratic := classifyResearchMoveRegime("601816.SH", bars, map[string]float64{"1d": 6.2}, map[string]researchPeerWindow{
+		"1d": {SampleSize: 24, RisingCount: 10, MeanReturn: 0.3, StockReturn: 6.2, StockExcess: 5.9},
+	}, false)
+	if idiosyncratic.Regime != "idiosyncratic_move" || !idiosyncratic.NeedsCatalyst {
+		t.Fatalf("expected idiosyncratic_move, got %+v", idiosyncratic)
+	}
+
+	_, snapshot := researchFixture(t)
+	sectorJSON, _ := json.Marshal(map[string]any{"as_of": "2026-11-25", "move_regime": normal})
+	snapshot.Sources = append(snapshot.Sources, ResearchSource{ID: "m-sector", Kind: "calculation", Content: string(sectorJSON)})
+	prompt := ResearchSynthesisPrompt(snapshot, ResearchRequest{Purpose: "holding", Horizon: "swing"}, ResearchOutline{})
+	if !strings.Contains(prompt, "normal_fluctuation") || !strings.Contains(prompt, "严禁") {
+		t.Fatal("normal fluctuation prompt missing move gate or headline discipline")
+	}
+	if strings.Contains(prompt, "核心判断或替代解释必须比较") {
+		t.Fatal("normal fluctuation should not force single-day abnormal move comparison")
+	}
+
+	result := validResearch()
+	result.Counter = nil
+	result.Limitations = []string{
+		"新闻与公告为有限检索结果；未检索到不能推断不存在风险",
+		"中期分红实施公告正文暂未取得",
+	}
+	if _, err := validateResearch(&result, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	joinedLimitations := strings.Join(result.Limitations, "\n")
+	if !strings.Contains(joinedLimitations, "中期分红实施公告正文暂未取得") {
+		t.Fatalf("expected material gap preserved in Limitations, got %+v", result.Limitations)
+	}
+	if strings.Contains(joinedLimitations, "有限检索结果") || strings.Contains(joinedLimitations, "尚未取得直接反证") || strings.Contains(joinedLimitations, "不证明因果") {
+		t.Fatalf("standard disclosures leaked into Limitations: %+v", result.Limitations)
+	}
+	if len(result.StandardDisclosures) < 3 {
+		t.Fatalf("expected standard disclosures preserved separately, got %+v", result.StandardDisclosures)
+	}
+}

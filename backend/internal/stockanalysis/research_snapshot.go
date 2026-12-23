@@ -204,7 +204,11 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		}
 		AppendResearchSources(&snapshot, []ResearchSource{source})
 	}
-	snapshot.Limitations = append(snapshot.Limitations, "新闻与公告为有限检索结果；未检索到不能推断不存在风险", "价格和事件同时出现不证明因果；模型记忆不是本次证据", "没有次日竞价、开盘或逐笔资金数据，不得描述为已经发生")
+	snapshot.StandardDisclosures = append(snapshot.StandardDisclosures,
+		"新闻与公告为有限检索结果；未检索到不能推断不存在风险",
+		"价格和事件同时出现不证明因果；模型记忆不是本次证据",
+		"没有次日竞价、开盘或逐笔资金数据，不得描述为已经发生",
+	)
 	if len(snapshot.DailyBars) < 20 {
 		snapshot.Limitations = append(snapshot.Limitations, "历史样本不足20日，不足以判断成熟趋势；样本不足本身也不能证明是新上市公司")
 	}
@@ -240,7 +244,9 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		addAnchor("range_low", "样本最近至多20日最低", lo)
 	}
 	snapshot.Version = 1
-	snapshot.Limitations = uniqueStrings(snapshot.Limitations, 24)
+	materialLimitations, extraDisclosures := partitionResearchLimitations(snapshot.Limitations)
+	snapshot.Limitations = uniqueStrings(materialLimitations, 24)
+	snapshot.StandardDisclosures = uniqueStrings(append(snapshot.StandardDisclosures, extraDisclosures...), 12)
 	return snapshot
 }
 

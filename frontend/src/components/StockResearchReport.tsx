@@ -74,7 +74,8 @@ export function StockResearchReportView({ analysis, view = 'research', verificat
 				{verification && <p className="stock-research-muted">{verification.summary} · {formatDate(verification.checked_at)}</p>}
 			</ResearchPanel>
 			{view !== 'risk' && report.scenarios.length > 0 && <ResearchPanel label="条件推演" title="条件情景" icon={GitBranch}><div className="stock-research-scenarios">{report.scenarios.map((scenario) => <article key={scenario.key}><strong>{scenario.name}</strong><p>{scenario.description}</p><small>{scenario.condition_ids.map((id) => report.conditions.find((item) => item.id === id)?.text).filter(Boolean).join('；')}</small><p>{scenario.response}</p></article>)}</div></ResearchPanel>}
-			<ResearchPanel label="研究边界" title="信息缺口与限制" icon={CircleAlert}><ul>{report.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul></ResearchPanel>
+			{report.limitations.length > 0 && <ResearchPanel label="研究边界" title="信息缺口与限制" icon={CircleAlert}><ul>{report.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul></ResearchPanel>}
+			{!!report.standard_disclosures?.length && <details className="stock-ai-panel stock-research-disclosures"><summary><ShieldCheck size={15} aria-hidden="true" /><span>数据口径与研究边界（{report.standard_disclosures.length} 条通用说明）</span><ChevronDown size={15} className="stock-research-source-chevron" aria-hidden="true" /></summary><ul>{report.standard_disclosures.map((item, i) => <li key={i}>{item}</li>)}</ul></details>}
 		</>}
 		<footer className="stock-research-footer"><span>分析时点 {formatDate(report.cutoff_at)} · 快照 {report.snapshot_id.slice(0, 8)} · v{report.snapshot_version}</span><span>{report.attempts.length} 次模型调用 · {Math.round(report.attempts.reduce((sum, item) => sum + item.duration_ms, 0) / 1000)} 秒模型耗时 · {report.prompt_version}{report.compression ? ` · 证据${report.compression.original_content_bytes > report.compression.selected_content_bytes ? '已压缩' : '未压缩'}` : ''}</span></footer>
 	</div>;

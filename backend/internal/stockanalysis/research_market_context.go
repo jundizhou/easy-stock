@@ -302,6 +302,138 @@ type researchMoveWindow struct {
 	EndDate   string `json:"end_date"`
 }
 
+type researchMoveRegime struct {
+	Regime        string   `json:"regime"`
+	Basis         string   `json:"basis"`
+	Return1D      *float64 `json:"return_1d_percent,omitempty"`
+	Return2D      *float64 `json:"return_2d_percent,omitempty"`
+	Excess1D      *float64 `json:"excess_1d_pp,omitempty"`
+	Excess2D      *float64 `json:"excess_2d_pp,omitempty"`
+	VolumeRatio   *float64 `json:"volume_ratio_1d_vs_20d,omitempty"`
+	NeedsCatalyst bool     `json:"needs_single_day_catalyst"`
+}
+
+func researchWideBoardSymbol(symbol string) bool {
+	if foundation.IsHongKongSymbol(symbol) {
+		return true
+	}
+	code := strings.Split(strings.TrimSpace(symbol), ".")[0]
+	return strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301") || strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") || strings.HasPrefix(code, "8") || strings.HasPrefix(code, "4") || strings.HasPrefix(code, "92")
+}
+
+func researchLastBarVolumeRatio(target []AIDailyBar) *float64 {
+	if len(target) < 6 {
+		return nil
+	}
+	last := target[len(target)-1]
+	if last.Volume <= 0 || !finite(last.Volume) {
+		return nil
+	}
+	start := max(0, len(target)-21)
+	sum, count := 0.0, 0
+	for _, bar := range target[start : len(target)-1] {
+		if bar.Volume > 0 && finite(bar.Volume) {
+			sum += bar.Volume
+			count++
+		}
+	}
+	if count < 5 || sum <= 0 {
+		return nil
+	}
+	ratio := round2(last.Volume / (sum / float64(count)))
+	return &ratio
+}
+
+func classifyResearchMoveRegime(symbol string, target []AIDailyBar, stockReturns map[string]float64, windows map[string]researchPeerWindow, hasLimitUp bool) researchMoveRegime {
+	ret1Max, ret2Max, exc1Max, exc2Max, volMax := 3.0, 5.0, 2.5, 4.0, 1.8
+	if researchWideBoardSymbol(symbol) {
+		ret1Max, ret2Max, exc1Max, exc2Max, volMax = 4.5, 7.0, 3.5, 5.5, 2.0
+	}
+	regime := researchMoveRegime{
+		Regime:        "normal_fluctuation",
+		Basis:         "近期量价处于常规波动区间，无显著单日异动或放量，无需强求当日独立事件催化",
+		VolumeRatio:   researchLastBarVolumeRatio(target),
+		NeedsCatalyst: false,
+	}
+	var ret1, ret2, exc1, exc2 float64
+	var hasRet1, hasRet2, hasExc1, hasExc2 bool
+	if v, ok := stockReturns["1d"]; ok {
+		ret1, hasRet1 = v, true
+		cp := v
+		regime.Return1D = &cp
+	}
+	if v, ok := stockReturns["2d"]; ok {
+		ret2, hasRet2 = v, true
+		cp := v
+		regime.Return2D = &cp
+	}
+	if w, ok := windows["1d"]; ok && w.SampleSize >= 2 {
+		exc1, hasExc1 = w.StockExcess, true
+		cp := w.StockExcess
+		regime.Excess1D = &cp
+	}
+	if w, ok := windows["2d"]; ok && w.SampleSize >= 2 {
+		exc2, hasExc2 = w.StockExcess, true
+		cp := w.StockExcess
+		regime.Excess2D = &cp
+	}
+	volSpike := regime.VolumeRatio != nil && *regime.VolumeRatio >= volMax
+	moveTrigger := hasLimitUp || volSpike || (hasRet1 && math.Abs(ret1) >= ret1Max) || (hasRet2 && math.Abs(ret2) >= ret2Max) || (hasExc1 && math.Abs(exc1) >= exc1Max) || (hasExc2 && math.Abs(exc2) >= exc2Max)
+	if !moveTrigger {
+		return regime
+	}
+	excessLarge := hasLimitUp || (hasExc1 && math.Abs(exc1) >= exc1Max) || (hasExc2 && math.Abs(exc2) >= exc2Max)
+	peerAligned := false
+	for _, key := range []string{"1d", "2d"} {
+		w, ok := windows[key]
+		if !ok || w.SampleSize < 2 {
+			continue
+		}
+		if w.StockReturn > 0 && w.MeanReturn > 0 && w.RisingCount*2 >= w.SampleSize {
+			peerAligned = true
+		}
+		if w.StockReturn < 0 && w.MeanReturn < 0 && (w.SampleSize-w.RisingCount)*2 >= w.SampleSize {
+			peerAligned = true
+		}
+	}
+	if !excessLarge && peerAligned {
+		regime.Regime = "sector_resonance"
+		regime.Basis = "近期波动与同业样本方向同步且相对超额有限，以板块/行业共同波动解释为主，不强求个股独立突发公告"
+		regime.NeedsCatalyst = false
+		return regime
+	}
+	regime.Regime = "idiosyncratic_move"
+	regime.Basis = "近期出现显著涨跌、放量或相对同业超额，需对照板块共振与公司公告/报道核实驱动来源"
+	regime.NeedsCatalyst = true
+	return regime
+}
+
+func snapshotMoveRegime(snapshot ResearchSnapshot) researchMoveRegime {
+	for _, source := range snapshot.Sources {
+		if source.ID != "m-sector" {
+			continue
+		}
+		var payload struct {
+			MoveRegime *researchMoveRegime           `json:"move_regime"`
+			Returns    map[string]float64            `json:"stock_returns_percent"`
+			Windows    map[string]researchPeerWindow `json:"windows"`
+		}
+		if json.Unmarshal([]byte(source.Content), &payload) == nil {
+			if payload.MoveRegime != nil && payload.MoveRegime.Regime != "" {
+				return *payload.MoveRegime
+			}
+			if len(payload.Returns) > 0 || len(payload.Windows) > 0 {
+				return classifyResearchMoveRegime(snapshot.Symbol, snapshot.DailyBars, payload.Returns, payload.Windows, false)
+			}
+		}
+	}
+	if len(snapshot.DailyBars) >= 2 {
+		returns := researchAlignedReturns(snapshot.DailyBars, snapshot.DailyBars)
+		return classifyResearchMoveRegime(snapshot.Symbol, snapshot.DailyBars, returns, nil, false)
+	}
+	return researchMoveRegime{Regime: "normal_fluctuation", NeedsCatalyst: false}
+}
+
 func researchRecentMoveWindow(target []AIDailyBar) researchMoveWindow {
 	result := researchMoveWindow{}
 	for i := len(target) - 1; i > 0 && result.Sessions < 5; i-- {
@@ -390,7 +522,18 @@ func researchMarketContext(input Input, cutoff time.Time) map[string]any {
 		themes = append(themes, researchThemeMetric(theme, date))
 	}
 	recent := researchRecentMoveWindow(target)
+	hasLimitUp := false
+	for _, event := range input.LimitUps {
+		if event.Symbol == input.Symbol && date != "" && !event.Date.IsZero() && event.Date.In(foundation.AStockLocation).Format("2006-01-02") == date {
+			hasLimitUp = true
+			break
+		}
+	}
+	moveRegime := classifyResearchMoveRegime(input.Symbol, target, stockReturns, windows, hasLimitUp)
 	windowNote := "归因必须匹配所解释异动的起止日期；最近连续涨跌窗口仅描述量价，不证明事件起点或因果。"
+	if moveRegime.Regime == "normal_fluctuation" {
+		windowNote = "近期处于常规波动区间，同业窗口仅作趋势强弱对照，无需强求当日独立公告解释。"
+	}
 	if short, ok := windows[recent.Window]; ok && recent.Sessions < 5 {
 		if five, ok := windows["5d"]; ok {
 			windowNote += fmt.Sprintf("最近%d日%d/%d上涨，近5日%d/%d上涨；5日累计下跌不能否定最近%d日共同回升，也不能仅凭个股超额证明公告是主要原因。", recent.Sessions, short.RisingCount, short.SampleSize, five.RisingCount, five.SampleSize, recent.Sessions)
@@ -398,6 +541,7 @@ func researchMarketContext(input Input, cutoff time.Time) map[string]any {
 	}
 	return map[string]any{
 		"as_of": date, "industry": input.Industry, "related_themes": themes,
+		"move_regime": moveRegime,
 		"stock_returns_percent": stockReturns, "stock_max_drawdown_before_last_5_sessions_percent": researchPriorDrawdown(target),
 		"peer_group": input.ResearchPeers.Basis, "candidate_count": input.ResearchPeers.CandidateCount,
 		"selection_scope":      input.ResearchPeers.SelectionScope,
@@ -461,6 +605,7 @@ func compactResearchMarketSource(source ResearchSource, policy researchLevelPoli
 		}
 		value = map[string]any{
 			"as_of": value["as_of"], "peer_group": value["peer_group"], "selection_scope": value["selection_scope"],
+			"move_regime": value["move_regime"],
 			"candidate_count": value["candidate_count"], "available_peer_count": value["available_peer_count"],
 			"recent_move_window": map[string]any{"window": focus}, "windows": windows, "related_themes": themes,
 			"scope": "目录样本非全板块；均值与题材节点非指数；沿用节点不确认当期行情。",

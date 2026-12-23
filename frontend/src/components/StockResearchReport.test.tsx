@@ -92,4 +92,29 @@ describe('Evidence-led stock research',()=>{
 			expect(markup).not.toContain('停止本次研究');
 		}
 	});
+	it('renders fundamental_only and proxy_supported trading logic badges and collapsible standard disclosures',()=>{
+		const richReport: ResearchReport = {
+			...report,
+			evidence_level: 'sufficient',
+			limitations: [],
+			standard_disclosures: ['新闻与公告为有限检索结果；未检索到不能推断不存在风险'],
+			trading_logic: {
+				business: { text: '主营京沪高铁线路运输', kind: 'fact', source_ids: ['m-price'] },
+				mainlines: [
+					{ name: '京沪线客运盈利稳增', logic_type: 'fundamental', explanation: { text: '三季报稳健增长', kind: 'inference', source_ids: ['m-price'] }, evidence_level: 'sufficient', market_status: 'fundamental_only', gaps: [] },
+					{ name: '公路铁路板块修复', logic_type: 'theme_sector', explanation: { text: '板块温和共振', kind: 'inference', source_ids: ['m-price'] }, evidence_level: 'sufficient', market_status: 'proxy_supported', gaps: [] },
+				],
+				secondary: [],
+				catalysts: [],
+				gaps: [],
+			},
+		};
+		const logicMarkup = renderToStaticMarkup(<StockResearchTradingLogic report={richReport} />);
+		expect(logicMarkup).toContain('基本面主线');
+		expect(logicMarkup).toContain('行业样本参考');
+		const reportMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: richReport }} />);
+		expect(reportMarkup).not.toContain('信息缺口与限制');
+		expect(reportMarkup).toContain('数据口径与研究边界');
+		expect(reportMarkup).toContain('有限检索结果');
+	});
 });
