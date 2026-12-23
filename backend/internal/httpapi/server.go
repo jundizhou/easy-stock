@@ -245,7 +245,9 @@ func NewServer(config any) *Server {
 	}
 	if cfg.MarketOverview == nil {
 		cfg.MarketOverview = marketoverviewprovider.New(eastMoneyClient, tencentClient, tencentClient, sinaClient,
-			marketoverviewprovider.WithDomesticIndexes(tdxClient), marketoverviewprovider.WithSecondaryIndexFallback(sinaClient))
+			marketoverviewprovider.WithDomesticIndexes(tdxClient),
+			marketoverviewprovider.WithSecondaryIndexFallback(sinaClient),
+			marketoverviewprovider.WithAnnouncementFallback(sinaClient))
 	}
 	if cfg.SectorMap == nil {
 		mapper := sector.NewMapper(

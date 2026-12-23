@@ -111,3 +111,45 @@ func TestAttachStockValuationsWiresAShareAndSkipsETFAndHK(t *testing.T) {
 		t.Fatalf("stale valuation should be cleared when valuation refresh fails: %+v", quotes[0].Valuation)
 	}
 }
+
+type stubFallbackAnnouncementProvider struct {
+	fakeMarketOverviewProvider
+	fallbackBodies map[string]string
+}
+
+func (p *stubFallbackAnnouncementProvider) MarketAnnouncementContent(context.Context, string) (string, error) {
+	return "", errors.New("connection reset by peer")
+}
+
+func (p *stubFallbackAnnouncementProvider) FillStockAnnouncementBodies(_ context.Context, _ string, items []foundation.MarketResearchItem, targetIndices []int) int {
+	filled := 0
+	for _, idx := range targetIndices {
+		if body, ok := p.fallbackBodies[items[idx].ID]; ok {
+			items[idx].Content = body
+			filled++
+		}
+	}
+	return filled
+}
+
+func TestPrefetchStockResearchAnnouncementsFallsBackWhenPrimaryResets(t *testing.T) {
+	now := time.Now().UTC()
+	provider := &stubFallbackAnnouncementProvider{
+		fallbackBodies: map[string]string{
+			"AN-DIV": "新浪兜底正文：每股派发现金红利0.0789元。",
+			"AN-Q3":  "新浪兜底正文：前三季度归母净利润同比+4.02%。",
+		},
+	}
+	s := &Server{marketOverview: provider}
+	items := []foundation.MarketResearchItem{
+		{ID: "AN-DIV", Title: "京沪高铁:2026年中期权益分派实施公告", PublishedAt: now.Add(-5 * 24 * time.Hour)},
+		{ID: "AN-Q3", Title: "京沪高铁:2026年第三季度报告", PublishedAt: now.Add(-10 * 24 * time.Hour)},
+	}
+	fetched := s.prefetchStockResearchAnnouncements(context.Background(), "601816.SH", items)
+	if fetched != 2 {
+		t.Fatalf("expected 2 fallback bodies, got %d", fetched)
+	}
+	if !strings.Contains(items[0].Content, "0.0789元") || !strings.Contains(items[1].Content, "+4.02%") {
+		t.Fatalf("fallback bodies not populated: %+v", items)
+	}
+}

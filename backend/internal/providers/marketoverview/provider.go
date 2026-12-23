@@ -45,17 +45,30 @@ type IndexSeriesProvider interface {
 	MarketIndexSeries(ctx context.Context, id string, period string, limit int) (foundation.MarketIndexSeries, error)
 }
 
+// AnnouncementFallbackProvider 在主源公告正文不可用或被重置时提供备用公告列表与正文通道（新浪财经）。
+type AnnouncementFallbackProvider interface {
+	StockAnnouncementList(ctx context.Context, symbol string) ([]foundation.MarketResearchItem, error)
+	FillStockAnnouncementBodies(ctx context.Context, symbol string, items []foundation.MarketResearchItem, targetIndices []int) int
+	MarketAnnouncementContent(ctx context.Context, id string) (string, error)
+}
+
 type Provider struct {
-	domestic         IndexProvider
-	primary          Primary
-	indexFallback    IndexProvider
-	indexFallback2   IndexSeriesProvider
-	industryProvider IndustryMomentumProvider
-	fundFlowProvider FundFlowProvider
+	domestic             IndexProvider
+	primary              Primary
+	indexFallback        IndexProvider
+	indexFallback2       IndexSeriesProvider
+	industryProvider     IndustryMomentumProvider
+	fundFlowProvider     FundFlowProvider
+	announcementFallback AnnouncementFallbackProvider
 }
 
 // Option 让调用方按需追加备用通道，避免把构造签名撑成四个位置参数。
 type Option func(*Provider)
+
+// WithAnnouncementFallback 追加公司公告备用通道（东财公告正文不可用时回退新浪财经公告）。
+func WithAnnouncementFallback(fallback AnnouncementFallbackProvider) Option {
+	return func(p *Provider) { p.announcementFallback = fallback }
+}
 
 // WithSecondaryIndexFallback 追加第三路指数走势通道（东财 → 腾讯 → 新浪）：
 // 偏离值计算强依赖基准指数，单一路径抖动就会让整块异动页失去数据。
@@ -262,16 +275,56 @@ func (p *Provider) MarketBillboardDetail(ctx context.Context, symbol string, tra
 }
 
 func (p *Provider) MarketAnnouncements(ctx context.Context, query string, symbol string, category string, limit int) ([]foundation.MarketResearchItem, foundation.SourceMeta, error) {
-	return p.primary.MarketAnnouncements(ctx, query, symbol, category, limit)
+	items, meta, err := p.primary.MarketAnnouncements(ctx, query, symbol, category, limit)
+	if err == nil && (len(items) > 0 || symbol == "" || p.announcementFallback == nil) {
+		return items, meta, nil
+	}
+	if p.announcementFallback == nil || strings.TrimSpace(symbol) == "" {
+		return items, meta, err
+	}
+	fallbackItems, fbErr := p.announcementFallback.StockAnnouncementList(ctx, symbol)
+	if fbErr != nil || len(fallbackItems) == 0 {
+		return items, meta, err
+	}
+	filtered := make([]foundation.MarketResearchItem, 0, len(fallbackItems))
+	q := strings.TrimSpace(query)
+	for _, item := range fallbackItems {
+		if q != "" && !strings.Contains(strings.ToLower(item.Title), strings.ToLower(q)) {
+			continue
+		}
+		filtered = append(filtered, item)
+		if limit > 0 && len(filtered) >= limit {
+			break
+		}
+	}
+	fbMeta := foundation.SourceMeta{
+		Source:         "sina:announcement",
+		FetchedAt:      time.Now(),
+		FallbackReason: "东财公告列表不可用，已切换新浪财经公司公告",
+	}
+	if len(filtered) > 0 {
+		fbMeta.SourceURL = filtered[0].Meta.SourceURL
+	}
+	return filtered, fbMeta, nil
 }
 
 func (p *Provider) MarketAnnouncementContent(ctx context.Context, id string) (string, error) {
+	if strings.HasPrefix(strings.TrimSpace(id), "sina:") && p.announcementFallback != nil {
+		return p.announcementFallback.MarketAnnouncementContent(ctx, id)
+	}
 	if provider, ok := p.primary.(interface {
 		MarketAnnouncementContent(context.Context, string) (string, error)
 	}); ok {
 		return provider.MarketAnnouncementContent(ctx, id)
 	}
 	return "", fmt.Errorf("announcement body provider unavailable")
+}
+
+func (p *Provider) FillStockAnnouncementBodies(ctx context.Context, symbol string, items []foundation.MarketResearchItem, targetIndices []int) int {
+	if p.announcementFallback == nil {
+		return 0
+	}
+	return p.announcementFallback.FillStockAnnouncementBodies(ctx, symbol, items, targetIndices)
 }
 
 func (p *Provider) MarketReports(ctx context.Context, kind string, query string, symbol string, industry string, limit int) ([]foundation.MarketResearchItem, foundation.SourceMeta, error) {

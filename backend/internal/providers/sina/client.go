@@ -23,6 +23,7 @@ type Client struct {
 	moneyFlowBaseURL       string
 	sectorMoneyFlowBaseURL string
 	financialBaseURL       string
+	bulletinBaseURL        string
 	// listBaseURL 是全市场列表（Market_Center.getHQNodeData）的入口，
 	// 监控引擎在拿不到东财 clist 时用它兜底取全市场快照。
 	listBaseURL string
@@ -70,6 +71,13 @@ func WithListBaseURL(baseURL string) Option {
 	}
 }
 
+// WithBulletinBaseURL 替换新浪公司公告页入口，测试用本地假上游时指定。
+func WithBulletinBaseURL(baseURL string) Option {
+	return func(c *Client) {
+		c.bulletinBaseURL = strings.TrimRight(baseURL, "/")
+	}
+}
+
 func NewClient(opts ...Option) *Client {
 	c := &Client{
 		baseURL:                "https://hq.sinajs.cn",
@@ -77,6 +85,7 @@ func NewClient(opts ...Option) *Client {
 		moneyFlowBaseURL:       "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_ssggzj",
 		sectorMoneyFlowBaseURL: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk",
 		financialBaseURL:       "https://quotes.sina.cn/cn/api/openapi.php/CompanyFinanceService.getFinanceReport2022",
+		bulletinBaseURL:        "https://vip.stock.finance.sina.com.cn",
 		listBaseURL:            "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData",
 		httpClient:             &http.Client{Timeout: 10 * time.Second},
 	}

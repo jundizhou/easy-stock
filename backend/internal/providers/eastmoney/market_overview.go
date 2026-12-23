@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"easy-stock/backend/internal/foundation"
@@ -700,17 +701,42 @@ func (c *Client) MarketAnnouncements(ctx context.Context, query string, symbol s
 			break
 		}
 	}
-	// The list endpoint only exposes titles. Load the announcement body as
-	// well, otherwise event-driven theme attribution cannot see the target
-	// company, ownership ratio or product terms hidden in the notice.
-	var bodyWG sync.WaitGroup
+	// The list endpoint only exposes titles. Load bodies with bounded low
+	// concurrency and fast-fail when the upstream body host resets connections,
+	// avoiding 24-way bursts that trip rate limits or stall collection.
+	const maxBodyWorkers = 4
+	workers := make(chan struct{}, maxBodyWorkers)
+	var (
+		bodyWG         sync.WaitGroup
+		consecutiveErr atomic.Int32
+	)
 	for index := range items {
+		if consecutiveErr.Load() >= 2 {
+			break
+		}
 		bodyWG.Add(1)
 		go func(index int) {
 			defer bodyWG.Done()
-			content, contentErr := c.announcementContent(ctx, items[index].ID)
-			if contentErr == nil {
+			if consecutiveErr.Load() >= 2 {
+				return
+			}
+			select {
+			case workers <- struct{}{}:
+				defer func() { <-workers }()
+			case <-ctx.Done():
+				return
+			}
+			if consecutiveErr.Load() >= 2 {
+				return
+			}
+			itemCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			content, contentErr := c.announcementContent(itemCtx, items[index].ID)
+			cancel()
+			if contentErr == nil && strings.TrimSpace(content) != "" {
+				consecutiveErr.Store(0)
 				items[index].Content = truncateAnnouncementContent(content, 8_000)
+			} else {
+				consecutiveErr.Add(1)
 			}
 		}(index)
 	}

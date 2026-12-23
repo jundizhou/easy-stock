@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"easy-stock/backend/internal/foundation"
@@ -120,12 +121,18 @@ func stockAnnouncementPrefetchScore(title string) int {
 	return 20
 }
 
+type announcementBodyFallbackProvider interface {
+	FillStockAnnouncementBodies(ctx context.Context, symbol string, items []foundation.MarketResearchItem, targetIndices []int) int
+}
+
 // prefetchStockResearchAnnouncements fetches body text for up to 4 high-value
 // recent title-only announcements within a tight 5-second budget so standard
-// stock research does not starve on title-only stubs.
+// stock research does not starve on title-only stubs. When the primary notice
+// body host resets connections, it automatically falls back to Sina bulletins.
 func (s *Server) prefetchStockResearchAnnouncements(ctx context.Context, symbol string, announcements []foundation.MarketResearchItem) int {
-	provider, ok := s.marketOverview.(MarketAnnouncementContentProvider)
-	if !ok || len(announcements) == 0 {
+	primaryProvider, hasPrimary := s.marketOverview.(MarketAnnouncementContentProvider)
+	fallbackProvider, hasFallback := s.marketOverview.(announcementBodyFallbackProvider)
+	if (!hasPrimary && !hasFallback) || len(announcements) == 0 {
 		return 0
 	}
 	now := time.Now().UTC()
@@ -137,7 +144,9 @@ func (s *Server) prefetchStockResearchAnnouncements(ctx context.Context, symbol 
 		at    time.Time
 	}
 	candidates := make([]candidate, 0, len(announcements))
-	for i, item := range announcements {
+	maxSnapshotAnnouncements := min(18, len(announcements))
+	for i := 0; i < maxSnapshotAnnouncements; i++ {
+		item := announcements[i]
 		content := strings.TrimSpace(item.Content)
 		title := strings.TrimSpace(item.Title)
 		if content != "" && content != title {
@@ -151,7 +160,7 @@ func (s *Server) prefetchStockResearchAnnouncements(ctx context.Context, symbol 
 			continue
 		}
 		id := announcementExternalID(item)
-		if id == "" {
+		if id == "" && !hasFallback {
 			continue
 		}
 		candidates = append(candidates, candidate{index: i, id: id, score: score, at: item.PublishedAt})
@@ -172,46 +181,86 @@ func (s *Server) prefetchStockResearchAnnouncements(ctx context.Context, symbol 
 		candidates = candidates[:stockAnnouncementPrefetchLimit]
 	}
 	started := time.Now()
-	fetchCtx, cancel := context.WithTimeout(ctx, stockAnnouncementPrefetchTimeout)
-	defer cancel()
-	workers := make(chan struct{}, stockAnnouncementPrefetchConcurrency)
-	var (
-		mu      sync.Mutex
-		wg      sync.WaitGroup
-		fetched int
-	)
-	for _, item := range candidates {
-		wg.Add(1)
-		go func(c candidate) {
-			defer wg.Done()
-			select {
-			case workers <- struct{}{}:
-				defer func() { <-workers }()
-			case <-fetchCtx.Done():
-				return
+	totalCtx, cancelTotal := context.WithTimeout(ctx, stockAnnouncementPrefetchTimeout)
+	defer cancelTotal()
+	fetched := 0
+	if hasPrimary {
+		primaryBudget := stockAnnouncementPrefetchTimeout
+		if hasFallback {
+			primaryBudget = 2500 * time.Millisecond
+		}
+		fetchCtx, cancel := context.WithTimeout(totalCtx, primaryBudget)
+		workers := make(chan struct{}, stockAnnouncementPrefetchConcurrency)
+		var (
+			mu             sync.Mutex
+			wg             sync.WaitGroup
+			consecutiveErr atomic.Int32
+		)
+		for _, item := range candidates {
+			if item.id == "" || consecutiveErr.Load() >= 2 {
+				continue
 			}
-			body, err := provider.MarketAnnouncementContent(fetchCtx, c.id)
-			if err != nil {
-				return
-			}
-			trimmed := strings.TrimSpace(body)
-			if trimmed == "" {
-				return
-			}
-			runes := []rune(trimmed)
-			if len(runes) > stockAnnouncementPrefetchMaxRunes {
-				trimmed = string(runes[:stockAnnouncementPrefetchMaxRunes])
-			}
-			mu.Lock()
-			announcements[c.index].Content = trimmed
-			if announcements[c.index].ID == "" {
-				announcements[c.index].ID = c.id
-			}
-			fetched++
-			mu.Unlock()
-		}(item)
+			wg.Add(1)
+			go func(c candidate) {
+				defer wg.Done()
+				if consecutiveErr.Load() >= 2 {
+					return
+				}
+				select {
+				case workers <- struct{}{}:
+					defer func() { <-workers }()
+				case <-fetchCtx.Done():
+					return
+				}
+				if consecutiveErr.Load() >= 2 {
+					return
+				}
+				body, err := primaryProvider.MarketAnnouncementContent(fetchCtx, c.id)
+				if err != nil {
+					consecutiveErr.Add(1)
+					return
+				}
+				trimmed := strings.TrimSpace(body)
+				if trimmed == "" {
+					consecutiveErr.Add(1)
+					return
+				}
+				consecutiveErr.Store(0)
+				runes := []rune(trimmed)
+				if len(runes) > stockAnnouncementPrefetchMaxRunes {
+					trimmed = string(runes[:stockAnnouncementPrefetchMaxRunes])
+				}
+				mu.Lock()
+				announcements[c.index].Content = trimmed
+				if announcements[c.index].ID == "" {
+					announcements[c.index].ID = c.id
+				}
+				fetched++
+				mu.Unlock()
+			}(item)
+		}
+		wg.Wait()
+		cancel()
 	}
-	wg.Wait()
+	if hasFallback && totalCtx.Err() == nil {
+		missing := make([]int, 0, len(candidates))
+		for _, c := range candidates {
+			content := strings.TrimSpace(announcements[c.index].Content)
+			title := strings.TrimSpace(announcements[c.index].Title)
+			if content == "" || content == title {
+				missing = append(missing, c.index)
+			}
+		}
+		if len(missing) > 0 {
+			fetched += fallbackProvider.FillStockAnnouncementBodies(totalCtx, symbol, announcements, missing)
+			for _, idx := range missing {
+				runes := []rune(strings.TrimSpace(announcements[idx].Content))
+				if len(runes) > stockAnnouncementPrefetchMaxRunes {
+					announcements[idx].Content = string(runes[:stockAnnouncementPrefetchMaxRunes])
+				}
+			}
+		}
+	}
 	status := "completed"
 	if fetched < len(candidates) {
 		status = "partial"
