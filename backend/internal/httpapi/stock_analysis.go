@@ -209,6 +209,7 @@ func (s *Server) collectStockResearch(ctx context.Context, canonicalSymbol strin
 
 	var (
 		quote                  foundation.Quote
+		stockValuation         *foundation.StockValuation
 		lines                  []foundation.KLine
 		benchmarkLines         []foundation.KLine
 		limitUps               []foundation.LimitUpEvent
@@ -359,7 +360,30 @@ func (s *Server) collectStockResearch(ctx context.Context, canonicalSymbol strin
 			news, newsErr = s.newsProvider.LatestNews(dataCtx, 120)
 		}()
 	}
+	if s.stockValuation != nil && !isHongKong {
+		collectionWG.Add(1)
+		go func() {
+			defer collectionWG.Done()
+			valCtx, cancel := context.WithTimeout(dataCtx, stockValuationFetchTimeout)
+			defer cancel()
+			if rows, valErr := s.stockValuation.StockValuations(valCtx, []string{normalized.Canonical}); valErr == nil {
+				for _, row := range rows {
+					if row.Symbol == normalized.Canonical {
+						copyVal := row
+						stockValuation = &copyVal
+						break
+					}
+				}
+			}
+		}()
+	}
 	collectionWG.Wait()
+	if stockValuation != nil {
+		quote.Valuation = stockValuation
+	}
+	if len(announcements) > 0 {
+		s.prefetchStockResearchAnnouncements(ctx, normalized.Canonical, announcements)
+	}
 	if isHongKong {
 		if err := validateHongKongEquity(quote); err != nil {
 			return stockanalysis.Analysis{}, nil, err

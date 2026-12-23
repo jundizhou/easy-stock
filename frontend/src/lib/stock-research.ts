@@ -31,7 +31,7 @@ export type ResearchJob = { id: string; request: ResearchRequest; status: string
 export type ResearchJobSummary = Pick<ResearchJob, 'id' | 'request' | 'status' | 'stage' | 'message' | 'started_at' | 'updated_at'> & { name: string; headline: string; score?: number };
 
 export const isResearchRunning = (job?: Pick<ResearchJob, 'status'> | null) => !!job && (job.status === 'queued' || job.status === 'running');
-export const etfJudgmentStatusLabel = (status: string) => ({rising:'趋势向上',falling:'趋势向下',not_applicable:'不适用',supported:'有支持',mixed:'有分歧',weakened:'逻辑转弱',insufficient:'依据不足',suitable:'条件适配',limited:'适配有限',unverified:'尚未核实',conditional:'条件观察',wait:'等待',avoid:'暂回避',unknown:'条件未明'}[status] || '待核实');
+export const etfJudgmentStatusLabel = (status: string) => ({rising:'趋势向上',falling:'趋势向下',not_applicable:'不适用',supported:'有支持',mixed:'有分歧',weakened:'逻辑转弱',quiet:'近期消息平稳',insufficient:'依据不足',suitable:'条件适配',limited:'适配有限',unverified:'尚未核实',conditional:'条件观察',wait:'等待',avoid:'暂回避',unknown:'条件未明'}[status] || '待核实');
 export const evidenceLevelLabel = (level: string) => ({ sufficient: '较充分', limited: '有限', insufficient: '不足' }[level] || '未评估');
 export function researchEvidenceReasons(report: ResearchReport) {
 	if (report.evidence_level === 'sufficient') return [];

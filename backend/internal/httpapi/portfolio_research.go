@@ -73,5 +73,9 @@ func (s *Server) refreshPortfolioQuotes(ctx context.Context, symbols []string) (
 	if s.realtimeProvider == nil {
 		return nil, fmt.Errorf("行情服务不可用")
 	}
-	return s.realtimeProvider.Realtime(ctx, symbols)
+	quotes, err := s.realtimeProvider.Realtime(ctx, symbols)
+	if err == nil && len(quotes) > 0 {
+		s.attachStockValuations(ctx, quotes)
+	}
+	return quotes, err
 }

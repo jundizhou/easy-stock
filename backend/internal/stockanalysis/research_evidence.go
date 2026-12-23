@@ -166,7 +166,7 @@ func buildResearchTradeEvidencePack(snapshot ResearchSnapshot, request ResearchR
 	full := buildResearchEvidencePack(snapshot, request, researchPromptSynthesis, &outline)
 	level, _ := normalizeResearchLevel(request.AnalysisLevel)
 	policy := researchLevelPolicyFor(level)
-	keep := map[string]bool{"m-price": true, "m-sector": true, "m-quote": true, "f-financial": true, "f-business": true}
+	keep := map[string]bool{"m-price": true, "m-sector": true, "m-quote": true, "f-financial": true, "f-business": true, "f-valuation": true}
 	earnings, hasEarnings := LatestResearchEarningsDisclosure(snapshot.Sources, snapshot.CutoffAt)
 	if hasEarnings {
 		keep[earnings.ID] = true
@@ -576,7 +576,7 @@ func selectResearchEvidence(candidates []researchEvidenceCandidate, maxCards, ma
 }
 
 func isResearchMustKeep(source ResearchSource) bool {
-	if source.ID == "f-financial" || source.ID == "f-business" || source.ID == "m-price" || source.ID == "m-sector" || source.ID == "m-quote" {
+	if source.ID == "f-financial" || source.ID == "f-business" || source.ID == "f-valuation" || source.ID == "m-price" || source.ID == "m-sector" || source.ID == "m-quote" {
 		return true
 	}
 	return source.Kind == "disclosure" || source.Kind == "company_profile"
@@ -591,7 +591,7 @@ func limitResearchAnchors(anchors []PriceAnchor, limit int) []PriceAnchor {
 
 func scoreResearchEvidence(source ResearchSource, text string, queries []string) int {
 	score := map[string]int{"disclosure": 100, "company_profile": 96, "calculation": 90, "announcement": 82, "opinion": 48, "news": 38, "methodology": 10}[source.Kind]
-	if source.ID == "f-financial" || source.ID == "f-business" {
+	if source.ID == "f-financial" || source.ID == "f-business" || source.ID == "f-valuation" {
 		score += 25
 	}
 	if !source.PublishedAt.IsZero() {

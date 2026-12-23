@@ -1,0 +1,108 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"easy-stock/backend/internal/foundation"
+)
+
+type stubAnnouncementPrefetchProvider struct {
+	fakeMarketOverviewProvider
+	bodies map[string]string
+	calls  []string
+}
+
+func (p *stubAnnouncementPrefetchProvider) MarketAnnouncementContent(_ context.Context, id string) (string, error) {
+	p.calls = append(p.calls, id)
+	if body, ok := p.bodies[id]; ok {
+		return body, nil
+	}
+	return "", errors.New("not found")
+}
+
+type stubPortfolioValuationProvider struct {
+	rows []foundation.StockValuation
+	err  error
+}
+
+func (p *stubPortfolioValuationProvider) StockValuations(_ context.Context, _ []string) ([]foundation.StockValuation, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	return p.rows, nil
+}
+
+func TestPrefetchStockResearchAnnouncementsSelectsTopHighValueAndSkipsAdmin(t *testing.T) {
+	now := time.Now().UTC()
+	provider := &stubAnnouncementPrefetchProvider{
+		bodies: map[string]string{
+			"AN-Q3":       "2026年第三季度报告正文：营业收入同比+2.57%，归母净利润同比+4.02%。",
+			"AN-DIV":      "2026年中期权益分派实施公告正文：每10股派发现金红利0.8元。",
+			"AN-IR":       "投资者关系活动记录表正文：客流稳步提升，资本开支受控。",
+			"AN-LOAN":     "向控股子公司提供委托贷款进展公告正文：金额2亿元，利率3.1%。",
+			"AN-CONTRACT": "重大合同中标公告正文：合同金额5亿元。",
+			"AN-ADMIN":    "不应被抓取的行政公告正文。",
+		},
+	}
+	s := &Server{marketOverview: provider}
+	items := []foundation.MarketResearchItem{
+		{ID: "AN-ADMIN", Title: "京沪高铁:关于职工董事辞任暨补选的公告", PublishedAt: now.Add(-time.Hour)},
+		{ID: "AN-RULE", Title: "京沪高铁:内幕信息管理办法", PublishedAt: now.Add(-2 * time.Hour)},
+		{ID: "AN-Q3", Title: "京沪高铁:2026年第三季度报告", PublishedAt: now.Add(-10 * 24 * time.Hour)},
+		{ID: "AN-DIV", Title: "京沪高铁:2026年中期权益分派实施公告", PublishedAt: now.Add(-5 * 24 * time.Hour)},
+		{ID: "AN-IR", Title: "京沪高铁:投资者关系活动记录表", PublishedAt: now.Add(-3 * 24 * time.Hour)},
+		{ID: "AN-CONTRACT", Title: "京沪高铁:重大合同中标公告", PublishedAt: now.Add(-4 * 24 * time.Hour)},
+		{ID: "AN-LOAN", Title: "京沪高铁:关于向控股子公司提供委托贷款进展的公告", PublishedAt: now.Add(-6 * 24 * time.Hour)},
+		{ID: "AN-OLD", Title: "京沪高铁:2025年年度报告", PublishedAt: now.AddDate(0, -8, 0)},
+	}
+	fetched := s.prefetchStockResearchAnnouncements(context.Background(), "601816.SH", items)
+	if fetched != stockAnnouncementPrefetchLimit {
+		t.Fatalf("expected %d prefetched announcements, got %d", stockAnnouncementPrefetchLimit, fetched)
+	}
+	if items[0].Content != "" || items[1].Content != "" || items[7].Content != "" {
+		t.Fatalf("admin or stale announcements should not be prefetched: %+v %+v %+v", items[0], items[1], items[7])
+	}
+	for _, idx := range []int{2, 3, 4, 5} {
+		if !strings.Contains(items[idx].Content, "正文") {
+			t.Fatalf("high-value announcement %s missing prefetched body", items[idx].ID)
+		}
+	}
+	if items[6].Content != "" {
+		t.Fatalf("expected balanced Top-%d cap to skip 5th candidate, got %q", stockAnnouncementPrefetchLimit, items[6].Content)
+	}
+}
+
+func TestAttachStockValuationsWiresAShareAndSkipsETFAndHK(t *testing.T) {
+	pe, pb := 18.5, 1.32
+	now := time.Now().UTC()
+	stalePE := 99.0
+	s := &Server{
+		stockValuation: &stubPortfolioValuationProvider{
+			rows: []foundation.StockValuation{
+				{Symbol: "601816.SH", PETTM: &pe, PB: &pb, TradeTime: now, Meta: foundation.SourceMeta{Source: "fixture"}},
+			},
+		},
+	}
+	quotes := []foundation.Quote{
+		{Symbol: "601816.SH", Price: 5.37, TradeTime: now, Valuation: &foundation.StockValuation{Symbol: "601816.SH", PETTM: &stalePE}},
+		{Symbol: "510300.SH", Price: 4.10, TradeTime: now},
+		{Symbol: "00700.HK", Price: 410.0, TradeTime: now},
+	}
+	s.attachStockValuations(context.Background(), quotes)
+	if quotes[0].Valuation == nil || quotes[0].Valuation.PETTM == nil || *quotes[0].Valuation.PETTM != 18.5 {
+		t.Fatalf("expected fresh valuation on A-share quote, got %+v", quotes[0].Valuation)
+	}
+	if quotes[1].Valuation != nil || quotes[2].Valuation != nil {
+		t.Fatalf("ETF/HK should not carry A-share stock valuation: etf=%+v hk=%+v", quotes[1].Valuation, quotes[2].Valuation)
+	}
+	s.stockValuation = &stubPortfolioValuationProvider{err: fmt.Errorf("upstream timeout")}
+	s.attachStockValuations(context.Background(), quotes)
+	if quotes[0].Valuation != nil {
+		t.Fatalf("stale valuation should be cleared when valuation refresh fails: %+v", quotes[0].Valuation)
+	}
+}

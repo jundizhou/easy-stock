@@ -726,7 +726,7 @@ func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot Research
 		}
 		analysis.Conclusion = Conclusion{Headline: report.Headline, Summary: report.Thesis.Text, Action: action, MainRisk: strings.Join(report.Limitations, "；"), Source: "etf-research"}
 		analysis.Risks = claimTexts(report.Counter)
-		analysis.AI = AISynthesisStatus{Status: "ready", Model: report.Model, Message: "ETF研究完成，已校验来源引用与条件结构"}
+		analysis.AI = AISynthesisStatus{Status: "ready", Model: report.Model, Message: fmt.Sprintf("ETF研究完成 · 已核验 %d 份证据来源", len(report.Sources))}
 		return
 	}
 	analysis.Scorecard = snapshot.Baseline

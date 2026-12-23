@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"easy-stock/backend/internal/foundation"
 )
 
 func fixtureTradingLogic() *ResearchTradingLogic {
@@ -245,5 +247,68 @@ func TestMoveAttributionGateAndDisclosureSeparation(t *testing.T) {
 	}
 	if len(result.StandardDisclosures) < 3 {
 		t.Fatalf("expected standard disclosures preserved separately, got %+v", result.StandardDisclosures)
+	}
+}
+
+func TestSnapshotValuationSourceAndStandardAnchors(t *testing.T) {
+	pe, pb := 20.4, 1.38
+	now := time.Date(2026, 12, 22, 15, 30, 0, 0, foundation.AStockLocation)
+	lines := make([]foundation.KLine, 70)
+	for i := range lines {
+		price := 5.0 + float64(i%10)*0.05
+		lines[i] = foundation.KLine{
+			Symbol: "601816.SH",
+			Time:   now.AddDate(0, 0, -(70 - i)),
+			Open:   price,
+			High:   price + 0.12,
+			Low:    price - 0.10,
+			Close:  price,
+			Volume: 10000,
+			Amount: 50000,
+		}
+	}
+	input := Input{
+		Symbol: "601816.SH",
+		Quote: foundation.Quote{
+			Symbol:    "601816.SH",
+			Name:      "京沪高铁",
+			Price:     5.37,
+			TradeTime: now,
+			Valuation: &foundation.StockValuation{Symbol: "601816.SH", PETTM: &pe, PB: &pb, TradeTime: now, Meta: foundation.SourceMeta{Source: "tencent:stock-valuation"}},
+		},
+		KLines: lines,
+	}
+	analysis, err := Analyze(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := BuildResearchSnapshot(input, analysis, now)
+	foundVal := false
+	for _, src := range snapshot.Sources {
+		if src.ID == "f-valuation" && strings.Contains(src.Content, `"pe_ttm":20.4`) && strings.Contains(src.Content, `"pb":1.38`) {
+			foundVal = true
+		}
+	}
+	if !foundVal {
+		t.Fatalf("expected f-valuation source in snapshot, got %+v", snapshot.Sources)
+	}
+	pack := buildResearchEvidencePack(snapshot, ResearchRequest{AnalysisLevel: ResearchLevelStandard}, researchPromptSynthesis, nil)
+	hasValCard := false
+	for _, card := range pack.Evidence {
+		if card.ID == "f-valuation" {
+			hasValCard = true
+		}
+	}
+	if !hasValCard {
+		t.Fatal("standard evidence pack dropped f-valuation")
+	}
+	anchorIDs := map[string]bool{}
+	for _, a := range pack.Anchors {
+		anchorIDs[a.ID] = true
+	}
+	for _, want := range []string{"last_close", "ma20", "ma60", "range_high", "range_low"} {
+		if !anchorIDs[want] {
+			t.Fatalf("standard anchors missing %s: %+v", want, pack.Anchors)
+		}
 	}
 }
