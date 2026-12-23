@@ -311,4 +311,19 @@ func TestSnapshotValuationSourceAndStandardAnchors(t *testing.T) {
 			t.Fatalf("standard anchors missing %s: %+v", want, pack.Anchors)
 		}
 	}
+	// Prefetched high-value announcements with real body text must survive into
+	// the standard evidence pack ahead of title-only notices.
+	divNotice := NewResearchSource("announcement", "京沪高铁:2026年中期权益分派实施公告", "本次利润分配每股派发现金红利0.0789元（含税），除权（息）日2026/12/3。", "eastmoney:announcement", "https://data.eastmoney.com/notices/detail/601816/AN1.html", now.AddDate(0, 0, -20), now)
+	titleNotice := NewResearchSource("announcement", "京沪高铁:内幕信息管理办法", "京沪高铁:内幕信息管理办法", "eastmoney:announcement", "https://data.eastmoney.com/notices/detail/601816/AN2.html", now.AddDate(0, 0, -1), now)
+	AppendResearchSources(&snapshot, []ResearchSource{titleNotice, divNotice})
+	packWithNotices := buildResearchEvidencePack(snapshot, ResearchRequest{AnalysisLevel: ResearchLevelStandard}, researchPromptSynthesis, nil)
+	foundDiv := false
+	for _, card := range packWithNotices.Evidence {
+		if card.ID == divNotice.ID && strings.Contains(card.Text, "0.0789元") {
+			foundDiv = true
+		}
+	}
+	if !foundDiv {
+		t.Fatalf("standard evidence pack dropped prefetched dividend notice body: %+v", packWithNotices.Evidence)
+	}
 }

@@ -325,6 +325,16 @@ func buildResearchCoreEvidencePack(snapshot ResearchSnapshot, request ResearchRe
 			newsCount++
 		}
 	}
+	sourceByID := make(map[string]ResearchSource, len(snapshot.Sources))
+	for _, source := range snapshot.Sources {
+		sourceByID[source.ID] = source
+	}
+	bodyNoticeCount := 0
+	for _, card := range full.Evidence {
+		if card.Kind == "announcement" && ResearchSourceHasBody(sourceByID[card.ID]) && bodyNoticeCount < 2 && add(card) {
+			bodyNoticeCount++
+		}
+	}
 	for _, card := range researchPriorityCards(full.Evidence, outline, snapshot) {
 		add(card)
 	}
@@ -544,6 +554,15 @@ func selectResearchEvidence(candidates []researchEvidenceCandidate, maxCards, ma
 			businessCount++
 		}
 	}
+	// Reserve coverage for prefetched announcements that actually carry body
+	// text (dividends, earnings, contracts, loans) before title-only notices or
+	// secondary news exhaust the byte budget.
+	bodyNoticeCount := 0
+	for _, candidate := range candidates {
+		if candidate.source.Kind == "announcement" && ResearchSourceHasBody(candidate.source) && bodyNoticeCount < 2 && add(candidate) {
+			bodyNoticeCount++
+		}
+	}
 	news := []researchEvidenceCandidate{}
 	for _, candidate := range candidates {
 		if strings.HasPrefix(candidate.source.Provider, "eastmoney:stock-news-search:") {
@@ -596,6 +615,16 @@ func scoreResearchEvidence(source ResearchSource, text string, queries []string)
 	}
 	if !source.PublishedAt.IsZero() {
 		score += 6
+	}
+	if source.Kind == "announcement" {
+		if ResearchSourceHasBody(source) {
+			score += 24
+			if containsAnyFold(source.Title, "权益分派", "利润分配", "分红", "回购", "业绩预告", "业绩快报", "季度报告", "年度报告", "重大合同", "委托贷款", "增持", "减持") {
+				score += 20
+			}
+		} else {
+			score -= 20
+		}
 	}
 	if isResearchBusinessDisclosure(source) {
 		score += 40

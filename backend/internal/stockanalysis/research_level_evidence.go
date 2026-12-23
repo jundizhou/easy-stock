@@ -55,6 +55,26 @@ func researchSourceForLevel(source ResearchSource, snapshot ResearchSnapshot, po
 					value["history_note"] = "最新期见data；history为预算内最近可比累计披露，不代表全部历史"
 				}
 			}
+			// In standard/quick views, omit redundant duplicate supplemental rows
+			// when cross_checks already confirms zero conflicts across all matched
+			// periods, freeing budget for prefetched announcement bodies and news.
+			if policy.DailyBars <= 100 {
+				if checks, ok := value["cross_checks"].([]any); ok && len(checks) > 0 && !financialCrossChecksHaveConflict(checks) {
+					delete(value, "supplemental_history")
+					for _, raw := range checks {
+						if row, ok := raw.(map[string]any); ok {
+							delete(row, "tolerance")
+						}
+					}
+					if policy.DailyBars == 100 && !foundation.IsHongKongSymbol(snapshot.Symbol) {
+						value["definitions"] = map[string]string{
+							"period":                        "各期均为年初至期末累计值；同年相邻差值为单季值",
+							"operating_cash_flow_per_share": "每股经营现金流，非总额",
+							"supplement":                    "东财与新浪交叉核对一致，详见cross_checks",
+						}
+					}
+				}
+			}
 			encoded, _ := json.Marshal(value)
 			source.Content = string(encoded)
 		}
@@ -149,4 +169,17 @@ func researchQuoteSessionContext(source ResearchSource, snapshot ResearchSnapsho
 	encoded, _ := json.Marshal(value)
 	source.Content = string(encoded)
 	return source
+}
+
+func financialCrossChecksHaveConflict(checks []any) bool {
+	for _, raw := range checks {
+		row, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if fields, ok := row["conflicting_fields"].([]any); ok && len(fields) > 0 {
+			return true
+		}
+	}
+	return false
 }

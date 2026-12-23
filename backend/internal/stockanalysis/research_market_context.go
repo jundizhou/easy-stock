@@ -625,6 +625,12 @@ func compactResearchMarketSource(source ResearchSource, policy researchLevelPoli
 				// aggregates. Extra horizons must not crowd out company facts.
 				limitResearchMarketWindows(value)
 				encoded, _ = json.Marshal(value)
+				if len(encoded) > limit {
+					value["scope"] = "目录取样非板块指数；收益为百分比，超额为百分点。"
+					value["caution"] = "概念归属与量价同步不证明因果或资金净流入；沿用节点不确认当期走势。"
+					delete(value, "return_definition")
+					encoded, _ = json.Marshal(value)
+				}
 			}
 			source.Content = string(encoded)
 			return source
