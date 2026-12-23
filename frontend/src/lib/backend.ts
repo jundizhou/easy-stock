@@ -1309,6 +1309,7 @@ export type PortfolioAIReport = {
 	scenarios: Array<{ name: string; condition: string; portfolio_action: string; action_ids?: string[] }>;
 	next_checklist: string[];
 	data_limitations: string[];
+	standard_disclosures?: string[];
 	confidence: number;
 	source: string;
 };

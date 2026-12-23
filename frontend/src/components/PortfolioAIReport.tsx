@@ -72,7 +72,8 @@ export function PortfolioAIReportView({ report, onNew, onOpenStockAnalysis, onRe
    <p>固定止损预算与综合评分分别评估，缺少固定止损价不代表零风险。</p>
    <div className="portfolio-facts-table"><table><thead><tr><th>指标</th><th>数值</th><th>口径与限制</th></tr></thead><tbody>{visibleFacts.map(([key, f]) => <tr key={key}><td>{factLabel(key, names, containsETF)}</td><td>{f.available ? displayFact(f.value) : '未知'}</td><td>{f.method}{f.as_of && <small>证据时点 {portfolioDate(f.as_of)}</small>}{f.limitation && <small>{f.limitation}</small>}</td></tr>)}</tbody></table></div>
    {unverifiedConditionCount > 0 && <p className="portfolio-evidence-limitation">另有 {unverifiedConditionCount} 条个股研究观察/失效条件尚未在盘中自动核验，详见上方各持仓卡片。</p>}
-   <ReportList report={report} field="data_limitations" items={ai.data_limitations || []} empty="没有额外列出的研究限制" />
+   <ReportList report={report} field="data_limitations" items={ai.data_limitations || []} empty="本次分析未发现实质性数据缺口" />
+   {!!ai.standard_disclosures?.length && <details><summary>常规口径与方法说明（{ai.standard_disclosures.length}）</summary><ReportList report={report} field="standard_disclosures" items={ai.standard_disclosures} empty="" /></details>}
    <small>生成 {portfolioDate(report.generated_at)} · 评分版本 {report.algorithm_version} {report.model && `· 模型 ${report.model}`}</small>
   </details>
   <footer className="stock-research-footer">评分是当前证据下的研究评价，不表示胜率或预期收益。仅用于研究与复盘。</footer>

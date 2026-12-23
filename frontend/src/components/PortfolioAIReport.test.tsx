@@ -102,4 +102,18 @@ describe('portfolio AI report', () => {
   expect(text).not.toContain('研究条件 c3');
   expect(text).toContain('另有 2 条个股研究观察/失效条件尚未在盘中自动核验');
  });
+ it('renders standard disclosures in a collapsed section separate from material data limitations', () => {
+  const withDisclosures = {
+   ...report,
+   conclusion: {
+    ...report.conclusion,
+    data_limitations: ['单票成本未填写，无法估算盈亏缓冲'],
+    standard_disclosures: ['历史相关性不保证未来联动', '价格和事件同时出现不证明因果'],
+   },
+  } as unknown as PortfolioInspectionReport;
+  const text = markup(withDisclosures);
+  expect(text).toContain('单票成本未填写，无法估算盈亏缓冲');
+  expect(text).toContain('常规口径与方法说明（2）');
+  expect(text).toContain('历史相关性不保证未来联动');
+ });
 });
