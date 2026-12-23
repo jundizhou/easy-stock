@@ -49,3 +49,41 @@ export function portfolioScoreImprovement(original: PortfolioInspectionReport, t
  const before = verifiedOptimizationScore(original.conclusion), after = verifiedOptimizationScore(target.conclusion);
  return before === undefined || after === undefined ? undefined : after - before;
 }
+
+// Blind review uses A/B aliases during LLM inference to prevent confirmation
+// bias. Translate standalone A/B references into user-readable portfolio labels
+// at display time without mutating stored data or corrupting stock terms like
+// A股, B股, A+H, A/B, ATR, AI, PB, B端, ToB, or A类.
+export function formatOptimizationBlindLabels(text?: string, assessmentOrder?: string): string {
+ if (!text) return '';
+ if (assessmentOrder !== 'target_first' && assessmentOrder !== 'original_first') return text;
+ const labelA = assessmentOrder === 'target_first' ? '建议组合' : '原组合';
+ const labelB = assessmentOrder === 'target_first' ? '原组合' : '建议组合';
+ const mapped = text.replace(/(组合|配置|方案)\s*([AB])(?!\s*股|[A-Za-z0-9_.+\-/类级端轮版型])/g, (_, _prefix: string, letter: string) => (letter === 'A' ? labelA : labelB));
+ return mapped.replace(/(?<![A-Za-z0-9_.+\-/])([AB])(?!\s*股|[A-Za-z0-9_.+\-/类级端轮版型])/g, (_, letter: string) => (letter === 'A' ? labelA : labelB));
+}
+
+const diagnosticLimitationMarkers = [
+ '已启用局部纠错',
+ '纯代码筛选',
+ '完整权重补丁',
+ '模型股票列表提前闭合',
+ '模型股票行引用结尾',
+ '模型修复沿用已声明列格式',
+ '恢复时校验规则',
+];
+
+export function partitionOptimizationLimitations(limitations?: string[]): { investment: string[]; diagnostics: string[] } {
+ const investment: string[] = [];
+ const diagnostics: string[] = [];
+ for (const item of limitations || []) {
+  const trimmed = item.trim();
+  if (!trimmed) continue;
+  if (diagnosticLimitationMarkers.some((marker) => trimmed.includes(marker))) {
+   diagnostics.push(trimmed);
+  } else {
+   investment.push(trimmed);
+  }
+ }
+ return { investment, diagnostics };
+}

@@ -404,12 +404,12 @@ func TestReviewCheckpointNeitherVetoAndDistinctPatchErrors(t *testing.T) {
 }
 
 func TestOversizedRepairPromptCompactsAndUnrecoverablePromptAllowsRestart(t *testing.T) {
-	t.Run("oversized failed field compacts below 64 KiB and completes repair", func(t *testing.T) {
+	t.Run("oversized failed field compacts below prompt limit and completes repair", func(t *testing.T) {
 		j, good := fixtureJob(), fixtureProposal()
 		j.ID, j.Version, j.Status, j.Stage = "oversize-compacted", Version, "running", "proposing"
 		j.LatestTradeDate, j.SnapshotAt = LatestSession(time.Now()), time.Now().UTC()
 		bad := cloneProposal(good)
-		bad.Alternatives[0].Allocations[0].Investment.Business = strings.Repeat("超", 21500)
+		bad.Alternatives[0].Allocations[0].Investment.Business = strings.Repeat("超", MaxModelPromptBytes/3+500)
 		out := programProposalJSON(t, bad)
 		if len(out) <= MaxModelPromptBytes {
 			t.Fatalf("fixture must exceed %d bytes, got %d", MaxModelPromptBytes, len(out))

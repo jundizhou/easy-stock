@@ -12,13 +12,13 @@ import (
 )
 
 const ModelPromptVersion = "portfolio-optimization-prompts-v38"
-const MaxModelPromptBytes = 64 * 1024
+const MaxModelPromptBytes = 80 * 1024
 
 // Stage sizes below are compression targets, not model context limits. Rich
 // evidence must not fail solely because a portfolio has ten rather than eleven
 // stocks. After exhausting compact representations, allow a bounded dossier
 // with 16 KiB still reserved for a repair's schema and failed response.
-const MaxEvidenceModelPromptBytes = 48 * 1024
+const MaxEvidenceModelPromptBytes = 64 * 1024
 
 // Proposal responses contain all stock judgments. Reviews contain two concise
 // scores, so each stage reserves room appropriate to its expected response.
@@ -140,11 +140,14 @@ func stockDossier(r pi.HoldingResult, detail int) map[string]any {
 	}
 
 	limits := []string{}
-	for i, v := range rr.Limitations {
-		if i == 2 {
-			break
+	for _, v := range rr.Limitations {
+		if stockanalysis.IsStandardResearchDisclosure(v) {
+			continue
 		}
 		limits = append(limits, shortText(v, detail))
+		if len(limits) == 2 {
+			break
+		}
 	}
 	d["limitations"] = limits
 	// A legacy summary may say the notice was unavailable although the frozen
