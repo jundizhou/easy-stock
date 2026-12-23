@@ -86,3 +86,37 @@ func TestOversizedProposalResumeCompletesReviewAndPersistsPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestStockDossierFiltersStandardResearchDisclosures(t *testing.T) {
+	j := richCapacityBaseJob()
+	r := j.Results[0]
+	r.Analysis.ResearchReport.Limitations = []string{
+		"有限检索结果；未检索到不能推断不存在风险",
+		"价格和事件同时出现不证明因果",
+		"缺少最新季报前五大客户明细",
+		"没有次日竞价、开盘或逐笔资金数据",
+		"新产品毛利率尚未单独披露",
+	}
+	d := stockDossier(r, 90)
+	limits, ok := d["limitations"].([]string)
+	if !ok {
+		t.Fatalf("expected []string limitations, got %T", d["limitations"])
+	}
+	if len(limits) != 2 || limits[0] != "缺少最新季报前五大客户明细" || limits[1] != "新产品毛利率尚未单独披露" {
+		t.Fatalf("expected standard disclosures filtered while preserving 2 material limitations, got %v", limits)
+	}
+}
+
+func TestBoundedModelPromptAcceptsRichPortfolioWithin64KiB(t *testing.T) {
+	// Reproduces real 49,559-byte rich portfolio dossiers that previously failed the 48 KiB cap.
+	rich := strings.Repeat("x", 50*1024)
+	got, err := boundedModelPromptWithLimit(MaxLargeInitialModelPromptBytes, func(int) (string, error) {
+		return rich, nil
+	})
+	if err != nil || len(got) != len(rich) {
+		t.Fatalf("expected 50 KiB evidence prompt to fit within 64 KiB cap, got len=%d err=%v", len(got), err)
+	}
+	if MaxModelPromptBytes-MaxEvidenceModelPromptBytes < 16*1024 {
+		t.Fatalf("expected at least 16 KiB repair headroom, got %d", MaxModelPromptBytes-MaxEvidenceModelPromptBytes)
+	}
+}

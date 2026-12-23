@@ -817,7 +817,9 @@ func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot Research
 	analysis.GeneratedAt = report.GeneratedAt
 }
 
-func isStandardResearchDisclosure(text string) bool {
+// IsStandardResearchDisclosure reports whether a limitation line is an
+// always-true research methodology disclosure rather than a run-specific gap.
+func IsStandardResearchDisclosure(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return false
@@ -841,7 +843,7 @@ func partitionResearchLimitations(items []string) ([]string, []string) {
 		if trimmed == "" {
 			continue
 		}
-		if isStandardResearchDisclosure(trimmed) {
+		if IsStandardResearchDisclosure(trimmed) {
 			disclosures = append(disclosures, trimmed)
 		} else {
 			material = append(material, trimmed)

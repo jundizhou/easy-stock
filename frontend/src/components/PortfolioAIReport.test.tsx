@@ -86,4 +86,34 @@ describe('portfolio AI report', () => {
   expect(text).toContain('PB 6.85');
   expect(text).toContain('市净率 PB');
  });
+ it('hides unverified condition facts from the facts table while keeping verified condition checks', () => {
+  const withConditions = {
+   ...report,
+   facts: {
+    ...report.facts,
+    '600519.SH.condition.c1': { available: true, value: { quote_meets_threshold: true }, method: '收盘价不低于1500' },
+    '600519.SH.condition.c2': { available: false, value: null, method: '量比放大', limitation: '语义或成交量条件未核验' },
+    '600519.SH.condition.c3': { available: false, value: null, method: '公告落地', limitation: '语义或成交量条件未核验' },
+   },
+  } as unknown as PortfolioInspectionReport;
+  const text = markup(withConditions);
+  expect(text).toContain('界面测试股票 · 研究条件 c1');
+  expect(text).not.toContain('研究条件 c2');
+  expect(text).not.toContain('研究条件 c3');
+  expect(text).toContain('另有 2 条个股研究观察/失效条件尚未在盘中自动核验');
+ });
+ it('renders standard disclosures in a collapsed section separate from material data limitations', () => {
+  const withDisclosures = {
+   ...report,
+   conclusion: {
+    ...report.conclusion,
+    data_limitations: ['单票成本未填写，无法估算盈亏缓冲'],
+    standard_disclosures: ['历史相关性不保证未来联动', '价格和事件同时出现不证明因果'],
+   },
+  } as unknown as PortfolioInspectionReport;
+  const text = markup(withDisclosures);
+  expect(text).toContain('单票成本未填写，无法估算盈亏缓冲');
+  expect(text).toContain('常规口径与方法说明（2）');
+  expect(text).toContain('历史相关性不保证未来联动');
+ });
 });

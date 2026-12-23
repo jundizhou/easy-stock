@@ -159,6 +159,7 @@ type AIReport struct {
 	Scenarios            []Scenario                   `json:"scenarios"`
 	NextChecklist        []string                     `json:"next_checklist"`
 	DataLimitations      []string                     `json:"data_limitations"`
+	StandardDisclosures  []string                     `json:"standard_disclosures,omitempty"`
 	ExplanationDetails   map[string]ExplanationDetail `json:"explanation_details,omitempty"`
 	Confidence           float64                      `json:"confidence"`
 	Source               string                       `json:"source"`

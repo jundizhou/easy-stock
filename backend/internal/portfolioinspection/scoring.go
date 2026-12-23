@@ -687,7 +687,9 @@ func validateScoringCandidate(report *AIReport, request Request, results []Holdi
 			report.DataLimitations = append(report.DataLimitations, r.Holding.Symbol+"行情未确认实时，见原研究及行情时点")
 		}
 	}
+	partitionReportDisclosures(report)
 	report.DataLimitations = limitStrings(report.DataLimitations, 10)
+	report.StandardDisclosures = limitStrings(report.StandardDisclosures, 12)
 	sort.SliceStable(report.Holdings, func(i, j int) bool { return weights[report.Holdings[i].Symbol] > weights[report.Holdings[j].Symbol] })
 	return nil
 }

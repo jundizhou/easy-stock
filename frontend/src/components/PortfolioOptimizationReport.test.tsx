@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { PortfolioInspectionReport, PortfolioOptimizationJob, PortfolioOptimizationPlan } from '../lib/backend';
-import { portfolioScoringVersion } from '../lib/portfolio-optimization';
+import { formatOptimizationBlindLabels, partitionOptimizationLimitations, portfolioScoringVersion } from '../lib/portfolio-optimization';
 import { PortfolioAIReportView } from './PortfolioAIReport';
 import { OptimizationPlan, OptimizationPrimaryResult } from './PortfolioOptimizationReport';
 
@@ -112,5 +112,58 @@ describe('backend optimization applicability', () => {
   const unchangedJob = { ...job, status: 'succeeded', outcome: 'unchanged', selected_plan: undefined } as unknown as PortfolioOptimizationJob;
   const unchangedHtml = renderToStaticMarkup(<OptimizationPrimaryResult job={unchangedJob} applyBusy={false} onApply={() => {}} onOpenStockAnalysis={() => {}}/>);
   expect(unchangedHtml).toContain('评估完成 · 未调整');
+ });
+});
+
+describe('portfolio optimization readability helpers', () => {
+ it('translates blind review A/B aliases without corrupting stock domain terms', () => {
+  expect(formatOptimizationBlindLabels('A分散更优且无经营反证，相比B降低集中风险', 'target_first'))
+   .toBe('建议组合分散更优且无经营反证，相比原组合降低集中风险');
+  expect(formatOptimizationBlindLabels('方案A牺牲部分弹性，组合B保留原结构', 'original_first'))
+   .toBe('原组合牺牲部分弹性，建议组合保留原结构');
+  expect(formatOptimizationBlindLabels('A在A股消费板块的B端业务与A+H、ATR、PB、AI、B2B及A类份额均优于B', 'target_first'))
+   .toBe('建议组合在A股消费板块的B端业务与A+H、ATR、PB、AI、B2B及A类份额均优于原组合');
+  expect(formatOptimizationBlindLabels('A/B盲评结论保留，A 股估值合理', 'target_first'))
+   .toBe('A/B盲评结论保留，A 股估值合理');
+  expect(formatOptimizationBlindLabels('A分散更优', undefined)).toBe('A分散更优');
+ });
+
+ it('renders translated blind review copy in OptimizationPlan without mutating input data', () => {
+  const data = fixture();
+  data.plan.assessment_order = 'target_first';
+  data.plan.assessment = {
+   accepted: true,
+   preferred_configuration: 'a',
+   reason: 'A分散更优，A股核心标的权重高于B',
+   original_issue: 'B集中度偏高',
+   tradeoffs: ['A牺牲部分短期弹性'],
+   residual_risks: ['A的ATR波动仍需跟踪'],
+   evidence_refs: [],
+  };
+  const before = JSON.stringify(data);
+  const html = render(data);
+  expect(html).toContain('建议组合分散更优，A股核心标的权重高于原组合');
+  expect(html).toContain('原组合集中度偏高');
+  expect(html).toContain('建议组合牺牲部分短期弹性');
+  expect(html).toContain('建议组合的ATR波动仍需跟踪');
+  expect(html).toContain('独立盲评已映射为「原组合」与「建议组合」（本轮盲评顺序：建议组合在先）');
+  expect(JSON.stringify(data)).toBe(before);
+ });
+
+ it('separates engineering telemetry lines from investment limitations', () => {
+  const result = partitionOptimizationLimitations([
+   '建议仅为目标比例，不生成实际成交股数',
+   '已启用局部纠错：每个操作最多4次，同一错误连续3次停止；成功条目独立保存',
+   '纯代码筛选：最多检查80只股票',
+   '600519.SH候选研究失败，已排除',
+  ]);
+  expect(result.investment).toEqual([
+   '建议仅为目标比例，不生成实际成交股数',
+   '600519.SH候选研究失败，已排除',
+  ]);
+  expect(result.diagnostics).toEqual([
+   '已启用局部纠错：每个操作最多4次，同一错误连续3次停止；成功条目独立保存',
+   '纯代码筛选：最多检查80只股票',
+  ]);
  });
 });

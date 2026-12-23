@@ -161,16 +161,22 @@ func buildCompactScoringInput(request Request, results []HoldingResult, metrics 
 	sort.Strings(keys)
 	for _, key := range keys {
 		// A symmetric correlation is one fact with two valid selector aliases.
+		// Only skip the larger alias when the reverse pair also exists in facts.
 		if strings.HasPrefix(key, "correlation.") {
 			p := strings.Split(key, ".")
 			if len(p) == 5 {
 				reverse := "correlation." + p[3] + "." + p[4] + "." + p[1] + "." + p[2]
-				if key > reverse {
+				if _, hasReverse := facts[reverse]; hasReverse && key > reverse {
 					continue
 				}
 			}
 		}
 		f := facts[key]
+		// Conditions already appear on each holding card; unverified condition
+		// facts cannot be cited and only bloat the prompt on larger portfolios.
+		if !f.Available && strings.Contains(key, ".condition.") {
+			continue
+		}
 		cf := compactFact{Value: f.Value, Available: f.Available, Method: intern(f.Method), Limitation: intern(f.Limitation)}
 		if !f.AsOf.IsZero() {
 			t := f.AsOf

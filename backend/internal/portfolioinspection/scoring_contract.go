@@ -98,11 +98,11 @@ func scoringActionsFor(r HoldingResult) []ScoringAction {
 	}
 	confirmation := strings.Join(confirmations, "；")
 	if confirmation == "" {
-		confirmation = "原研究尚无已核验的交易确认条件，继续核验持有依据"
+		confirmation = "暂无新增触发条件，继续跟踪基本面与趋势验证"
 	}
 	invalidation := strings.Join(invalidations, "；")
 	if invalidation == "" {
-		invalidation = "原研究未提供明确失效条件，出现新反证时重新评估，不另造退出价格"
+		invalidation = "出现核心逻辑证伪或新反证时重新评估"
 	}
 	actions := []ScoringAction{}
 	add := func(kind, text string, conditionIDs, anchorIDs []string) {
@@ -113,9 +113,9 @@ func scoringActionsFor(r HoldingResult) []ScoringAction {
 		a.ID = scoringID("act-", a)
 		actions = append(actions, a)
 	}
-	add("observe", "保持观察，核验原研究的确认与失效条件，当前不据此执行买卖", nil, nil)
-	add("hold", "已有持仓继续观察；跟踪原研究失效条件，此项不提供新增或减仓执行许可", nil, nil)
-	add("reassess", "优先复核持有依据及原研究反证；完成核验前不据此执行买卖", nil, nil)
+	add("observe", "保持观察，持续跟踪原研究确认与失效条件", nil, nil)
+	add("hold", "继续持有观察，跟踪核心逻辑与原研究失效条件", nil, nil)
+	add("reassess", "优先复核持有逻辑与主要反证，待核验后决定是否调整", nil, nil)
 	plan := rr.Decision.PricePlan
 	if rr.Decision.Status != "conditional" || plan == nil || len(rr.Decision.Blockers) > 0 || isETF(r.Analysis) && len(r.Analysis.ETF.PlanningBlockers()) > 0 {
 		return actions
@@ -141,13 +141,14 @@ func scoringActionsFor(r HoldingResult) []ScoringAction {
 		if !isExit {
 			continue
 		}
-		guard := "实际交易前须核验实时执行条件"
+		trigger := fmt.Sprintf("满足条件 %s（%s；收盘≤%.4f，窗口 %s）后考虑", condition.ID, condition.Text, anchor.Price, condition.Window)
+		suffix := "（待核验条件计划"
 		if len(prerequisites) > 0 {
-			guard += "（" + strings.Join(prerequisites, "；") + "）"
+			suffix += "；前置核验：" + strings.Join(prerequisites, "；")
 		}
-		trigger := fmt.Sprintf("；全部前提核验通过且原研究条件 %s（%s；收盘不高于 %.4f，观察窗口 %s）成立后，才可考虑", condition.ID, condition.Text, anchor.Price, condition.Window)
-		add("conditional_reduce", guard+trigger+"减仓；当前仍为待核验条件计划", []string{condition.ID}, []string{condition.AnchorID})
-		add("conditional_exit", guard+trigger+"离场；当前仍为待核验条件计划", []string{condition.ID}, []string{condition.AnchorID})
+		suffix += "）"
+		add("conditional_reduce", trigger+"减仓"+suffix, []string{condition.ID}, []string{condition.AnchorID})
+		add("conditional_exit", trigger+"离场"+suffix, []string{condition.ID}, []string{condition.AnchorID})
 	}
 	return actions
 }
