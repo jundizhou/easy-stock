@@ -316,3 +316,72 @@ func TestETFDirectionMoneyUsesIncomeInsteadOfPriceTrend(t *testing.T) {
 		t.Fatal("quiet news should be rejected when news search failed")
 	}
 }
+
+func TestETFResearchAllowsConditionalPlanWhenOnlyExecutionPrerequisitesRemain(t *testing.T) {
+	a, s, core, trade := etfResearchFixture(t)
+	bars := make([]foundation.KLine, 25)
+	dailyBars := make([]AIDailyBar, 25)
+	base := s.CutoffAt.In(time.FixedZone("CST", 8*3600)).AddDate(0, 0, -25)
+	for i := range bars {
+		price := 1.200 + float64(i)*0.002
+		day := time.Date(base.Year(), base.Month(), base.Day()+i, 15, 0, 0, 0, base.Location())
+		bars[i] = foundation.KLine{Time: day, Open: price, High: price + 0.01, Low: price - 0.01, Close: price, Volume: 100000, Amount: 120000}
+		dailyBars[i] = AIDailyBar{Date: day.Format("2006-01-02"), Open: price, High: price + 0.01, Low: price - 0.01, Close: price, Volume: 100000}
+	}
+	data := etfanalysis.Build(a.ETF.Profile, foundation.ETFNetValues{}, bars, s.CutoffAt)
+	data.Enrich(nil, nil, foundation.ETFExecution{}, s.CutoffAt)
+	if len(data.PlanningBlockers()) != 0 || len(data.ExecutionBlockers) == 0 {
+		t.Fatalf("expected non-empty execution blockers and empty planning blockers: planning=%v exec=%v", data.PlanningBlockers(), data.ExecutionBlockers)
+	}
+	a.ETF, s.ETF = &data, &data
+	s.Limitations = data.Limitations
+	s.Quote.Price = 1.250
+	s.DailyBars = dailyBars
+	s.Anchors = []PriceAnchor{
+		{ID: "etf-entry", Price: 1.248, Label: "最新收盘参考", SourceID: "m-price"},
+		{ID: "etf-stop", Price: 1.200, Label: "区间低点失效位", SourceID: "m-price"},
+	}
+	core.EvidenceLevel = "sufficient"
+	core.Support = []ResearchClaim{{Text: "档案已确认跟踪标的与完整25日量价锚点", Kind: "fact", SourceIDs: []string{"e-profile", "m-price"}}}
+	core.ETFJudgments.Underlying.EvidenceLevel = "sufficient"
+	core.ETFJudgments.Product.EvidenceLevel = "sufficient"
+	trade.Conditions = []ResearchCondition{
+		{ID: "c1", Text: "收盘跌破失效位", Metric: "close", Operator: "lte", Window: "next_close", AnchorID: "etf-stop", SourceIDs: []string{"m-price"}},
+	}
+	trade.InvalidationIDs = []string{"c1"}
+	trade.Decision = ResearchDecision{
+		Status:           "conditional",
+		Mode:             "non_short",
+		Horizon:          "swing",
+		NewPosition:      "仅在核实实时折溢价与盘口后，围绕收盘锚点分批观察",
+		ExistingPosition: "持有观察，有效跌破1.200失效位重新评估",
+		Reason:           "具备25日完整量价锚点，但执行前仍须核验交易规则与实时IOPV",
+		PricePlan:        &AnchoredPricePlan{EntryAnchor: "etf-entry", StopAnchor: "etf-stop", Reason: "依托25日区间高低点", SourceIDs: []string{"m-price"}},
+	}
+	p := &researchTestPrompter{respond: func(_ int, prompt string) (string, error) {
+		if strings.Contains(prompt, "基于已形成判断") {
+			if !strings.Contains(prompt, `"planning_blockers":[]`) {
+				t.Fatalf("expected empty planning_blockers in trade prompt")
+			}
+			return etfJSON(trade), nil
+		}
+		return etfJSON(core), nil
+	}}
+	req := ResearchRequest{Symbol: a.Symbol, InstrumentType: "etf", Purpose: "observe", Horizon: "swing", AnalysisLevel: ResearchLevelStandard}
+	if err := RunETFResearch(context.Background(), p, &s, &a, req, "fixture", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	r := a.ResearchReport
+	if r == nil || r.Decision.Status != "conditional" || r.Decision.PricePlan == nil {
+		t.Fatalf("expected conditional ETF price plan preserved when only execution prerequisites exist, got %+v", r)
+	}
+	if r.ETFJudgments.Entry.Status != "conditional" {
+		t.Fatalf("expected entry judgment status preserved as conditional, got %q", r.ETFJudgments.Entry.Status)
+	}
+	if len(r.Decision.ExecutionPrerequisites) == 0 {
+		t.Fatalf("expected execution blockers moved into decision.execution_prerequisites")
+	}
+	if len(r.Decision.Blockers) != 0 {
+		t.Fatalf("expected no planning blockers, got %v", r.Decision.Blockers)
+	}
+}

@@ -40,7 +40,7 @@ const etfTradeSchema = `{"conditions":[{"id":"c1","text":"条件说明","metric"
 
 func etfPrompt(snapshot ResearchSnapshot, request ResearchRequest, instructions string, extra any) string {
 	sources := etfPromptSources(snapshot, request.AnalysisLevel)
-	payload, _ := json.Marshal(map[string]any{"request": request, "symbol": snapshot.Symbol, "name": snapshot.Name, "cutoff_at": snapshot.CutoffAt, "sources": sources, "anchors": snapshot.Anchors, "limitations": snapshot.Limitations, "execution_blockers": snapshot.ETF.ExecutionBlockers, "asset_class": snapshot.ETF.Profile.AssetClass, "cross_border": snapshot.ETF.Profile.CrossBorder, "additional_context": extra})
+	payload, _ := json.Marshal(map[string]any{"request": request, "symbol": snapshot.Symbol, "name": snapshot.Name, "cutoff_at": snapshot.CutoffAt, "sources": sources, "anchors": snapshot.Anchors, "limitations": snapshot.Limitations, "planning_blockers": snapshot.ETF.PlanningBlockers(), "execution_blockers": snapshot.ETF.ExecutionBlockers, "asset_class": snapshot.ETF.Profile.AssetClass, "cross_border": snapshot.ETF.Profile.CrossBorder, "additional_context": extra})
 	return etfResearchRules + instructions + "\n[冻结证据，部分长来源为原文摘录]\n" + string(payload)
 }
 
@@ -279,7 +279,7 @@ func RunETFResearch(ctx context.Context, prompter agent.Prompter, snapshot *Rese
 	trade := ResearchTradeConditions{Conditions: []ResearchCondition{}, InvalidationIDs: []string{}, Scenarios: []ResearchScenario{}, Decision: ResearchDecision{Status: "no_plan", NewPosition: "快速研判不形成介入计划", ExistingPosition: "初步判断不足以作为调整已有仓位的依据", Reason: "快速研判尚未补证和核实执行条件"}}
 	if request.AnalysisLevel != ResearchLevelQuick {
 		progress("synthesizing", "AI正在整理ETF观察条件与失效情景")
-		tradePrompt := etfPrompt(*snapshot, request, "基于已形成判断给出可验证条件。execution_blockers非空时必须no_plan，但仍可列观察和失效条件。货币ETF不用价格突破止损。close只引用原始价格锚点，其他净值、产品或基本面事项使用disclosure并需人工核实。只输出："+etfTradeSchema, core)
+		tradePrompt := etfPrompt(*snapshot, request, "基于已形成判断给出可验证条件。planning_blockers非空时必须no_plan，但仍可列观察和失效条件；execution_blockers属于实际交易前的执行前提，不阻断基于锚点的条件化价格计划。货币ETF不用价格突破止损。close只引用原始价格锚点，其他净值、产品或基本面事项使用disclosure并需人工核实。只输出："+etfTradeSchema, core)
 		trade, err = promptResearchJSON[ResearchTradeConditions](ctx, prompter, tradePrompt, "交易条件", options("trade"), cp, snapshot)
 		if err != nil && ctx.Err() == nil && !repairUsed && isInvalidModelJSON(err) {
 			repairUsed = true
@@ -352,9 +352,12 @@ func validateETFResearch(result *ResearchSynthesis, snapshot ResearchSnapshot, r
 		return nil, err
 	}
 	if len(snapshot.ETF.ExecutionBlockers) > 0 {
+		result.Decision.ExecutionPrerequisites = uniqueStrings(append(result.Decision.ExecutionPrerequisites, snapshot.ETF.ExecutionBlockers...), 12)
+	}
+	if planningBlockers := snapshot.ETF.PlanningBlockers(); len(planningBlockers) > 0 {
 		result.Decision.Status = "no_plan"
 		result.Decision.PricePlan = nil
-		result.Decision.Blockers = uniqueStrings(append(result.Decision.Blockers, snapshot.ETF.ExecutionBlockers...), 12)
+		result.Decision.Blockers = uniqueStrings(append(result.Decision.Blockers, planningBlockers...), 12)
 		result.Decision.Reason = strings.Join(result.Decision.Blockers, "；")
 		result.Decision.NewPosition = "暂不形成介入计划：" + result.Decision.Reason
 		result.Decision.ExistingPosition = "现有资料可用于复核持有逻辑，调整已有仓位前仍需核实执行条件"
