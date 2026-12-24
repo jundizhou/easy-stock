@@ -2,10 +2,13 @@ package portfolioinspection
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"easy-stock/backend/internal/agent"
 	"easy-stock/backend/internal/review"
 )
 
@@ -107,5 +110,56 @@ func TestLocalExpectationReportKeepsThreeScenariosAndEveryHolding(t *testing.T) 
 	}
 	if err := normalizeExpectationConclusion(&report, request); err != nil {
 		t.Fatalf("fallback report should satisfy the complete report contract: %v", err)
+	}
+}
+
+type expectationCaptureGateway struct {
+	scoreGateway
+	mu        sync.Mutex
+	responses []string
+	prompts   []string
+	options   []agent.PromptOptions
+}
+
+func (g *expectationCaptureGateway) Prompt(ctx context.Context, prompt string) (agent.PromptResult, error) {
+	return g.PromptWithOptions(ctx, prompt, agent.PromptOptions{})
+}
+
+func (g *expectationCaptureGateway) PromptWithOptions(_ context.Context, prompt string, options agent.PromptOptions) (agent.PromptResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	idx := len(g.prompts)
+	g.prompts = append(g.prompts, prompt)
+	g.options = append(g.options, options)
+	if idx < len(g.responses) {
+		return agent.PromptResult{Content: g.responses[idx]}, nil
+	}
+	return agent.PromptResult{Content: "{}"}, nil
+}
+
+func TestSynthesizeExpectationDisablesToolsConfiguresWatchdogAndRepairsOnce(t *testing.T) {
+	req := Request{TraderProfile: ProfileBalanced, Holdings: []Holding{{Symbol: "600519.SH", Name: "贵州茅台", Weight: 50}}}
+	valid := localExpectationReport(review.DailySummary{TradeDate: "2026-08-27"}, req, []HoldingResult{{Holding: req.Holdings[0], Status: "succeeded"}}, Metrics{TotalPositionPercent: 50, CashPercent: 50})
+	validJSON, _ := json.Marshal(valid)
+	gw := &expectationCaptureGateway{responses: []string{`{"headline":"缺少持仓"}`, string(validJSON)}}
+	svc := &ExpectationService{gateway: gw}
+
+	got, err := svc.synthesizeExpectation(context.Background(), "base-prompt", req, []HoldingResult{{Holding: req.Holdings[0], Status: "succeeded"}})
+	if err != nil {
+		t.Fatalf("expected error-guided repair to succeed, got err=%v", err)
+	}
+	if got.Source != "hermes-ai" {
+		t.Fatalf("expected hermes-ai source, got %q", got.Source)
+	}
+	if len(gw.options) != 2 {
+		t.Fatalf("expected 2 calls (initial + repair), got %d", len(gw.options))
+	}
+	for i, opt := range gw.options {
+		if !opt.DisableTools || !opt.Sandbox || opt.FirstResponseTimeout <= 0 || opt.IdleTimeout <= 0 || opt.MaxAttempts != 1 {
+			t.Fatalf("call %d missing hardened options: %+v", i, opt)
+		}
+	}
+	if !strings.Contains(gw.prompts[1], "校验错误：") {
+		t.Fatalf("repair prompt did not include validation error: %q", gw.prompts[1])
 	}
 }
