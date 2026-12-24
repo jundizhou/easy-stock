@@ -9,15 +9,23 @@ import (
 // Valuation ratios retain the provider's trailing-earnings/book-value basis.
 // Missing/nonpositive multiples cannot be interpreted as cheap valuations.
 type StockValuation struct {
-	Symbol    string     `json:"symbol"`
-	PETTM     *float64   `json:"pe_ttm,omitempty"`
-	PB        *float64   `json:"pb,omitempty"`
-	TradeTime time.Time  `json:"trade_time"`
-	Meta      SourceMeta `json:"meta"`
+	Symbol         string     `json:"symbol"`
+	PETTM          *float64   `json:"pe_ttm,omitempty"`
+	PETTMNegative  bool       `json:"pe_ttm_negative,omitempty"`
+	PB             *float64   `json:"pb,omitempty"`
+	TotalMarketCap *float64   `json:"total_market_cap,omitempty"` // Yuan
+	FloatMarketCap *float64   `json:"float_market_cap,omitempty"` // Yuan
+	DividendYield  *float64   `json:"dividend_yield,omitempty"`   // Percent
+	TradeTime      time.Time  `json:"trade_time"`
+	Meta           SourceMeta `json:"meta"`
 }
 
 func PositiveMultiple(v *float64) bool {
 	return v != nil && *v > 0 && !math.IsNaN(*v) && !math.IsInf(*v, 0)
+}
+
+func NonNegativeNumber(v *float64) bool {
+	return v != nil && *v >= 0 && !math.IsNaN(*v) && !math.IsInf(*v, 0)
 }
 
 func LatestAStockSession(now time.Time) string { return latestSession(now, IsAStockTradingDay) }

@@ -218,6 +218,7 @@ func (s *Server) collectStockResearch(ctx context.Context, canonicalSymbol strin
 		themes                 []foundation.ThemeOverview
 		news                   []foundation.NewsItem
 		business               foundation.StockBusinessProfile
+		businessSegments       []foundation.StockBusinessSegment
 		fundamentals           foundation.StockFundamentals
 		financialHistory       []foundation.StockFundamentals
 		financialHistoryErr    error
@@ -314,6 +315,11 @@ func (s *Server) collectStockResearch(ctx context.Context, canonicalSymbol strin
 			if provider, ok := s.stockBusiness.(StockFinancialHistoryProvider); ok {
 				financialHistory, financialHistoryErr = provider.StockFinancialHistory(dataCtx, normalized.Canonical, 8)
 				if financialHistoryErr == nil && len(financialHistory) > 0 {
+					if enricher, ok := s.stockBusiness.(StockFinancialDetailEnricher); ok {
+						enrichCtx, cancelEnrich := context.WithTimeout(dataCtx, 8*time.Second)
+						financialHistory = enricher.EnrichStockFinancialHistory(enrichCtx, normalized.Canonical, financialHistory)
+						cancelEnrich()
+					}
 					fundamentals = financialHistory[0]
 					return
 				}
@@ -324,6 +330,17 @@ func (s *Server) collectStockResearch(ctx context.Context, canonicalSymbol strin
 			}
 			fundamentals, fundamentalErr = s.stockBusiness.StockFundamentals(dataCtx, normalized.Canonical)
 		}()
+		if segProvider, ok := s.stockBusiness.(StockBusinessSegmentsProvider); ok {
+			collectionWG.Add(1)
+			go func() {
+				defer collectionWG.Done()
+				segCtx, cancelSeg := context.WithTimeout(dataCtx, 8*time.Second)
+				defer cancelSeg()
+				if segs, segErr := segProvider.StockBusinessSegments(segCtx, normalized.Canonical); segErr == nil {
+					businessSegments = segs
+				}
+			}()
+		}
 	}
 	// 新浪多期财务补充只覆盖 A 股，港股查询必然失败，跳过以免制造噪音缺口。
 	if s.stockFinancialSupplement != nil && !isHongKong {
@@ -508,6 +525,7 @@ func (s *Server) collectStockResearch(ctx context.Context, canonicalSymbol strin
 		Business:            business.MainBusiness,
 		BusinessDetail:      business.Description,
 		BusinessSource:      business.Meta.Source,
+		BusinessSegments:    businessSegments,
 		Fundamentals:        &fundamentals,
 		FinancialHistory:    financialHistory,
 		FinancialSupplement: financialSupplement,

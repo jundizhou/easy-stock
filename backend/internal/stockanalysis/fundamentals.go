@@ -34,6 +34,30 @@ func reportedFinancialFields(item *foundation.StockFundamentals, hk bool) financ
 		delete(values, "deducted_net_profit")
 		delete(values, "deducted_net_profit_yoy")
 	}
+	if item.Meta.AvailableFields != nil {
+		extended := financialFields{
+			"operating_cash_flow":      item.OperatingCashFlow,
+			"total_assets":             item.TotalAssets,
+			"parent_equity":            item.ParentEquity,
+			"minority_equity":          item.MinorityEquity,
+			"research_expense":         item.ResearchExpense,
+			"research_expense_yoy":     item.ResearchExpenseYearOverYear,
+			"monetary_funds":           item.MonetaryFunds,
+			"trading_financial_assets": item.TradingFinancialAssets,
+			"inventory":                item.Inventory,
+			"inventory_yoy":            item.InventoryYearOverYear,
+			"accounts_receivable":      item.AccountsReceivable,
+			"contract_liabilities":     item.ContractLiabilities,
+			"contract_liabilities_yoy": item.ContractLiabilitiesYearOverYear,
+			"goodwill":                 item.Goodwill,
+			"interest_bearing_debt":    item.InterestBearingDebt,
+		}
+		for key, value := range extended {
+			if slices.Contains(item.Meta.AvailableFields, key) {
+				values[key] = value
+			}
+		}
+	}
 	return values
 }
 
@@ -148,6 +172,13 @@ func analyzeFundamentals(symbol string, item *foundation.StockFundamentals) Fund
 	}
 	addMetric("ROE %.1f%%", result.ROE)
 	addMetric("毛利率%.1f%%", result.GrossMargin)
+	if rd, ok := fields["research_expense"]; ok && item.Revenue > 0 && rd > 0 {
+		rdRatio := round2(rd / item.Revenue * 100)
+		metrics = append(metrics, fmt.Sprintf("研发费率%.1f%%", rdRatio))
+		if rdRatio >= 15 && result.Score < 58 {
+			result.SustainabilityFlags = append(result.SustainabilityFlags, fmt.Sprintf("高研发投入（研发费率%.1f%%）压制当期表观利润，宜结合PS/EV/Sales及单季毛利拐点评估", rdRatio))
+		}
+	}
 	addMetric("负债率%.1f%%", result.DebtRatio)
 	addMetric("非经常性损益占归母净利%.1f%%", result.NonRecurringProfitRatio)
 	addMetric("扣非净利润%.2f", result.RecurringNetProfit)

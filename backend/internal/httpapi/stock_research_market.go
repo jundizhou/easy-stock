@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"easy-stock/backend/internal/foundation"
 	"easy-stock/backend/internal/stockanalysis"
 )
 
@@ -25,6 +26,32 @@ func (s *Server) collectResearchPeers(ctx context.Context, input stockanalysis.I
 	errors := make([]error, len(group.Members))
 	workers := make(chan struct{}, 6)
 	var wg sync.WaitGroup
+	if s.stockValuation != nil && !foundation.IsHongKongSymbol(input.Symbol) {
+		peerSymbols := make([]string, 0, len(group.Members))
+		for _, member := range group.Members {
+			peerSymbols = append(peerSymbols, member.Symbol)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			valCtx, cancelVal := context.WithTimeout(peerCtx, stockValuationFetchTimeout)
+			defer cancelVal()
+			rows, valErr := s.stockValuation.StockValuations(valCtx, peerSymbols)
+			if valErr != nil {
+				return
+			}
+			bySymbol := make(map[string]foundation.StockValuation, len(rows))
+			for _, row := range rows {
+				bySymbol[row.Symbol] = row
+			}
+			for i := range group.Members {
+				if row, ok := bySymbol[group.Members[i].Symbol]; ok {
+					cp := row
+					group.Members[i].Valuation = &cp
+				}
+			}
+		}()
+	}
 	for i := range group.Members {
 		wg.Add(1)
 		go func(index int) {

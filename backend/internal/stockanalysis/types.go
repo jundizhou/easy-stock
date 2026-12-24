@@ -23,6 +23,7 @@ type Input struct {
 	Business            string
 	BusinessDetail      string
 	BusinessSource      string
+	BusinessSegments    []foundation.StockBusinessSegment
 	Fundamentals        *foundation.StockFundamentals
 	FinancialHistory    []foundation.StockFundamentals
 	FinancialSupplement []foundation.StockFinancialEvidence

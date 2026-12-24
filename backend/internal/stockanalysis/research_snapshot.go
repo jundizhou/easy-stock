@@ -112,30 +112,19 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		"volume_unit":       "沿用数据源原始单位，仅用于同源相对量比，禁止当作跨源统一股数", "intraday_caution": "当日收盘前的日线可能尚未完成，不能作为已完成收盘确认",
 	}, lastDate)
 	addMetric("m-quote", "行情快照（不等于收盘价）", analysis.Quote, analysis.Quote.TradeTime.Format(time.RFC3339))
-	if val := input.Quote.Valuation; val != nil && !input.Quote.Meta.Stale && (foundation.PositiveMultiple(val.PETTM) || foundation.PositiveMultiple(val.PB)) {
-		valAt := input.Quote.Meta.FetchedAt
-		if valAt.IsZero() {
-			valAt = cutoff
-		}
-		if val.Current(input.Symbol, valAt) || (!val.Meta.Stale && !val.TradeTime.After(cutoff.Add(24*time.Hour))) {
-			payload := map[string]any{
-				"trade_date": val.TradeTime.In(foundation.AStockLocation).Format("2006-01-02"),
-				"source":     val.Meta.Source,
-				"definition": "PE-TTM为滚动归母净利润口径，PB为市净率；仅反映当前估值倍数，不含历史分位或公允价值预测",
-			}
-			if foundation.PositiveMultiple(val.PETTM) {
-				payload["pe_ttm"] = round2(*val.PETTM)
-			}
-			if foundation.PositiveMultiple(val.PB) {
-				payload["pb"] = round2(*val.PB)
-			}
-			addMetric("f-valuation", "行情估值快照（PE-TTM / PB）", payload, val.TradeTime.In(foundation.AStockLocation).Format("2006-01-02"))
-		}
-	}
 	financials := researchFinancialHistory(input, cutoff)
 	financialSupplement := financialEvidenceAt(input.FinancialSupplement, snapshot.Symbol, cutoff)
 	if len(financials) == 0 {
 		financials = FinancialFallback(financialSupplement, snapshot.Symbol, cutoff)
+	}
+	signals := BuildFinancialSignals(financials)
+	segments := BuildBusinessSegmentsSnapshot(input.BusinessSegments)
+	valSnap := BuildValuationSnapshot(input, cutoff, signals, segments)
+	snapshot.FinancialSignals = signals
+	snapshot.Segments = segments
+	snapshot.Valuation = valSnap
+	if valSnap != nil && (valSnap.PETTM != nil || valSnap.PETTMNegative || valSnap.PB != nil || valSnap.TotalMarketCap != nil) {
+		addMetric("f-valuation", "估值快照与方法适配（市值 / PE / PB / PS / EV/Sales / 同业对照）", valSnap, valSnap.TradeDate)
 	}
 	if len(financials) > 0 {
 		latest := financials[0]
@@ -155,6 +144,9 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		}
 		snapshot.Sources = append(snapshot.Sources, ResearchSource{ID: "f-financial", Kind: "disclosure", Title: title,
 			Content: string(encoded), Provider: latest.Meta.Source, CapturedAt: snapshot.CapturedAt, PublishedAt: latest.PublishedAt, ReportDate: latest.ReportDate, TimeStatus: financialTimeStatus(latest)})
+		if signals != nil && (len(signals.Quarterly) > 0 || len(signals.Signals) > 0 || signals.ResearchRatio != nil || signals.CashAndEquivalents != nil || signals.Inventory != nil) {
+			addMetric("f-financial-signals", "单季财务拆解与资产质量排雷信号", signals, signals.LatestReportDate)
+		}
 		if len(financials) == 1 {
 			snapshot.Limitations = append(snapshot.Limitations, "财务仅含单期披露快照，不能断言连续改善")
 		}
@@ -166,6 +158,18 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		}
 	} else {
 		snapshot.Limitations = append(snapshot.Limitations, "财务数据不足，不能完成盈利质量或估值判断")
+	}
+	if segments != nil {
+		segDate := segments.ProductReportDate
+		if segDate == "" {
+			segDate = segments.RegionReportDate
+		}
+		encodedSegs, _ := json.Marshal(segments)
+		snapshot.Sources = append(snapshot.Sources, ResearchSource{
+			ID: "f-segments", Kind: "disclosure", Title: "主营业务分部构成与毛利率（F10披露）",
+			Content: string(encodedSegs), Provider: "eastmoney:f10-segments",
+			CapturedAt: snapshot.CapturedAt, ReportDate: segDate, TimeStatus: "dated",
+		})
 	}
 	if input.Business != "" || input.BusinessDetail != "" {
 		snapshot.Sources = append(snapshot.Sources, ResearchSource{ID: "f-business", Kind: "company_profile", Title: "公司业务资料",
