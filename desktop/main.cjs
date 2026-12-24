@@ -35,6 +35,7 @@ const { createUpdateBackup, resolveBackupRoot } = require('./data-protection.cjs
 const { UpdateManager } = require('./update-manager.cjs');
 const { resolveUpdateFeed } = require('./update-feed.cjs');
 const { createRotatingLogger } = require('./runtime-logger.cjs');
+const { acquireSingleInstanceLock } = require('./single-instance.cjs');
 const { startDesktopWindow } = require('./startup.cjs');
 const { assertTrustedMainSender, attachMainWindowGuards } = require('./window-security.cjs');
 
@@ -71,6 +72,11 @@ process.on('unhandledRejection', (reason) => desktopLogger.event('error', 'runti
 
 let backendProcess;
 let mainWindow;
+const hasSingleInstanceLock = acquireSingleInstanceLock({
+  app,
+  getMainWindow: () => mainWindow,
+  logger: desktopLogger,
+});
 let backendConfig;
 let xueqiuBrowserBridge;
 let xueqiuBrowserBridgeConfig;
@@ -234,7 +240,10 @@ async function stopRuntimeOnce() {
     if (!entry.window.isDestroyed()) entry.window.destroy();
   }
   reviewLoginWindows.clear();
-  await Promise.all([
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win !== mainWindow && !win.isDestroyed()) win.destroy();
+  }
+  const results = await Promise.allSettled([
     xueqiuBrowserBridge?.close(),
     taogubaBrowserBridge?.close(),
     xBrowserBridge?.close(),
@@ -254,6 +263,8 @@ async function stopRuntimeOnce() {
   eastmoneyPush2BridgeConfig = undefined;
   backendProcess = undefined;
   backendConfig = undefined;
+  const firstFailure = results.find((entry) => entry.status === 'rejected');
+  if (firstFailure) throw firstFailure.reason;
 }
 
 function initializeUpdateManager() {
@@ -695,32 +706,34 @@ function safeURLPath(value) {
 	}
 }
 
-app.whenReady().then(() => {
-	desktopLogger.event('info', 'runtime', 'electron ready');
-  const dockIcon = path.join(__dirname, 'assets', 'easy-stock.png');
-  if (process.platform === 'darwin' && app.dock && fs.existsSync(dockIcon)) app.dock.setIcon(dockIcon);
-  try {
-    initializeUpdateManager();
-  } catch (error) {
-		desktopLogger.event('error', 'updater', 'initialization failed', error);
-    updateManager = new UpdateManager({
-      updater: autoUpdater,
-      enabled: false,
-      currentVersion: app.getVersion(),
-      platform: process.platform,
-      canInstallAutomatically: process.platform === 'win32',
-			logger: featureLogger('updater'),
+if (hasSingleInstanceLock) {
+  app.whenReady().then(() => {
+    desktopLogger.event('info', 'runtime', 'electron ready');
+    const dockIcon = path.join(__dirname, 'assets', 'easy-stock.png');
+    if (process.platform === 'darwin' && app.dock && fs.existsSync(dockIcon)) app.dock.setIcon(dockIcon);
+    try {
+      initializeUpdateManager();
+    } catch (error) {
+      desktopLogger.event('error', 'updater', 'initialization failed', error);
+      updateManager = new UpdateManager({
+        updater: autoUpdater,
+        enabled: false,
+        currentVersion: app.getVersion(),
+        platform: process.platform,
+        canInstallAutomatically: process.platform === 'win32',
+        logger: featureLogger('updater'),
+      });
+    }
+    createWindow().catch((error) => {
+      desktopLogger.event('error', 'runtime', 'window startup failed', error);
+      dialog.showErrorBox('easy-stock 启动失败', `无法打开应用窗口，请检查日志目录：${runtimeLogDirectory}\n${error.message || String(error)}`);
+      app.quit();
     });
-  }
-  createWindow().catch((error) => {
-		desktopLogger.event('error', 'runtime', 'window startup failed', error);
-    dialog.showErrorBox('easy-stock 启动失败', `无法打开应用窗口，请检查日志目录：${runtimeLogDirectory}\n${error.message || String(error)}`);
-    app.quit();
   });
-});
+}
 
 app.on('before-quit', (event) => {
-  if (shutdownComplete) return;
+  if (!hasSingleInstanceLock || shutdownComplete) return;
   event.preventDefault();
   if (app.isQuitting) return;
 	desktopLogger.event('info', 'runtime', 'stopping');

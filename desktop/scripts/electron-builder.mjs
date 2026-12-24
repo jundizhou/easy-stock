@@ -52,6 +52,7 @@ const config = {
     'review-browser-bridge.cjs',
     'xueqiu-login-preload.cjs',
     'backend-process.cjs',
+    'single-instance.cjs',
     'startup.cjs',
     'window-security.cjs',
     'runtime-logger.cjs',

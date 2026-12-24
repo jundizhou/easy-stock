@@ -4,7 +4,7 @@ const { EventEmitter } = require('node:events');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { buildBackendEnv, findFreePort, resolveBackendCommand, terminateChild, waitForHealth } = require('../backend-process.cjs');
+const { buildBackendEnv, findFreePort, resolveBackendCommand, startBackend, terminateChild, waitForHealth } = require('../backend-process.cjs');
 
 test('backend health checks allow startup beyond the former 15-second deadline', async (t) => {
   let now = 0;
@@ -188,5 +188,45 @@ test('Windows shutdown removes a real detached descendant before resolving', { s
   } finally {
     if (descendant) { try { process.kill(descendant); } catch {} }
     try { parent.kill(); } catch {}
+  }
+});
+
+test('Unix shutdown stops a real process-group descendant started by startBackend', { skip: process.platform === 'win32', timeout: 10000 }, async () => {
+  const child = startBackend({
+    command: process.execPath,
+    args: ['-e', `
+      const { spawn } = require('node:child_process');
+      const sub = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      console.log(sub.pid);
+      setInterval(() => {}, 1000);
+    `],
+    cwd: process.cwd(),
+    addr: '127.0.0.1:29998',
+    token: 'test-token',
+  });
+  let descendant;
+  try {
+    const [chunk] = await once(child.stdout, 'data');
+    descendant = Number(String(chunk).trim());
+    assert.ok(Number.isInteger(descendant) && descendant > 0);
+    await terminateChild(child, 3000);
+    // Allow brief OS reap window for the grandchild after process-group termination.
+    const deadline = Date.now() + 2000;
+    let alive = true;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(descendant, 0);
+      } catch (error) {
+        if (error?.code === 'ESRCH') {
+          alive = false;
+          break;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(alive, false, `grandchild pid ${descendant} survived terminateChild`);
+  } finally {
+    if (descendant) { try { process.kill(descendant, 'SIGKILL'); } catch {} }
+    await terminateChild(child).catch(() => {});
   }
 });

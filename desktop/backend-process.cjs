@@ -4,6 +4,7 @@ const path = require('node:path');
 
 const BACKEND_HEALTH_TIMEOUT_MS = 30000;
 const childTerminations = new WeakMap();
+const isolatedChildren = new WeakSet();
 
 function buildBackendEnv({ addr, token, baseEnv = process.env, extraEnv = {} }) {
   return {
@@ -58,13 +59,29 @@ function canListen(port, host) {
   });
 }
 
-function startBackend({ command, args, cwd, addr, token, extraEnv }) {
-  return spawn(command, args, {
+function startBackend({ command, args, cwd, addr, token, extraEnv, platform = process.platform }) {
+  const isolated = platform !== 'win32';
+  const child = spawn(command, args, {
     cwd,
     env: buildBackendEnv({ addr, token, extraEnv }),
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
+    detached: isolated,
   });
+  if (isolated) isolatedChildren.add(child);
+  return child;
+}
+
+function signalUnixChild(child, signal) {
+  if (isolatedChildren.has(child) && child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (error) {
+      if (error?.code !== 'ESRCH') throw error;
+    }
+  }
+  child.kill(signal);
 }
 
 function hasExited(child) {
@@ -99,7 +116,7 @@ async function terminateChildOnce(child, timeoutMS, { platform = process.platfor
         reject(new Error('本机后台进程树未能及时停止'));
         return;
       }
-      try { child.kill('SIGKILL'); } catch (error) { reject(error); return; }
+      try { signalUnixChild(child, 'SIGKILL'); } catch (error) { reject(error); return; }
       forceTimer = setTimeout(() => reject(new Error('本机后台服务未能及时停止')), 2000);
     }, timeoutMS);
   });
@@ -138,7 +155,7 @@ async function terminateChildOnce(child, timeoutMS, { platform = process.platfor
         } catch (error) { finish(error); }
       });
     } else {
-      child.kill();
+      signalUnixChild(child, 'SIGTERM');
     }
     await exit;
   } finally {
