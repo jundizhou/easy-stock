@@ -3,6 +3,8 @@ package monitor
 import (
 	"context"
 	"testing"
+
+	"easy-stock/backend/internal/foundation"
 )
 
 // fakePositionPortfolio 给同步测试提供一笔 600000 的持仓。
@@ -121,4 +123,123 @@ func TestToggleLotRuleUpdatesLot(t *testing.T) {
 	if rules, _ := store.ListRules(ctx, "", false); len(rules) != 1 || rules[0].Enabled {
 		t.Fatalf("规则应停用：%+v", rules)
 	}
+}
+
+func TestLotStatusProfitHitWithoutStopLoss(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	quotes := &reliabilityQuotes{rows: []foundation.Quote{{Symbol: "600519", Price: 120}}}
+	engine := NewEngine(EngineConfig{Store: store, Realtime: quotes})
+
+	_, err := engine.SaveLot(ctx, Lot{
+		ID: "lot_profit_only", Symbol: "600519", Name: "贵州茅台",
+		Quantity: 100, CostPrice: 100, TargetPct: 15, StopPct: 0,
+		Source: SourceManual, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("SaveLot failed: %v", err)
+	}
+	views, err := engine.Lots(ctx, "")
+	if err != nil {
+		t.Fatalf("Lots failed: %v", err)
+	}
+	if len(views) != 1 {
+		t.Fatalf("expected 1 lot view, got %d", len(views))
+	}
+	if views[0].Status != "profit_hit" {
+		t.Fatalf("expected status profit_hit when StopPct==0, got %q (price=%.2f target=%.2f)", views[0].Status, views[0].Price, views[0].TargetPrice)
+	}
+}
+
+func TestDetachLotRebuildsManagedRulesForManualLot(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	engine := NewEngine(EngineConfig{Store: store})
+	lot := Lot{
+		ID: positionLotID("paper-main", "600000"), Symbol: "600000", Name: "浦发银行",
+		Quantity: 100, CostPrice: 10, TargetPct: 20, StopPct: 8, RemindDate: "2026-12-31",
+		Source: SourcePosition, PositionAccount: "paper-main", Enabled: true,
+	}
+	if err := store.UpsertLot(ctx, lot); err != nil {
+		t.Fatalf("UpsertLot failed: %v", err)
+	}
+	if err := engine.ensureLotRules(ctx, lot); err != nil {
+		t.Fatalf("ensureLotRules failed: %v", err)
+	}
+
+	detached, err := engine.DetachLot(ctx, lot.ID)
+	if err != nil {
+		t.Fatalf("DetachLot failed: %v", err)
+	}
+	if detached.Source != SourceManual || !detached.Enabled {
+		t.Fatalf("unexpected detached lot: %+v", detached)
+	}
+	rules, err := store.ListRules(ctx, "", false)
+	if err != nil {
+		t.Fatalf("ListRules failed: %v", err)
+	}
+	found := map[string]bool{}
+	for _, r := range rules {
+		found[r.ID] = true
+		if r.LotID == lot.ID {
+			t.Fatalf("old position lot rule survived detach: %s", r.ID)
+		}
+	}
+	if !found[lotPriceRuleID(detached.ID)] || !found[lotDateRuleID(detached.ID)] {
+		t.Fatalf("detached manual lot missing rebuilt managed rules: got %v", found)
+	}
+}
+
+func TestMonitorStatePrefixDeletesIgnoreLikeWildcards(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	insertState := func(key string) {
+		t.Helper()
+		if _, err := store.db.ExecContext(ctx, `INSERT INTO monitor_state (state_key,armed,last_value,last_fired_at,last_fired_date,cooldown_until,updated_at) VALUES (?,1,0,'','','','')`, key); err != nil {
+			t.Fatalf("insert monitor_state(%s): %v", key, err)
+		}
+	}
+	assertExists := func(key string, want bool) {
+		t.Helper()
+		var count int
+		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_state WHERE state_key=?`, key).Scan(&count); err != nil {
+			t.Fatalf("query monitor_state(%s): %v", key, err)
+		}
+		if (count > 0) != want {
+			t.Fatalf("state %q exists=%v, want %v", key, count > 0, want)
+		}
+	}
+
+	// DeleteRule must not treat "_" as a LIKE single-char wildcard.
+	insertState("rule_a|600000")
+	insertState("ruleXa|600000")
+	if err := store.DeleteRule(ctx, "rule_a"); err != nil {
+		t.Fatal(err)
+	}
+	assertExists("rule_a|600000", false)
+	assertExists("ruleXa|600000", true)
+
+	// ResetState must not treat "_" as a LIKE single-char wildcard.
+	insertState("rule_b|600000")
+	insertState("ruleXb|600000")
+	if err := store.ResetState(ctx, "rule_b"); err != nil {
+		t.Fatal(err)
+	}
+	assertExists("rule_b|600000", false)
+	assertExists("ruleXb|600000", true)
+
+	// DeleteLot must clear exact lot and lot-rule prefixes without affecting wildcard siblings.
+	insertState("lot:lot_1|600000")
+	insertState("lot:lot_1:price|600000")
+	insertState("lot:lot_1:date|600000")
+	insertState("lot:lotX1|600000")
+	insertState("lot:lotX1:price|600000")
+	if err := store.DeleteLot(ctx, "lot_1"); err != nil {
+		t.Fatal(err)
+	}
+	assertExists("lot:lot_1|600000", false)
+	assertExists("lot:lot_1:price|600000", false)
+	assertExists("lot:lot_1:date|600000", false)
+	assertExists("lot:lotX1|600000", true)
+	assertExists("lot:lotX1:price|600000", true)
 }

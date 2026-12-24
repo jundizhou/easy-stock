@@ -184,166 +184,115 @@ func (s *Server) settingsUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "Hermes 配置服务不可用")
 		return
 	}
-	values, err := s.settingsStore.UpdatePrepared(func(values *appsettings.Values) error {
-		if request.Notifications != nil {
-			var err error
-			values.Notifications, err = applyNotifications(values.Notifications, *request.Notifications)
+	type responsesProbeResult struct {
+		probed    bool
+		baseURL   string
+		model     string
+		key       string
+		supported bool
+	}
+	var cachedProbe responsesProbeResult
+	errProbeRequired := errors.New("responses probe required outside settings lock")
+
+	var values appsettings.Values
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		preview := s.settingsStore.Snapshot()
+		preview.LLMProfiles = append([]appsettings.LLMProfile(nil), preview.LLMProfiles...)
+		preview.ReviewAutomation.Profiles = append([]appsettings.ReviewSourceProfile(nil), preview.ReviewAutomation.Profiles...)
+		previousModel, previousRuntime, previewErr := applySettingsMutation(&preview, request, profileKeyUpdates, llmAPIKeyUpdate)
+		if previewErr != nil {
+			err = previewErr
+			break
+		}
+		needProbe, probeKey, keyErr := s.resolveResponsesProbeTarget(preview, previousModel, previousRuntime, profileKeyUpdates, llmAPIKeyUpdate)
+		if keyErr != nil {
+			err = keyErr
+			break
+		}
+		if needProbe && (!cachedProbe.probed || cachedProbe.baseURL != preview.LLM.BaseURL || cachedProbe.model != preview.LLM.Model || cachedProbe.key != probeKey) {
+			// Run outbound protocol probing outside s.settingsStore's write lock so
+			// concurrent Snapshot readers across the backend never stall.
+			supported, probeErr := agent.ProbeResponses(r.Context(), preview.LLM, probeKey)
+			if probeErr != nil {
+				err = probeErr
+				break
+			}
+			cachedProbe = responsesProbeResult{
+				probed:    true,
+				baseURL:   preview.LLM.BaseURL,
+				model:     preview.LLM.Model,
+				key:       probeKey,
+				supported: supported,
+			}
+		}
+
+		values, err = s.settingsStore.UpdatePrepared(func(values *appsettings.Values) error {
+			previousModel, previousRuntime, err := applySettingsMutation(values, request, profileKeyUpdates, llmAPIKeyUpdate)
 			if err != nil {
 				return err
 			}
-		}
-		previousModel, previousRuntime := values.LLM, values.AgentRuntime
-		if request.AgentRuntime != nil {
-			values.AgentRuntime = *request.AgentRuntime
-		}
-		if request.LLMProfiles != nil {
-			existingConfigured := map[string]bool{}
-			for _, profile := range values.LLMProfiles {
-				existingConfigured[profile.ID] = profile.APIKeyConfigured
-			}
-			profiles := make([]appsettings.LLMProfile, 0, len(*request.LLMProfiles))
-			for _, input := range *request.LLMProfiles {
-				id := strings.TrimSpace(input.ID)
-				configured := existingConfigured[id]
-				if update, ok := profileKeyUpdates[id]; ok {
-					configured = strings.TrimSpace(*update) != ""
-				}
-				profiles = append(profiles, appsettings.LLMProfile{ID: id, Name: strings.TrimSpace(input.Name), Provider: strings.TrimSpace(input.Provider), BaseURL: strings.TrimSpace(input.BaseURL), Model: strings.TrimSpace(input.Model), APIMode: normalizeAPIMode(input.APIMode, input.Provider, input.Model), APIKeyConfigured: configured})
-			}
-			values.LLMProfiles = profiles
-		}
-		if request.ActiveLLMProfileID != nil {
-			values.ActiveLLMProfileID = strings.TrimSpace(*request.ActiveLLMProfileID)
-		}
-		if active, ok := findLLMProfile(values.LLMProfiles, values.ActiveLLMProfileID); ok {
-			values.LLM = appsettings.LLM{Provider: active.Provider, BaseURL: active.BaseURL, Model: active.Model, APIMode: active.APIMode, ResponseTimeoutSeconds: appsettings.NormalizeLLMResponseTimeoutSeconds(values.LLM.ResponseTimeoutSeconds)}
-		}
-		applyOptionalString(&values.LLM.Provider, request.LLM.Provider)
-		applyOptionalString(&values.LLM.BaseURL, request.LLM.BaseURL)
-		applyOptionalString(&values.LLM.Model, request.LLM.Model)
-		applyOptionalString(&values.LLM.APIMode, request.LLM.APIMode)
-		if request.LLM.ResponseTimeoutSeconds != nil {
-			values.LLM.ResponseTimeoutSeconds = *request.LLM.ResponseTimeoutSeconds
-		}
-		values.LLM.ResponseTimeoutSeconds = appsettings.NormalizeLLMResponseTimeoutSeconds(values.LLM.ResponseTimeoutSeconds)
-		// LLM secrets are owned by Hermes' .env and must never be persisted in
-		// the application's general settings file.
-		values.LLM.APIKey = ""
-		if request.LLMProfiles == nil && hasLLMUpdate(request) {
-			upsertActiveLLMProfile(values)
-		}
-		applyOptionalSecret(&values.Credentials.TushareToken, request.Credentials.TushareToken)
-		applyOptionalSecret(&values.Credentials.THSCookie, request.Credentials.THSCookie)
-		// Snowball authentication is now owned by Electron's isolated browser
-		// partitions. Remove the legacy shared cookie whenever settings are saved.
-		values.Credentials.XueqiuCookie = ""
-		applyOptionalSecret(&values.Credentials.EastMoneyCookie, request.Credentials.EastMoneyCookie)
-		for _, key := range request.ClearSecrets {
-			switch key {
-			case "llm_api_key":
-				values.LLM.APIKey = ""
-			case "tushare_token":
-				values.Credentials.TushareToken = ""
-			case "ths_cookie":
-				values.Credentials.THSCookie = ""
-			case "xueqiu_cookie":
-				values.Credentials.XueqiuCookie = ""
-			case "eastmoney_cookie":
-				values.Credentials.EastMoneyCookie = ""
-			}
-		}
-		if request.ReviewAutomation.Profiles != nil {
-			existing := map[string]appsettings.ReviewSourceProfile{}
-			for _, profile := range values.ReviewAutomation.Profiles {
-				existing[profile.ID] = profile
-			}
-			profiles := make([]appsettings.ReviewSourceProfile, 0, len(*request.ReviewAutomation.Profiles))
-			for index, input := range *request.ReviewAutomation.Profiles {
-				id := strings.TrimSpace(input.ID)
-				if id == "" {
-					id = fmt.Sprintf("%s-%d-%d", strings.TrimSpace(input.Source), time.Now().UnixNano(), index)
-				}
-				credential := existing[id].Credential
-				if input.Source == "xueqiu" {
-					credential = ""
-				} else if input.ClearCredential {
-					credential = ""
-				} else if input.Credential != nil && strings.TrimSpace(*input.Credential) != "" {
-					credential = strings.TrimSpace(*input.Credential)
-				}
-				profiles = append(profiles, appsettings.ReviewSourceProfile{ID: id, Source: strings.TrimSpace(input.Source), Name: strings.TrimSpace(input.Name), BaseURL: strings.TrimRight(strings.TrimSpace(input.BaseURL), "/"), Credential: credential, SyncHour: input.SyncHour, AutoAnalyze: input.AutoAnalyze, Enabled: input.Enabled})
-			}
-			values.ReviewAutomation.Profiles = profiles
-		}
-		modelChanged := previousModel.Provider != values.LLM.Provider || previousModel.BaseURL != values.LLM.BaseURL || previousModel.Model != values.LLM.Model || profileKeyUpdates[values.ActiveLLMProfileID] != nil || llmAPIKeyUpdate != nil
-		if (values.LLM.APIMode == "auto" || (agent.RuntimeID(values.AgentRuntime) == agent.Codex && (!agent.SupportsResponses(values.LLM) || modelChanged || agent.RuntimeID(previousRuntime) != agent.Codex))) && strings.TrimSpace(values.LLM.Model) != "" && strings.TrimSpace(values.LLM.BaseURL) != "" {
-			key := ""
-			if profileGateway, ok := s.agentGateway.(agent.ProfileGateway); ok {
-				var err error
-				key, err = profileGateway.ModelAPIKeyForProfile(values.ActiveLLMProfileID)
-				if err != nil {
-					return err
-				}
-			} else if s.agentGateway != nil {
-				key, _ = s.agentGateway.ModelAPIKey()
-			}
-			if update, ok := profileKeyUpdates[values.ActiveLLMProfileID]; ok {
-				key = *update
-			} else if llmAPIKeyUpdate != nil {
-				key = *llmAPIKeyUpdate
-			}
-			supported, err := agent.ProbeResponses(r.Context(), values.LLM, key)
+			needProbe, key, err := s.resolveResponsesProbeTarget(*values, previousModel, previousRuntime, profileKeyUpdates, llmAPIKeyUpdate)
 			if err != nil {
 				return err
 			}
-			if supported {
-				values.LLM.APIMode = "codex_responses"
-			} else {
-				if agent.RuntimeID(values.AgentRuntime) == agent.Codex {
-					return agent.ErrModelProtocolUnsupported
+			if needProbe {
+				if !cachedProbe.probed || cachedProbe.baseURL != values.LLM.BaseURL || cachedProbe.model != values.LLM.Model || cachedProbe.key != key {
+					return errProbeRequired
 				}
-				if values.LLM.Provider == "anthropic" {
-					values.LLM.APIMode = "anthropic_messages"
+				if cachedProbe.supported {
+					values.LLM.APIMode = "codex_responses"
 				} else {
-					values.LLM.APIMode = "chat_completions"
-				}
-			}
-			upsertActiveLLMProfile(values)
-		}
-		if service, ok := s.agentGateway.(*agent.Service); ok {
-			if err := service.ValidateSelection(values.AgentRuntime, values.LLM); err != nil {
-				return err
-			}
-		} else if agent.RuntimeID(values.AgentRuntime) != agent.Hermes {
-			return fmt.Errorf("Codex 运行时不可用")
-		}
-		return nil
-	}, func(values appsettings.Values) (func(bool) error, error) {
-		if service, ok := s.agentGateway.(*agent.Service); ok {
-			return service.PrepareSettings(values, profileKeyUpdates, llmAPIKeyUpdate, updateAgent)
-		}
-		if s.agentGateway != nil {
-			if profileGateway, ok := s.agentGateway.(agent.ProfileGateway); ok {
-				for id, key := range profileKeyUpdates {
-					if id != values.ActiveLLMProfileID {
-						if err := profileGateway.StoreLLMProfileKey(id, key); err != nil {
-							return nil, err
-						}
+					if agent.RuntimeID(values.AgentRuntime) == agent.Codex {
+						return agent.ErrModelProtocolUnsupported
+					}
+					if values.LLM.Provider == "anthropic" {
+						values.LLM.APIMode = "anthropic_messages"
+					} else {
+						values.LLM.APIMode = "chat_completions"
 					}
 				}
-				key := profileKeyUpdates[values.ActiveLLMProfileID]
-				if key == nil {
-					key = llmAPIKeyUpdate
+				upsertActiveLLMProfile(values)
+			}
+			if service, ok := s.agentGateway.(*agent.Service); ok {
+				if err := service.ValidateSelection(values.AgentRuntime, values.LLM); err != nil {
+					return err
 				}
-				if err := profileGateway.SyncLLMProfile(values.LLM, values.ActiveLLMProfileID, key); err != nil {
+			} else if agent.RuntimeID(values.AgentRuntime) != agent.Hermes {
+				return fmt.Errorf("Codex 运行时不可用")
+			}
+			return nil
+		}, func(values appsettings.Values) (func(bool) error, error) {
+			if service, ok := s.agentGateway.(*agent.Service); ok {
+				return service.PrepareSettings(values, profileKeyUpdates, llmAPIKeyUpdate, updateAgent)
+			}
+			if s.agentGateway != nil {
+				if profileGateway, ok := s.agentGateway.(agent.ProfileGateway); ok {
+					for id, key := range profileKeyUpdates {
+						if id != values.ActiveLLMProfileID {
+							if err := profileGateway.StoreLLMProfileKey(id, key); err != nil {
+								return nil, err
+							}
+						}
+					}
+					key := profileKeyUpdates[values.ActiveLLMProfileID]
+					if key == nil {
+						key = llmAPIKeyUpdate
+					}
+					if err := profileGateway.SyncLLMProfile(values.LLM, values.ActiveLLMProfileID, key); err != nil {
+						return nil, err
+					}
+				} else if err := s.agentGateway.SyncLLM(values.LLM, llmAPIKeyUpdate); err != nil {
 					return nil, err
 				}
-			} else if err := s.agentGateway.SyncLLM(values.LLM, llmAPIKeyUpdate); err != nil {
-				return nil, err
 			}
+			return func(bool) error { return nil }, nil
+		})
+		if errors.Is(err, errProbeRequired) {
+			continue
 		}
-		return func(bool) error { return nil }, nil
-	})
+		break
+	}
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, agent.ErrReasoningContextChanged) {
@@ -360,6 +309,129 @@ func (s *Server) settingsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": s.buildSettingsView(values), "agent_settings": savedAgent})
+}
+
+func applySettingsMutation(values *appsettings.Values, request settingsUpdateRequest, profileKeyUpdates map[string]*string, llmAPIKeyUpdate *string) (appsettings.LLM, string, error) {
+	if request.Notifications != nil {
+		var err error
+		values.Notifications, err = applyNotifications(values.Notifications, *request.Notifications)
+		if err != nil {
+			return appsettings.LLM{}, "", err
+		}
+	}
+	previousModel, previousRuntime := values.LLM, values.AgentRuntime
+	if request.AgentRuntime != nil {
+		values.AgentRuntime = *request.AgentRuntime
+	}
+	if request.LLMProfiles != nil {
+		existingConfigured := map[string]bool{}
+		for _, profile := range values.LLMProfiles {
+			existingConfigured[profile.ID] = profile.APIKeyConfigured
+		}
+		profiles := make([]appsettings.LLMProfile, 0, len(*request.LLMProfiles))
+		for _, input := range *request.LLMProfiles {
+			id := strings.TrimSpace(input.ID)
+			configured := existingConfigured[id]
+			if update, ok := profileKeyUpdates[id]; ok {
+				configured = strings.TrimSpace(*update) != ""
+			}
+			profiles = append(profiles, appsettings.LLMProfile{ID: id, Name: strings.TrimSpace(input.Name), Provider: strings.TrimSpace(input.Provider), BaseURL: strings.TrimSpace(input.BaseURL), Model: strings.TrimSpace(input.Model), APIMode: normalizeAPIMode(input.APIMode, input.Provider, input.Model), APIKeyConfigured: configured})
+		}
+		values.LLMProfiles = profiles
+	}
+	if request.ActiveLLMProfileID != nil {
+		values.ActiveLLMProfileID = strings.TrimSpace(*request.ActiveLLMProfileID)
+	}
+	if active, ok := findLLMProfile(values.LLMProfiles, values.ActiveLLMProfileID); ok {
+		values.LLM = appsettings.LLM{Provider: active.Provider, BaseURL: active.BaseURL, Model: active.Model, APIMode: active.APIMode, ResponseTimeoutSeconds: appsettings.NormalizeLLMResponseTimeoutSeconds(values.LLM.ResponseTimeoutSeconds)}
+	}
+	applyOptionalString(&values.LLM.Provider, request.LLM.Provider)
+	applyOptionalString(&values.LLM.BaseURL, request.LLM.BaseURL)
+	applyOptionalString(&values.LLM.Model, request.LLM.Model)
+	applyOptionalString(&values.LLM.APIMode, request.LLM.APIMode)
+	if request.LLM.ResponseTimeoutSeconds != nil {
+		values.LLM.ResponseTimeoutSeconds = *request.LLM.ResponseTimeoutSeconds
+	}
+	values.LLM.ResponseTimeoutSeconds = appsettings.NormalizeLLMResponseTimeoutSeconds(values.LLM.ResponseTimeoutSeconds)
+	// LLM secrets are owned by Hermes' .env and must never be persisted in
+	// the application's general settings file.
+	values.LLM.APIKey = ""
+	if request.LLMProfiles == nil && hasLLMUpdate(request) {
+		upsertActiveLLMProfile(values)
+	}
+	applyOptionalSecret(&values.Credentials.TushareToken, request.Credentials.TushareToken)
+	applyOptionalSecret(&values.Credentials.THSCookie, request.Credentials.THSCookie)
+	// Snowball authentication is now owned by Electron's isolated browser
+	// partitions. Remove the legacy shared cookie whenever settings are saved.
+	values.Credentials.XueqiuCookie = ""
+	applyOptionalSecret(&values.Credentials.EastMoneyCookie, request.Credentials.EastMoneyCookie)
+	for _, key := range request.ClearSecrets {
+		switch key {
+		case "llm_api_key":
+			values.LLM.APIKey = ""
+		case "tushare_token":
+			values.Credentials.TushareToken = ""
+		case "ths_cookie":
+			values.Credentials.THSCookie = ""
+		case "xueqiu_cookie":
+			values.Credentials.XueqiuCookie = ""
+		case "eastmoney_cookie":
+			values.Credentials.EastMoneyCookie = ""
+		}
+	}
+	if request.ReviewAutomation.Profiles != nil {
+		existing := map[string]appsettings.ReviewSourceProfile{}
+		for _, profile := range values.ReviewAutomation.Profiles {
+			existing[profile.ID] = profile
+		}
+		profiles := make([]appsettings.ReviewSourceProfile, 0, len(*request.ReviewAutomation.Profiles))
+		for index, input := range *request.ReviewAutomation.Profiles {
+			id := strings.TrimSpace(input.ID)
+			if id == "" {
+				id = fmt.Sprintf("%s-%d-%d", strings.TrimSpace(input.Source), time.Now().UnixNano(), index)
+			}
+			credential := existing[id].Credential
+			if input.Source == "xueqiu" {
+				credential = ""
+			} else if input.ClearCredential {
+				credential = ""
+			} else if input.Credential != nil && strings.TrimSpace(*input.Credential) != "" {
+				credential = strings.TrimSpace(*input.Credential)
+			}
+			profiles = append(profiles, appsettings.ReviewSourceProfile{ID: id, Source: strings.TrimSpace(input.Source), Name: strings.TrimSpace(input.Name), BaseURL: strings.TrimRight(strings.TrimSpace(input.BaseURL), "/"), Credential: credential, SyncHour: input.SyncHour, AutoAnalyze: input.AutoAnalyze, Enabled: input.Enabled})
+		}
+		values.ReviewAutomation.Profiles = profiles
+	}
+	return previousModel, previousRuntime, nil
+}
+
+func (s *Server) resolveResponsesProbeTarget(values appsettings.Values, previousModel appsettings.LLM, previousRuntime string, profileKeyUpdates map[string]*string, llmAPIKeyUpdate *string) (bool, string, error) {
+	modelChanged := previousModel.Provider != values.LLM.Provider ||
+		previousModel.BaseURL != values.LLM.BaseURL ||
+		previousModel.Model != values.LLM.Model ||
+		profileKeyUpdates[values.ActiveLLMProfileID] != nil ||
+		llmAPIKeyUpdate != nil
+	needProbe := (values.LLM.APIMode == "auto" || (agent.RuntimeID(values.AgentRuntime) == agent.Codex && (!agent.SupportsResponses(values.LLM) || modelChanged || agent.RuntimeID(previousRuntime) != agent.Codex))) &&
+		strings.TrimSpace(values.LLM.Model) != "" && strings.TrimSpace(values.LLM.BaseURL) != ""
+	if !needProbe {
+		return false, "", nil
+	}
+	key := ""
+	if profileGateway, ok := s.agentGateway.(agent.ProfileGateway); ok {
+		var err error
+		key, err = profileGateway.ModelAPIKeyForProfile(values.ActiveLLMProfileID)
+		if err != nil {
+			return false, "", err
+		}
+	} else if s.agentGateway != nil {
+		key, _ = s.agentGateway.ModelAPIKey()
+	}
+	if update, ok := profileKeyUpdates[values.ActiveLLMProfileID]; ok {
+		key = *update
+	} else if llmAPIKeyUpdate != nil {
+		key = *llmAPIKeyUpdate
+	}
+	return true, key, nil
 }
 
 func validateSettingsUpdate(request settingsUpdateRequest) error {
