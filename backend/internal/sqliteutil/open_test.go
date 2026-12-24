@@ -76,7 +76,33 @@ func TestWALReaderDoesNotBlockWriterAndSettingsSurviveReconnect(t *testing.T) {
 		if err = conn.QueryRowContext(context.Background(), `PRAGMA busy_timeout`).Scan(&wait); err != nil || wait != 5000 {
 			t.Fatal("lost busy handler", err, wait)
 		}
+		var fk int
+		if err = conn.QueryRowContext(context.Background(), `PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
+			t.Fatal("lost foreign_keys pragma", err, fk)
+		}
 		conn.Close()
+	}
+}
+func TestForeignKeysEnforcedAndCascade(t *testing.T) {
+	db := testDB(t, filepath.Join(t.TempDir(), "fk.db"))
+	if _, err := db.Exec(`
+		CREATE TABLE parents (id INTEGER PRIMARY KEY);
+		CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO children (id, parent_id) VALUES (1, 999)`); err == nil {
+		t.Fatal("expected foreign key violation on orphan insert")
+	}
+	if _, err := db.Exec(`INSERT INTO parents (id) VALUES (1); INSERT INTO children (id, parent_id) VALUES (10, 1);`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM parents WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM children`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("expected cascade delete to remove child rows, got count=%d err=%v", count, err)
 	}
 }
 func TestMemoryURI(t *testing.T) {

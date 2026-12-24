@@ -621,6 +621,9 @@ func (e *Engine) DetachLot(ctx context.Context, id string) (Lot, error) {
 	// 原只读批次的规则退场：替代手动批次有它自己的托管规则。
 	_ = e.store.DeleteRule(ctx, lotPriceRuleID(lot.ID))
 	_ = e.store.DeleteRule(ctx, lotDateRuleID(lot.ID))
+	if err := e.ensureLotRules(ctx, newLot); err != nil {
+		return Lot{}, err
+	}
 	return newLot, nil
 }
 
@@ -768,7 +771,7 @@ func (e *Engine) Lots(ctx context.Context, source string) ([]LotView, error) {
 		switch {
 		case !lot.Enabled:
 			view.Status = "closed"
-		case lot.TargetPct > 0 && lot.StopPct > 0 && view.Price >= view.TargetPrice && view.TargetPrice > 0:
+		case lot.TargetPct > 0 && view.TargetPrice > 0 && view.Price >= view.TargetPrice:
 			view.Status = "profit_hit"
 		case lot.StopPct > 0 && view.StopPrice > 0 && view.Price <= view.StopPrice && view.Price > 0:
 			view.Status = "stop_hit"

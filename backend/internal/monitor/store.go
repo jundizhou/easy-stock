@@ -317,7 +317,8 @@ func (s *Store) DeleteRule(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM monitor_rules WHERE id=?`, id)
 	if err == nil {
 		// 托管规则跟随批次删除时，残留状态行只会越攒越多，顺手清掉。
-		_, err = s.db.ExecContext(ctx, `DELETE FROM monitor_state WHERE state_key LIKE ?`, id+"|%")
+		prefix := id + "|"
+		_, err = s.db.ExecContext(ctx, `DELETE FROM monitor_state WHERE substr(state_key,1,length(?))=?`, prefix, prefix)
 	}
 	return err
 }
@@ -803,8 +804,12 @@ func (s *Store) DeleteLot(ctx context.Context, id string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM monitor_lots WHERE id=?`, id); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM monitor_state WHERE state_key LIKE 'lot:'||?||'|%'`, id)
-	return err
+	for _, prefix := range []string{"lot:" + id + "|", lotPriceRuleID(id) + "|", lotDateRuleID(id) + "|"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM monitor_state WHERE substr(state_key,1,length(?))=?`, prefix, prefix); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) GetLot(ctx context.Context, id string) (Lot, bool, error) {
@@ -885,7 +890,8 @@ func (s *Store) ResetState(ctx context.Context, ruleID string) error {
 		_, err := s.db.ExecContext(ctx, `DELETE FROM monitor_state`)
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM monitor_state WHERE state_key LIKE ?`, ruleID+"|%")
+	prefix := ruleID + "|"
+	_, err := s.db.ExecContext(ctx, `DELETE FROM monitor_state WHERE substr(state_key,1,length(?))=?`, prefix, prefix)
 	return err
 }
 

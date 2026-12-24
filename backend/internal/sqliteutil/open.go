@@ -32,6 +32,7 @@ func Open(dataSource string) (*sql.DB, error) {
 	}
 	query := uri.Query()
 	query.Add("_pragma", "busy_timeout(5000)")
+	query.Add("_pragma", "foreign_keys(1)")
 	// WAL lets report readers and schedule writers coexist; writers still wait
 	// at most five seconds for one another. In-memory stores do not support WAL.
 	if query.Get("mode") != "memory" {
