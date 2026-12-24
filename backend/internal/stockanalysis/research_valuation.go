@@ -778,3 +778,124 @@ func BuildValuationSnapshot(input Input, cutoff time.Time, signals *FinancialSig
 	}
 	return snap
 }
+
+func filterValidResearchSourceIDs(ids []string, sources map[string]ResearchSource) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range uniqueStrings(ids, 6) {
+		if _, ok := sources[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func containsForbiddenGuarantee(texts ...string) bool {
+	for _, text := range texts {
+		if containsAnyFold(text, "保证收益", "稳赚", "必然涨停", "必涨", "无风险套利") {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeValuationAndRedFlags validates optional buy-side valuation and
+// red-flag sections against the frozen snapshot sources, stripping unverified
+// entries gracefully instead of discarding an otherwise valid research report.
+func normalizeValuationAndRedFlags(result *ResearchSynthesis, sources map[string]ResearchSource) []string {
+	notes := []string{}
+	if result.Valuation != nil {
+		v := result.Valuation
+		v.Archetype = truncateExactText(strings.TrimSpace(v.Archetype), 60)
+		v.Method = truncateExactText(strings.TrimSpace(v.Method), 100)
+		v.MethodRationale = truncateExactText(strings.TrimSpace(v.MethodRationale), 260)
+		v.CurrentSummary = truncateExactText(strings.TrimSpace(v.CurrentSummary), 260)
+		v.PeerComparison = truncateExactText(strings.TrimSpace(v.PeerComparison), 220)
+		v.SourceIDs = filterValidResearchSourceIDs(v.SourceIDs, sources)
+
+		cleanSegments := make([]ValuationSegmentBreakdown, 0, min(6, len(v.Segments)))
+		for _, seg := range v.Segments {
+			seg.Name = truncateExactText(strings.TrimSpace(seg.Name), 40)
+			seg.RevenueShare = truncateExactText(strings.TrimSpace(seg.RevenueShare), 30)
+			seg.GrossMargin = truncateExactText(strings.TrimSpace(seg.GrossMargin), 30)
+			seg.ValuationLens = truncateExactText(strings.TrimSpace(seg.ValuationLens), 100)
+			seg.Notes = truncateExactText(strings.TrimSpace(seg.Notes), 180)
+			seg.SourceIDs = filterValidResearchSourceIDs(seg.SourceIDs, sources)
+			if seg.Name == "" || seg.ValuationLens == "" || len(seg.SourceIDs) == 0 || containsForbiddenGuarantee(seg.ValuationLens, seg.Notes) {
+				continue
+			}
+			cleanSegments = append(cleanSegments, seg)
+			if len(cleanSegments) == 6 {
+				break
+			}
+		}
+		v.Segments = cleanSegments
+
+		cleanBands := make([]ValuationScenarioBand, 0, 3)
+		seenBand := map[string]bool{}
+		for _, band := range v.ScenarioBands {
+			band.Key = strings.ToLower(strings.TrimSpace(band.Key))
+			switch band.Key {
+			case "conservative", "base", "optimistic":
+			default:
+				continue
+			}
+			if seenBand[band.Key] {
+				continue
+			}
+			band.Label = truncateExactText(strings.TrimSpace(band.Label), 30)
+			if band.Label == "" {
+				band.Label = map[string]string{"conservative": "保守情景", "base": "中性基准", "optimistic": "乐观弹性"}[band.Key]
+			}
+			band.Valuation = truncateExactText(strings.TrimSpace(band.Valuation), 120)
+			band.Assumptions = truncateExactText(strings.TrimSpace(band.Assumptions), 200)
+			band.SourceIDs = filterValidResearchSourceIDs(band.SourceIDs, sources)
+			if band.Valuation == "" || band.Assumptions == "" || len(band.SourceIDs) == 0 || containsForbiddenGuarantee(band.Valuation, band.Assumptions) {
+				continue
+			}
+			seenBand[band.Key] = true
+			cleanBands = append(cleanBands, band)
+		}
+		v.ScenarioBands = cleanBands
+
+		if v.Method == "" || len(v.SourceIDs) == 0 || containsForbiddenGuarantee(v.Method, v.MethodRationale, v.CurrentSummary, v.PeerComparison) {
+			result.Valuation = nil
+			notes = append(notes, "估值评估部分缺少有效来源编号或含禁用表述，已略去未核验估值卡片")
+		}
+	}
+
+	if len(result.RedFlags) > 0 {
+		cleanFlags := make([]ResearchRedFlag, 0, min(5, len(result.RedFlags)))
+		seenTitle := map[string]bool{}
+		for _, flag := range result.RedFlags {
+			flag.Title = truncateExactText(strings.TrimSpace(flag.Title), 60)
+			flag.Detail = truncateExactText(strings.TrimSpace(flag.Detail), 220)
+			flag.VerificationMetric = truncateExactText(strings.TrimSpace(flag.VerificationMetric), 160)
+			flag.SourceIDs = filterValidResearchSourceIDs(flag.SourceIDs, sources)
+			switch strings.ToLower(strings.TrimSpace(flag.Severity)) {
+			case "high", "medium", "watch":
+				flag.Severity = strings.ToLower(strings.TrimSpace(flag.Severity))
+			default:
+				flag.Severity = "medium"
+			}
+			switch strings.ToLower(strings.TrimSpace(flag.Category)) {
+			case "financial", "dilution", "governance", "business", "valuation":
+				flag.Category = strings.ToLower(strings.TrimSpace(flag.Category))
+			default:
+				flag.Category = "financial"
+			}
+			if flag.Title == "" || flag.Detail == "" || len(flag.SourceIDs) == 0 || seenTitle[flag.Title] || containsForbiddenGuarantee(flag.Title, flag.Detail, flag.VerificationMetric) {
+				continue
+			}
+			seenTitle[flag.Title] = true
+			cleanFlags = append(cleanFlags, flag)
+			if len(cleanFlags) == 5 {
+				break
+			}
+		}
+		if len(cleanFlags) < len(result.RedFlags) {
+			notes = append(notes, "部分排雷项缺少有效来源编号，已自动过滤")
+		}
+		result.RedFlags = cleanFlags
+	}
+	return notes
+}

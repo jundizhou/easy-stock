@@ -479,6 +479,8 @@ func (s *Server) supplementStockResearch(ctx context.Context, snapshot stockanal
 			return nil, nil
 		}
 		return []stockanalysis.ResearchSource{stockanalysis.NewResearchSource("methodology", "本地历史研究经验（非公司事实）", text, "local-methodology", "", time.Time{}, time.Now().UTC())}, nil
+	case "web":
+		return s.supplementStockResearchWeb(ctx, snapshot, question)
 	default:
 		return nil, fmt.Errorf("不允许的补证工具")
 	}

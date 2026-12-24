@@ -10,8 +10,8 @@ import (
 	"easy-stock/backend/internal/foundation"
 )
 
-const ResearchPromptVersion = "stock-research-v11"
-const ResearchValidationVersion = "stock-research-validation-v5"
+const ResearchPromptVersion = "stock-research-v12"
+const ResearchValidationVersion = "stock-research-validation-v6"
 
 type ResearchRequest struct {
 	InstrumentType string        `json:"instrument_type,omitempty"`
@@ -151,45 +151,86 @@ type ResearchDecision struct {
 	ExecutionPrerequisites []string           `json:"execution_prerequisites,omitempty"`
 }
 
+type ValuationSegmentBreakdown struct {
+	Name          string   `json:"name"`
+	RevenueShare  string   `json:"revenue_share,omitempty"`
+	GrossMargin   string   `json:"gross_margin,omitempty"`
+	ValuationLens string   `json:"valuation_lens"`
+	Notes         string   `json:"notes,omitempty"`
+	SourceIDs     []string `json:"source_ids"`
+}
+
+type ValuationScenarioBand struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Valuation   string   `json:"valuation"`
+	Assumptions string   `json:"assumptions"`
+	SourceIDs   []string `json:"source_ids"`
+}
+
+type ResearchValuationAssessment struct {
+	Archetype       string                      `json:"archetype,omitempty"`
+	Method          string                      `json:"method"`
+	MethodRationale string                      `json:"method_rationale"`
+	CurrentSummary  string                      `json:"current_summary"`
+	PeerComparison  string                      `json:"peer_comparison,omitempty"`
+	Segments        []ValuationSegmentBreakdown `json:"segments,omitempty"`
+	ScenarioBands   []ValuationScenarioBand     `json:"scenario_bands,omitempty"`
+	SourceIDs       []string                    `json:"source_ids"`
+}
+
+type ResearchRedFlag struct {
+	Title              string   `json:"title"`
+	Category           string   `json:"category,omitempty"`
+	Severity           string   `json:"severity"`
+	Detail             string   `json:"detail"`
+	VerificationMetric string   `json:"verification_metric"`
+	SourceIDs          []string `json:"source_ids"`
+}
+
 type ResearchSynthesis struct {
-	ETFJudgments     *etfanalysis.Judgments `json:"etf_judgments,omitempty"`
-	TradingLogic     *ResearchTradingLogic  `json:"trading_logic,omitempty"`
-	Headline         string                 `json:"headline"`
-	Thesis           ResearchClaim          `json:"thesis"`
-	Support          []ResearchClaim        `json:"support"`
-	Counter          []ResearchClaim        `json:"counter"`
-	Alternatives     []ResearchClaim        `json:"alternatives"`
-	MainConflict     string                 `json:"main_conflict"`
-	EvidenceLevel       string                 `json:"evidence_level"`
-	EvidenceReasons     []string               `json:"evidence_reasons,omitempty"`
-	Limitations         []string               `json:"limitations"`
-	StandardDisclosures []string               `json:"standard_disclosures,omitempty"`
-	Conditions          []ResearchCondition    `json:"conditions"`
-	InvalidationIDs  []string               `json:"invalidation_ids"`
-	Scenarios        []ResearchScenario     `json:"scenarios"`
-	Decision         ResearchDecision       `json:"decision"`
-	BaselineRelation string                 `json:"baseline_relation"`
-	BaselineReason   string                 `json:"baseline_reason"`
+	ETFJudgments        *etfanalysis.Judgments       `json:"etf_judgments,omitempty"`
+	TradingLogic        *ResearchTradingLogic        `json:"trading_logic,omitempty"`
+	Valuation           *ResearchValuationAssessment `json:"valuation,omitempty"`
+	RedFlags            []ResearchRedFlag            `json:"red_flags,omitempty"`
+	Headline            string                       `json:"headline"`
+	Thesis              ResearchClaim                `json:"thesis"`
+	Support             []ResearchClaim              `json:"support"`
+	Counter             []ResearchClaim              `json:"counter"`
+	Alternatives        []ResearchClaim              `json:"alternatives"`
+	MainConflict        string                       `json:"main_conflict"`
+	EvidenceLevel       string                       `json:"evidence_level"`
+	EvidenceReasons     []string                     `json:"evidence_reasons,omitempty"`
+	Limitations         []string                     `json:"limitations"`
+	StandardDisclosures []string                     `json:"standard_disclosures,omitempty"`
+	Conditions          []ResearchCondition          `json:"conditions"`
+	InvalidationIDs     []string                     `json:"invalidation_ids"`
+	Scenarios           []ResearchScenario           `json:"scenarios"`
+	Decision            ResearchDecision             `json:"decision"`
+	BaselineRelation    string                       `json:"baseline_relation"`
+	BaselineReason      string                       `json:"baseline_reason"`
 }
 
 // ResearchCoreSynthesis and ResearchTradeConditions are kept separate at the
 // model boundary so the model does not have to produce one large nested JSON
 // object. ResearchSynthesis remains the persisted, backward-compatible shape.
 type ResearchCoreSynthesis struct {
-	EvidenceReasons  []string               `json:"evidence_reasons,omitempty"`
-	ETFJudgments     *etfanalysis.Judgments `json:"etf_judgments,omitempty"`
-	TradingLogic     *ResearchTradingLogic  `json:"trading_logic,omitempty"`
-	Headline         string                 `json:"headline"`
-	Thesis           ResearchClaim          `json:"thesis"`
-	Support          []ResearchClaim        `json:"support"`
-	Counter          []ResearchClaim        `json:"counter"`
-	Alternatives     []ResearchClaim        `json:"alternatives"`
-	MainConflict     string                 `json:"main_conflict"`
-	EvidenceLevel       string                 `json:"evidence_level"`
-	Limitations         []string               `json:"limitations"`
-	StandardDisclosures []string               `json:"standard_disclosures,omitempty"`
-	BaselineRelation    string                 `json:"baseline_relation"`
-	BaselineReason   string                 `json:"baseline_reason"`
+	EvidenceReasons     []string                     `json:"evidence_reasons,omitempty"`
+	ETFJudgments        *etfanalysis.Judgments       `json:"etf_judgments,omitempty"`
+	TradingLogic        *ResearchTradingLogic        `json:"trading_logic,omitempty"`
+	Valuation           *ResearchValuationAssessment `json:"valuation,omitempty"`
+	RedFlags            []ResearchRedFlag            `json:"red_flags,omitempty"`
+	Headline            string                       `json:"headline"`
+	Thesis              ResearchClaim                `json:"thesis"`
+	Support             []ResearchClaim              `json:"support"`
+	Counter             []ResearchClaim              `json:"counter"`
+	Alternatives        []ResearchClaim              `json:"alternatives"`
+	MainConflict        string                       `json:"main_conflict"`
+	EvidenceLevel       string                       `json:"evidence_level"`
+	Limitations         []string                     `json:"limitations"`
+	StandardDisclosures []string                     `json:"standard_disclosures,omitempty"`
+	BaselineRelation    string                       `json:"baseline_relation"`
+	BaselineReason      string                       `json:"baseline_reason"`
 }
 
 type ResearchTradeConditions struct {
@@ -229,6 +270,9 @@ type ResearchReport struct {
 	CutoffAt          time.Time                 `json:"cutoff_at"`
 	Sources           []ResearchSource          `json:"sources"`
 	Anchors           []PriceAnchor             `json:"anchors"`
+	ValuationSnapshot *ValuationSnapshot        `json:"valuation_snapshot,omitempty"`
+	FinancialSignals  *FinancialSignalsSnapshot `json:"financial_signals,omitempty"`
+	Segments          *BusinessSegmentsSnapshot `json:"segments,omitempty"`
 	Questions         []ResearchQuestion        `json:"questions"`
 	Attempts          []ResearchAttempt         `json:"attempts"`
 	Compression       ResearchPromptCompression `json:"compression"`

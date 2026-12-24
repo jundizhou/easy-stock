@@ -26,7 +26,7 @@ func validateResearch(result *ResearchSynthesis, snapshot ResearchSnapshot) ([]s
 		notes = append(notes, "未提供直接资金流或板块因果证据，已将题材/资金归因降为待验证假设")
 	}
 	validateClaim := func(claim *ResearchClaim) error {
-		claim.Text = truncateExactText(claim.Text, 350)
+		claim.Text = truncateExactText(claim.Text, 420)
 		if strings.TrimSpace(claim.Text) == "" {
 			return fmt.Errorf("claim缺少text")
 		}
@@ -72,6 +72,7 @@ func validateResearch(result *ResearchSynthesis, snapshot ResearchSnapshot) ([]s
 		return notes, err
 	}
 	notes = append(notes, normalizeTradingLogic(result.TradingLogic, snapshot, validateClaim)...)
+	notes = append(notes, normalizeValuationAndRedFlags(result, sources)...)
 	for _, claims := range []*[]ResearchClaim{&result.Support, &result.Counter, &result.Alternatives} {
 		if len(*claims) > 5 {
 			*claims = (*claims)[:5]
@@ -419,6 +420,18 @@ func repairResearchSourceIDs(result *ResearchSynthesis, sources map[string]Resea
 	}
 	for index := range result.Conditions {
 		repairIDs(&result.Conditions[index].SourceIDs)
+	}
+	if result.Valuation != nil {
+		repairIDs(&result.Valuation.SourceIDs)
+		for i := range result.Valuation.Segments {
+			repairIDs(&result.Valuation.Segments[i].SourceIDs)
+		}
+		for i := range result.Valuation.ScenarioBands {
+			repairIDs(&result.Valuation.ScenarioBands[i].SourceIDs)
+		}
+	}
+	for i := range result.RedFlags {
+		repairIDs(&result.RedFlags[i].SourceIDs)
 	}
 	if result.Decision.PricePlan != nil {
 		repairIDs(&result.Decision.PricePlan.SourceIDs)

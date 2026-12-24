@@ -194,6 +194,26 @@ func buildResearchTradeEvidencePack(snapshot ResearchSnapshot, request ResearchR
 			keep[id] = true
 		}
 	}
+	if core.Valuation != nil {
+		for _, id := range core.Valuation.SourceIDs {
+			keep[id] = true
+		}
+		for _, seg := range core.Valuation.Segments {
+			for _, id := range seg.SourceIDs {
+				keep[id] = true
+			}
+		}
+		for _, band := range core.Valuation.ScenarioBands {
+			for _, id := range band.SourceIDs {
+				keep[id] = true
+			}
+		}
+	}
+	for _, flag := range core.RedFlags {
+		for _, id := range flag.SourceIDs {
+			keep[id] = true
+		}
+	}
 	compact := func(card researchEvidenceCard) researchEvidenceCard {
 		card = compactResearchCardForTrade(card)
 		if card.Kind == "announcement" {

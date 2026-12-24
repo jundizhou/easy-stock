@@ -104,6 +104,7 @@ func stockAnnouncementPrefetchScore(title string) int {
 	for _, midHigh := range []string{
 		"投资者关系活动记录", "调研纪要", "调研记录", "权益分派", "利润分配",
 		"分红", "回购", "重大合同", "中标", "订单", "业绩说明会",
+		"增资", "引战", "战略投资", "H股", "境外发行",
 	} {
 		if strings.Contains(trimmed, midHigh) {
 			return 90
@@ -113,6 +114,7 @@ func stockAnnouncementPrefetchScore(title string) int {
 		"增持", "减持", "股权激励", "员工持股", "并购", "重组", "收购",
 		"股权转让", "产能", "投产", "合作协议", "委托贷款", "担保",
 		"问询", "监管", "诉讼", "停牌", "复牌", "退市", "定增", "可转债",
+		"存货", "资产减值", "信用减值",
 	} {
 		if strings.Contains(trimmed, mid) {
 			return 75
