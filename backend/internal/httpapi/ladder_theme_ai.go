@@ -17,7 +17,9 @@ import (
 	"easy-stock/backend/internal/agent"
 )
 
-const ladderThemeCooldown = 7 * 24 * time.Hour
+const ladderThemeCooldown = 2 * time.Hour
+const ladderThemeFirstResponseTimeout = 35 * time.Second
+const ladderThemeIdleTimeout = 45 * time.Second
 const ladderThemeVersion = 3
 
 // Successful classifications have no automatic expiry. LastAttempt also covers
@@ -213,7 +215,13 @@ func (c *ladderThemeAI) run(input ladderThemeInput, prompter agent.OptionsPrompt
 	defer func() { <-c.slots }()
 	ctx, cancel := context.WithTimeout(agent.WithUsageModule(context.Background(), "ladder-theme-ai"), 90*time.Second)
 	defer cancel()
-	response, err := prompter.PromptWithOptions(ctx, ladderThemePrompt(input), agent.PromptOptions{Sandbox: true, AutoApprove: true, Toolsets: []string{"web"}})
+	response, err := prompter.PromptWithOptions(ctx, ladderThemePrompt(input), agent.PromptOptions{
+		Sandbox:              true,
+		AutoApprove:          true,
+		Toolsets:             []string{"web"},
+		FirstResponseTimeout: ladderThemeFirstResponseTimeout,
+		IdleTimeout:          ladderThemeIdleTimeout,
+	})
 	var result *ladderThemeResult
 	validationError := ""
 	if err == nil {
@@ -240,7 +248,12 @@ func (c *ladderThemeAI) run(input ladderThemeInput, prompter agent.OptionsPrompt
 			e.Error = validationError + "，可手动重试"
 		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			e.Error = "检索超过90秒，已结束本次识别，可稍后手动重试"
+			var promptTimeout *agent.PromptTimeoutError
+			if errors.As(err, &promptTimeout) {
+				e.Error = "检索响应超时，已结束本次识别，可稍后手动重试"
+			} else {
+				e.Error = "检索超过90秒，已结束本次识别，可稍后手动重试"
+			}
 		}
 	} else {
 		now := time.Now()

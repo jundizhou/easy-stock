@@ -35,6 +35,7 @@ import { AIThinkingPanel } from './AIThinkingPanel';
 type Props = {
 	config: BackendConfig | null;
 	refreshKey: number;
+	hidden?: boolean;
 	initialPrompt?: string;
 	initialAnalysisID?: string;
 	onInitialPromptConsumed?: () => void;
@@ -66,7 +67,7 @@ const starterPrompts = [
 	'帮我设计今天的复盘清单，区分事实、预期与明日验证条件。',
 ];
 
-export function AIChatWorkspace({ config, refreshKey, initialPrompt, initialAnalysisID, onInitialPromptConsumed, onOpenSettings }: Props) {
+export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPrompt, initialAnalysisID, onInitialPromptConsumed, onOpenSettings }: Props) {
 	const [conversations, setConversations] = useState<ChatConversation[]>(() => {
 		try {
 			return loadStoredConversations();
@@ -120,7 +121,7 @@ export function AIChatWorkspace({ config, refreshKey, initialPrompt, initialAnal
 
 	useEffect(() => {
 		const stage = messageStageRef.current;
-		stage?.scrollTo({ top: stage.scrollHeight, behavior: 'smooth' });
+		stage?.scrollTo?.({ top: stage.scrollHeight, behavior: 'smooth' });
 	}, [activeConversation?.messages.length, sending]);
 
 	useEffect(() => {
@@ -455,7 +456,7 @@ export function AIChatWorkspace({ config, refreshKey, initialPrompt, initialAnal
 	};
 
 	return (
-		<section className="ai-chat-workspace">
+		<section className="ai-chat-workspace" hidden={hidden} style={hidden ? { display: 'none' } : undefined}>
 			<aside className="ai-thread-rail">
 				<header><div><span>AI WORKSPACE</span><strong>对话记录</strong></div><button type="button" onClick={newConversation} title="新建对话"><MessageSquarePlus size={17} /></button></header>
 				<div className="ai-thread-list" role="region" aria-label="对话列表" tabIndex={0}>
