@@ -461,9 +461,10 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 		}
 	};
 
-	const persistSettings = async () => {
+	const persistSettings = async (options?: { includeAgent?: boolean }) => {
 		if (!config) throw new Error('后端尚未连接');
 		if (!notifications) throw new Error('通知配置尚未读取成功，请重新打开设置后重试');
+		const includeAgent = options?.includeAgent ?? (agent.ready && agent.dirty);
 		const credentials: Record<string, string> = {};
 		for (const key of ['tushare_token', 'ths_cookie', 'xueqiu_cookie', 'eastmoney_cookie'] as SecretKey[]) {
 			if (secrets[key].trim()) credentials[key] = secrets[key].trim();
@@ -475,9 +476,9 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 		const payload = await requestJSON<{ data: AppSettings; agent_settings?: AgentSettings }>(config, '/api/v1/settings', {
 			method: 'PUT',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ agent_settings: agent.dirty ? agent.update : undefined, notifications: notificationsUpdate(notifications), agent_runtime: agentRuntime, llm: { response_timeout_seconds: responseTimeoutSeconds }, llm_profiles: modelProfiles, active_llm_profile_id: activeLLMProfileID, credentials, review_automation: { profiles: reviewProfiles.map((profile) => ({ id: profile.id, source: profile.source, name: profile.name.trim(), base_url: profile.base_url.trim(), credential: profile.credential_value.trim() || undefined, clear_credential: profile.clear_credential, sync_hour: profile.sync_hour, auto_analyze: profile.auto_analyze, enabled: profile.enabled })) }, clear_secrets: [...clearSecrets].filter((key) => key !== 'llm_api_key') }),
+			body: JSON.stringify({ agent_settings: includeAgent ? agent.update : undefined, notifications: notificationsUpdate(notifications), agent_runtime: agentRuntime, llm: { response_timeout_seconds: responseTimeoutSeconds }, llm_profiles: modelProfiles, active_llm_profile_id: activeLLMProfileID, credentials, review_automation: { profiles: reviewProfiles.map((profile) => ({ id: profile.id, source: profile.source, name: profile.name.trim(), base_url: profile.base_url.trim(), credential: profile.credential_value.trim() || undefined, clear_credential: profile.clear_credential, sync_hour: profile.sync_hour, auto_analyze: profile.auto_analyze, enabled: profile.enabled })) }, clear_secrets: [...clearSecrets].filter((key) => key !== 'llm_api_key') }),
 		});
-		if (agent.dirty) {
+		if (includeAgent) {
 			if (!payload.agent_settings) throw new Error('保存响应缺少 Skill/MCP 配置，请重新读取确认');
 			agent.acceptSaved(payload.agent_settings);
 		}
@@ -517,6 +518,22 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 		}
 	};
 
+	const saveWithoutAgent = async () => {
+		if (!config || !notifications || saving || agent.loading || agent.dirty) return;
+		setState('saving');
+		setMessage('');
+		try {
+			await agent.run(async () => { await persistSettings({ includeAgent: false }); }, { allowWithoutAgent: true });
+			setState('saved');
+			setMessage('模型与基础设置已保存（未改动原有 Skill/MCP 配置）');
+			onSaved?.();
+			onClose();
+		} catch (error) {
+			setState('error');
+			setMessage(error instanceof Error && error.message ? `保存失败：${error.message}` : '保存失败');
+		}
+	};
+
 	const testConnection = async () => {
 		if (!config || !notifications || saving) return;
 		setState('saving');
@@ -524,7 +541,8 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 		setTestState('testing');
 		setTestResult(null);
 		try {
-			await agent.run(async () => { await persistSettings(); });
+			const allowWithoutAgent = !agent.ready && !agent.dirty;
+			await agent.run(async () => { await persistSettings({ includeAgent: agent.ready && agent.dirty }); }, { allowWithoutAgent });
 			const payload = await requestJSON<{ data: LLMConnectionTestResult }>(config, '/api/v1/settings/llm/test', { method: 'POST' });
 			setTestResult(payload.data);
 			setTestState('success');
@@ -607,7 +625,7 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 							<label className="settings-timeout-field"><span>模型响应等待时间（秒）</span><input type="number" min={30} max={3600} step={30} value={responseTimeoutSeconds} onChange={(event) => setResponseTimeoutSeconds(Number(event.target.value) || defaultResponseTimeoutSeconds)} /><small>默认 300 秒，范围 30–3600 秒；模型长时间无响应时将等待更久再重试。</small></label>
 							<div className={`llm-connection-test ${testState}`}>
 								<div><PlugZap size={17} /><span><strong>{testState === 'success' ? 'Agent 模型连接可用' : testState === 'error' ? '连接测试未通过' : testState === 'testing' ? 'Agent 正在请求模型' : 'Agent 真实模型探针'}</strong><small>{testResult ? `${testResult.runtime === 'codex' ? 'Codex' : 'Hermes'} · ${testResult.model} · ${testResult.api_mode} · ${testResult.latency_ms}ms · ${testResult.response}` : '自动检测会发送一次简短的 Responses 请求；密钥或网络错误会保留原设置。保存后可测试当前引擎。'}</small></span></div>
-								<button type="button" onClick={testConnection} disabled={!config || !notifications || !agent.ready || agent.loading || saving}>{testState === 'testing' ? <LoaderCircle className="spin" size={15} /> : <PlugZap size={15} />}保存并测试连接</button>
+								<button type="button" onClick={testConnection} disabled={!config || !notifications || (!agent.ready && agent.dirty) || agent.loading || saving}>{testState === 'testing' ? <LoaderCircle className="spin" size={15} /> : <PlugZap size={15} />}保存并测试连接</button>
 							</div>
 						</SettingsSection>
 
@@ -648,6 +666,7 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 						<footer className="settings-footer">
 							<div className={`settings-message ${state}`} role={state === 'error' ? 'alert' : 'status'}>{state === 'saved' && <CheckCircle2 size={15} />}{state === 'error' && <CircleAlert size={15} />}<span>{message || '留空的模型密钥会保留已保存的值。'}</span></div>
 							<button type="button" onClick={closeSettings} disabled={saving}>取消</button>
+							{!agent.ready && !agent.loading && !agent.dirty && <button type="button" onClick={() => void saveWithoutAgent()} disabled={!config || !notifications || saving}>{state === 'saving' ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}仅保存模型与引擎设置</button>}
 							<button type="submit" className="settings-save" data-llm-setup-target="save" disabled={!config || !notifications || !agent.ready || agent.loading || saving}>{state === 'saving' ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}保存设置</button>
 						</footer>
 						</fieldset>
