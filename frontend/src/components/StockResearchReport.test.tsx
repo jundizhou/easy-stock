@@ -131,4 +131,63 @@ describe('Evidence-led stock research',()=>{
 		const deepMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: deepLimited }} onDeepen={() => {}} />);
 		expect(deepMarkup).toContain('重新拉取并重评');
 	});
+	it('renders valuation archetype, SOTP segments, quarterly inflection table, and buy-side red flags', () => {
+		const buysideReport: ResearchReport = {
+			...report,
+			evidence_level: 'sufficient',
+			limitations: [],
+			valuation_snapshot: {
+				total_market_cap: 309.54e8,
+				float_market_cap: 309.54e8,
+				revenue_ttm: 47.51e8,
+				ps_ttm: 6.52,
+				ev: 286.64e8,
+				ev_sales_ttm: 6.03,
+				pe_ttm_negative: true,
+				pb: 5.16,
+				net_cash: 22.90e8,
+				peers: { peer_group: '行业：半导体', sample_count: 10, pb_median: 8.0 },
+				archetype: {
+					key: 'high_rd_growth',
+					label: '高研发硬科技 / 成长拐点型',
+					primary_methods: ['PS-TTM / EV/Sales', '分部估值（SOTP）'],
+					rationale: '高研发投入导致静态PE失真',
+					key_checkpoints: ['单季扣非转正'],
+					pitfalls: ['避免静态PE误杀'],
+				},
+				definition: '客观计算',
+			},
+			valuation: {
+				archetype: '高研发硬科技 / 成长拐点型',
+				method: 'PS-TTM / EV/Sales + 分部估值（SOTP）',
+				method_rationale: '扭亏初期宜按PS与分部毛利结构拆解估值',
+				current_summary: '总市值309.54亿，PS-TTM 6.52x，EV/Sales 6.03x',
+				peer_comparison: 'PB 5.16x 低于半导体样本中位数 8.00x',
+				segments: [{ name: '芯片定制业务', revenue_share: '13.1%', gross_margin: '37.0%', valuation_lens: 'AI ASIC高弹性引擎', source_ids: ['m-price'] }],
+				scenario_bands: [{ key: 'base', label: '中性基准', valuation: '参考6-8x PS中枢', assumptions: 'ASIC交付与智能SoC放量', source_ids: ['m-price'] }],
+				source_ids: ['m-price'],
+			},
+			financial_signals: {
+				latest_report_date: '2026-09-30',
+				quarterly: [{ quarter: '2026Q3', report_date: '2026-09-30', revenue: 13.63e8, revenue_yoy: 34.5, net_profit: 2.08e8, deducted_net_profit: 1.44e8, research_ratio: 21.6, cumulative_gross_margin: 30.8 }],
+				signals: ['2026Q3单季扣非归母净利转正至1.44亿元（盈利拐点信号）'],
+				definition: '单季拆分',
+			},
+			red_flags: [{ title: '存货同比+70%的跌价风险', category: 'financial', severity: 'high', detail: '期末存货26.13亿，占滚动营收55%', verification_metric: '年报存货跌价计提小于2亿且去化顺畅', source_ids: ['m-price'] }],
+		};
+		const html = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: buysideReport }} />);
+		expect(html).toContain('PS-TTM / EV/Sales + 分部估值（SOTP）');
+		expect(html).toContain('亏损/不适用');
+		expect(html).toContain('6.52x');
+		expect(html).toContain('6.03x');
+		expect(html).toContain('芯片定制业务');
+		expect(html).toContain('AI ASIC高弹性引擎');
+		expect(html).toContain('2026Q3');
+		expect(html).toContain('1.44 亿');
+		expect(html).toContain('存货同比+70%的跌价风险');
+		expect(html).toContain('年报存货跌价计提小于2亿且去化顺畅');
+		const exported = researchPlanText({ ...analysis, research_report: buysideReport });
+		expect(exported).toContain('估值方法（高研发硬科技 / 成长拐点型）');
+		expect(exported).toContain('买方排雷 [high] 存货同比+70%的跌价风险');
+	});
 });

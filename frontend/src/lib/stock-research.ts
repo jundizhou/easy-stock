@@ -9,9 +9,57 @@ export type ResearchTradingLogic = { business?: ResearchClaim | null; mainlines:
 export type ResearchCondition = { id: string; text: string; metric: string; operator: string; anchor_id?: string; threshold?: number; window: string; source_ids: string[]; status: string };
 export type ResearchScenario = { key: string; name: string; description: string; condition_ids: string[]; response: string };
 export type ETFJudgment = { status: string; text: string; evidence_level: string; source_ids: string[] };
+export type QuarterlyFinancialRow = {
+	quarter: string; report_date: string; revenue: number; revenue_yoy?: number; revenue_qoq?: number;
+	net_profit: number; net_profit_yoy?: number; deducted_net_profit?: number; deducted_net_profit_yoy?: number;
+	operating_cash_flow?: number; research_expense?: number; research_ratio?: number; cumulative_gross_margin?: number;
+};
+export type FinancialSignalsSnapshot = {
+	latest_report_date: string; latest_report_name?: string; revenue_ttm?: number; quarterly?: QuarterlyFinancialRow[];
+	research_ratio?: number; research_ratio_prior_year?: number; research_ratio_delta_pp?: number;
+	operating_cash_flow?: number; cash_and_equivalents?: number; interest_bearing_debt?: number; net_cash?: number;
+	inventory?: number; inventory_yoy?: number; inventory_to_revenue_ttm?: number;
+	contract_liabilities?: number; contract_liabilities_yoy?: number; accounts_receivable?: number; goodwill?: number;
+	parent_equity?: number; minority_equity?: number; signals?: string[]; definition: string;
+};
+export type ValuationArchetypeProfile = {
+	key: string; label: string; primary_methods: string[]; secondary_methods?: string[];
+	rationale: string; key_checkpoints: string[]; pitfalls: string[];
+};
+export type PeerValuationSummary = {
+	peer_group: string; sample_count: number; pe_ttm_median?: number; pe_sample_count?: number;
+	pb_median?: number; pb_sample_count?: number; market_cap_median?: number; relative_pe_ratio?: number; relative_pb_ratio?: number;
+};
+export type ValuationSnapshot = {
+	trade_date?: string; source?: string; total_market_cap?: number; float_market_cap?: number; revenue_ttm?: number;
+	pe_ttm?: number; pe_ttm_negative?: boolean; pb?: number; ps_ttm?: number; ev?: number; ev_sales_ttm?: number; dividend_yield?: number;
+	cash_and_equivalents?: number; interest_bearing_debt?: number; net_cash?: number;
+	peers?: PeerValuationSummary; archetype: ValuationArchetypeProfile; definition: string;
+};
+export type BusinessSegmentItem = {
+	symbol: string; report_date: string; classification: string; name: string; revenue: number; revenue_ratio: number; gross_margin?: number;
+};
+export type BusinessSegmentsSnapshot = {
+	product_report_date?: string; products?: BusinessSegmentItem[]; region_report_date?: string; regions?: BusinessSegmentItem[];
+	has_margin_dispersion?: boolean; summary?: string;
+};
+export type ValuationSegmentBreakdown = { name: string; revenue_share?: string; gross_margin?: string; valuation_lens: string; notes?: string; source_ids: string[] };
+export type ValuationScenarioBand = { key: 'conservative' | 'base' | 'optimistic' | string; label: string; valuation: string; assumptions: string; source_ids: string[] };
+export type ResearchValuationAssessment = {
+	archetype?: string; method: string; method_rationale: string; current_summary: string; peer_comparison?: string;
+	segments?: ValuationSegmentBreakdown[]; scenario_bands?: ValuationScenarioBand[]; source_ids: string[];
+};
+export type ResearchRedFlag = {
+	title: string; category?: string; severity: 'high' | 'medium' | 'watch' | string; detail: string; verification_metric: string; source_ids: string[];
+};
 export type ResearchReport = {
 	etf_judgments?: { technical?: ETFJudgment; news?: ETFJudgment; underlying: ETFJudgment; product: ETFJudgment; entry: ETFJudgment };
 	trading_logic?: ResearchTradingLogic | null;
+	valuation?: ResearchValuationAssessment | null;
+	red_flags?: ResearchRedFlag[];
+	valuation_snapshot?: ValuationSnapshot | null;
+	financial_signals?: FinancialSignalsSnapshot | null;
+	segments?: BusinessSegmentsSnapshot | null;
 	headline: string; thesis: ResearchClaim; support: ResearchClaim[]; counter: ResearchClaim[]; alternatives: ResearchClaim[];
 	main_conflict: string; evidence_level: string; evidence_reasons?: string[]; limitations: string[]; standard_disclosures?: string[]; conditions: ResearchCondition[]; invalidation_ids: string[];
 	scenarios: ResearchScenario[];
@@ -67,6 +115,13 @@ export function researchPlanText(analysis: InstrumentAnalysis) {
 			...report.trading_logic.gaps.map((gap) => `逻辑待核实：${gap}`),
 		] : []),
 		...researchEvidenceReasons(report).map((reason) => `证据评估依据：${reason}`),
+		...(report.valuation ? [
+			`估值方法（${report.valuation.archetype || report.valuation_snapshot?.archetype.label || '画像适配'}）：${report.valuation.method}；理由：${report.valuation.method_rationale} [${report.valuation.source_ids.join(', ')}]`,
+			`当前估值：${report.valuation.current_summary}${report.valuation.peer_comparison ? `；同业对照：${report.valuation.peer_comparison}` : ''}`,
+			...(report.valuation.segments || []).map((seg) => `分部拆解 ${seg.name}：${[seg.revenue_share, seg.gross_margin, seg.valuation_lens, seg.notes].filter(Boolean).join(' · ')} [${seg.source_ids.join(', ')}]`),
+			...(report.valuation.scenario_bands || []).map((band) => `估值情景 ${band.label}：${band.valuation}；假设：${band.assumptions} [${band.source_ids.join(', ')}]`),
+		] : []),
+		...(report.red_flags || []).map((flag) => `买方排雷 [${flag.severity}] ${flag.title}：${flag.detail}${flag.verification_metric ? `；排雷/证伪指标：${flag.verification_metric}` : ''} [${flag.source_ids.join(', ')}]`),
 		...report.support.map((claim) => `支持：${claim.text} [${claim.source_ids.join(', ')}]`),
 		...report.counter.map((claim) => `反证：${claim.text} [${claim.source_ids.join(', ')}]`),
 		...report.alternatives.map((claim) => `替代解释：${claim.text} [${claim.source_ids.join(', ')}]`),

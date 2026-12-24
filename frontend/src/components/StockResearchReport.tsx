@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import './stock-research.css';
-import { ArrowUpRight, CheckCircle2, ChevronDown, CircleAlert, FileText, GitBranch, History, ListChecks, LoaderCircle, Play, Scale, SearchCheck, ShieldCheck, Square, TrendingDown, TrendingUp, Trash2, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, BarChart3, CheckCircle2, ChevronDown, CircleAlert, FileText, GitBranch, History, Layers, ListChecks, LoaderCircle, Play, Scale, SearchCheck, ShieldAlert, ShieldCheck, Square, TrendingDown, TrendingUp, Trash2, type LucideIcon } from 'lucide-react';
 import type { InstrumentAnalysis } from '../lib/backend';
-import { conditionStatusLabel, etfJudgmentEntries, etfJudgmentTitle, etfJudgmentStatusLabel, evidenceLevelLabel, isResearchRunning, researchEvidenceReasons, researchConditionValue, researchLevelLabel, safeResearchURL, type ResearchClaim, type ResearchJob, type ResearchJobSummary, type ResearchReport, type ResearchRequest, type ResearchVerification } from '../lib/stock-research';
+import { conditionStatusLabel, etfJudgmentEntries, etfJudgmentTitle, etfJudgmentStatusLabel, evidenceLevelLabel, isResearchRunning, researchEvidenceReasons, researchConditionValue, researchLevelLabel, safeResearchURL, type BusinessSegmentsSnapshot, type FinancialSignalsSnapshot, type ResearchClaim, type ResearchJob, type ResearchJobSummary, type ResearchRedFlag, type ResearchReport, type ResearchRequest, type ResearchValuationAssessment, type ResearchVerification, type ValuationSnapshot } from '../lib/stock-research';
 
 export function StockResearchOptions({ isETF = false, purpose, horizon, cost, costError, onPurpose, onHorizon, onCost }: { isETF?: boolean; purpose: ResearchRequest['purpose']; horizon: ResearchRequest['horizon']; cost: string; costError?: string; onPurpose: (value: ResearchRequest['purpose']) => void; onHorizon: (value: ResearchRequest['horizon']) => void; onCost: (value: string) => void }) {
 	return <div className="stock-research-options">
@@ -69,6 +69,8 @@ export function StockResearchReportView({ analysis, view = 'research', verificat
 		{tab === 'evidence' ? <ResearchEvidence report={report} selectedID={sourceID} /> : <>
 			{evidenceReasons.length > 0 && <ResearchPanel label="证据覆盖" title={analysis.instrument_type === 'etf' ? '仍需补证的研究问题' : `证据${evidenceLevelLabel(report.evidence_level)}的原因`} icon={CircleAlert} ariaLabel="证据评估依据" action={deepenButton}><ul>{evidenceReasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></ResearchPanel>}
 			{view === 'research' && <>{report.etf_judgments && <div className={`etf-judgments ${report.etf_judgments.technical ? 'etf-judgments-direction' : ''}`}>{etfJudgmentEntries(report.etf_judgments).map(([key, card]) => <ResearchPanel key={key} label={`${etfJudgmentStatusLabel(card.status)} · 证据${evidenceLevelLabel(card.evidence_level)}`} title={etfJudgmentTitle(key)} icon={SearchCheck}><Claim claim={{text: card.text, kind: 'inference', source_ids: card.source_ids}} onSource={openSource} /></ResearchPanel>)}</div>}<ResearchPanel label="研究结论" title="核心判断" icon={SearchCheck} className="stock-research-thesis"><h3>{report.headline}</h3><Claim claim={report.thesis} onSource={openSource} /><div className="stock-research-conflict"><strong>核心分歧</strong><p>{report.main_conflict || '暂未形成明确的分歧判断'}</p></div></ResearchPanel>
+			{analysis.instrument_type !== 'etf' && (report.valuation || report.valuation_snapshot || report.segments) && <ResearchValuationPanel valuation={report.valuation} snapshot={report.valuation_snapshot} segments={report.segments} onSource={openSource} />}
+			{analysis.instrument_type !== 'etf' && (report.financial_signals || (report.red_flags && report.red_flags.length > 0)) && <ResearchQualityRedFlagsPanel signals={report.financial_signals} redFlags={report.red_flags} onSource={openSource} />}
 			<div className="stock-research-arguments"><ResearchPanel label="正向证据" title="支持依据" icon={TrendingUp} className="stock-research-support">{report.support.length ? report.support.map((claim, i) => <Claim key={i} claim={claim} onSource={openSource} />) : <p>尚未取得足够支持依据</p>}</ResearchPanel><ResearchPanel label="反向证据" title="反对依据" icon={TrendingDown} className="stock-research-counter">{report.counter.length ? report.counter.map((claim, i) => <Claim key={i} claim={claim} onSource={openSource} />) : <p>未取得直接反证，不代表不存在风险</p>}</ResearchPanel></div>
 			{report.alternatives.length > 0 && <ResearchPanel label="其他可能性" title="替代解释" icon={GitBranch}><div className="stock-research-alternatives">{report.alternatives.map((claim, i) => <Claim key={i} claim={claim} onSource={openSource} />)}</div></ResearchPanel>}
 			{analysis.instrument_type !== 'etf' && <ResearchPanel label="量化对照" title={report.baseline_relation === 'disagree' ? '与量化基线存在分歧' : report.baseline_relation === 'agree' ? '与量化基线方向一致' : '尚不足以与量化基线比较'} icon={Scale} className="stock-research-baseline"><p>{report.baseline_reason}</p><span>量化基线 {analysis.scorecard.overall} · AI未改写基线分数</span></ResearchPanel>}</>}
@@ -114,5 +116,109 @@ function ResearchEvidence({ report, selectedID }: { report: ResearchReport; sele
 }
 
 function formatDate(value: string) { const date = new Date(value); return Number.isNaN(date.getTime()) || date.getFullYear() < 2000 ? '时间未知' : date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+
+function formatYiAmount(yuan?: number) {
+	if (yuan == null || !Number.isFinite(yuan)) return '--';
+	return `${(yuan / 1e8).toFixed(2)} 亿`;
+}
+
+function formatMultiple(value?: number, suffix = 'x') {
+	if (value == null || !Number.isFinite(value)) return '--';
+	return `${value.toFixed(2)}${suffix}`;
+}
+
+function formatSignedPercent(value?: number) {
+	if (value == null || !Number.isFinite(value)) return '--';
+	return `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`;
+}
+
+function SourceButtons({ ids, onSource }: { ids?: string[]; onSource: (id: string) => void }) {
+	if (!ids?.length) return null;
+	return <div className="stock-research-source-chips">{ids.map((id) => <button type="button" key={id} onClick={() => onSource(id)} title={`查看证据 ${id}`}><FileText size={12} />{id}</button>)}</div>;
+}
+
+function ResearchValuationPanel({ valuation, snapshot, segments, onSource }: { valuation?: ResearchValuationAssessment | null; snapshot?: ValuationSnapshot | null; segments?: BusinessSegmentsSnapshot | null; onSource: (id: string) => void }) {
+	const archetypeLabel = valuation?.archetype || snapshot?.archetype?.label || '估值框架';
+	const methodLabel = valuation?.method || snapshot?.archetype?.primary_methods?.join(' + ') || '综合估值评估';
+	const metrics: Array<{ label: string; value: string; hint?: string }> = [];
+	if (snapshot) {
+		if (snapshot.total_market_cap != null) metrics.push({ label: '总市值', value: formatYiAmount(snapshot.total_market_cap), hint: snapshot.float_market_cap != null ? `流通 ${formatYiAmount(snapshot.float_market_cap)}` : undefined });
+		if (snapshot.ps_ttm != null) metrics.push({ label: 'PS-TTM', value: formatMultiple(snapshot.ps_ttm), hint: snapshot.revenue_ttm != null ? `TTM营收 ${formatYiAmount(snapshot.revenue_ttm)}` : undefined });
+		if (snapshot.ev_sales_ttm != null) metrics.push({ label: 'EV/Sales', value: formatMultiple(snapshot.ev_sales_ttm), hint: snapshot.ev != null ? `EV ${formatYiAmount(snapshot.ev)}` : undefined });
+		if (snapshot.pe_ttm_negative) metrics.push({ label: 'PE-TTM', value: '亏损/不适用', hint: '滚动利润为负' });
+		else if (snapshot.pe_ttm != null) metrics.push({ label: 'PE-TTM', value: formatMultiple(snapshot.pe_ttm), hint: snapshot.peers?.pe_ttm_median != null ? `同业中位 ${formatMultiple(snapshot.peers.pe_ttm_median)}` : undefined });
+		if (snapshot.pb != null) metrics.push({ label: 'PB', value: formatMultiple(snapshot.pb), hint: snapshot.peers?.pb_median != null ? `同业中位 ${formatMultiple(snapshot.peers.pb_median)}` : undefined });
+		if (snapshot.dividend_yield != null) metrics.push({ label: '股息率', value: `${snapshot.dividend_yield.toFixed(2)}%` });
+		if (snapshot.net_cash != null) metrics.push({ label: '净现金', value: formatYiAmount(snapshot.net_cash), hint: snapshot.cash_and_equivalents != null ? `现金+理财 ${formatYiAmount(snapshot.cash_and_equivalents)}` : undefined });
+	}
+	const hasAISegments = Boolean(valuation?.segments?.length);
+	const hasF10Products = Boolean(segments?.products?.length);
+	return <ResearchPanel label={archetypeLabel} title={`估值定价与分部视角 · ${methodLabel}`} icon={Layers} className="stock-research-valuation">
+		{metrics.length > 0 && <div className="stock-research-kpi-grid">{metrics.map((item) => <div key={item.label} className="stock-research-kpi"><span>{item.label}</span><strong>{item.value}</strong>{item.hint && <small>{item.hint}</small>}</div>)}</div>}
+		{valuation ? <div className="stock-research-valuation-copy">
+			<p><strong>方法适配：</strong>{valuation.method_rationale}</p>
+			<p><strong>估值现状：</strong>{valuation.current_summary}{valuation.peer_comparison ? ` ${valuation.peer_comparison}` : ''}</p>
+			<SourceButtons ids={valuation.source_ids} onSource={onSource} />
+		</div> : snapshot?.archetype?.rationale ? <p className="stock-research-muted">{snapshot.archetype.rationale}</p> : null}
+		{(hasAISegments || hasF10Products) && <div className="stock-research-segments">
+			<div className="stock-research-subhead"><strong>分部业务结构{hasAISegments ? '与 SOTP 视角' : `（${segments?.product_report_date || 'F10 披露'}）`}</strong>{segments?.has_margin_dispersion && <span className="stock-research-pill">毛利率显著分化</span>}</div>
+			{hasAISegments ? <div className="stock-research-segment-grid">{valuation!.segments!.map((seg, i) => <article key={`${seg.name}-${i}`} className="stock-research-segment-card">
+				<header><strong>{seg.name}</strong><div>{seg.revenue_share && <span>占比 {seg.revenue_share}</span>}{seg.gross_margin && <span>毛利 {seg.gross_margin}</span>}</div></header>
+				<p className="stock-research-segment-lens">{seg.valuation_lens}</p>
+				{seg.notes && <p>{seg.notes}</p>}
+				<SourceButtons ids={seg.source_ids} onSource={onSource} />
+			</article>)}</div> : <div className="stock-research-segment-bars">{segments!.products!.slice(0, 6).map((seg) => <div key={seg.name} className="stock-research-segment-bar">
+				<div><strong>{seg.name}</strong><span>{formatYiAmount(seg.revenue)} · 占比 {seg.revenue_ratio.toFixed(1)}%{seg.gross_margin != null ? ` · 毛利率 ${seg.gross_margin.toFixed(1)}%` : ''}</span></div>
+				<i style={{ width: `${Math.min(100, Math.max(2, seg.revenue_ratio))}%` }} />
+			</div>)}</div>}
+		</div>}
+		{!!valuation?.scenario_bands?.length && <div className="stock-research-bands">
+			<div className="stock-research-subhead"><strong>三情景估值推演</strong><small>条件化研究推演 · 非目标价或收益承诺</small></div>
+			<div className="stock-research-scenarios">{valuation.scenario_bands.map((band) => <article key={band.key} className={`stock-research-band-card ${band.key}`}>
+				<header><strong>{band.label}</strong><span>{band.valuation}</span></header>
+				<p>{band.assumptions}</p>
+				<SourceButtons ids={band.source_ids} onSource={onSource} />
+			</article>)}</div>
+		</div>}
+	</ResearchPanel>;
+}
+
+const redFlagSeverityLabel = (severity: string) => ({ high: '高关注', medium: '中度关注', watch: '持续跟踪' }[severity] || '关注');
+const redFlagCategoryLabel = (category?: string) => ({ financial: '财务质量', dilution: '股权/稀释', governance: '减持/治理', business: '经营兑现', valuation: '估值风险' }[category || ''] || '风险排雷');
+
+function ResearchQualityRedFlagsPanel({ signals, redFlags, onSource }: { signals?: FinancialSignalsSnapshot | null; redFlags?: ResearchRedFlag[]; onSource: (id: string) => void }) {
+	const quarterly = signals?.quarterly || [];
+	const signalTags = signals?.signals || [];
+	const flags = redFlags || [];
+	if (!quarterly.length && !signalTags.length && !flags.length) return null;
+	return <ResearchPanel label="买方排雷与拐点" title="单季财务拐点与核心风险排雷" icon={flags.length ? ShieldAlert : BarChart3} className="stock-research-quality">
+		{quarterly.length > 0 && <div className="stock-research-quarterly">
+			<div className="stock-research-subhead"><strong>单季财务拆解（最新至多 4 季）</strong><small>由相邻累计财报确定性拆算</small></div>
+			<div className="stock-research-table-wrap"><table><thead><tr><th>单季</th><th>单季营收</th><th>营收同比</th><th>单季扣非净利</th><th>单季研发费率</th><th>累计毛利率</th></tr></thead><tbody>
+				{quarterly.map((row) => <tr key={row.quarter}>
+					<td><strong>{row.quarter}</strong></td>
+					<td>{formatYiAmount(row.revenue)}</td>
+					<td>{formatSignedPercent(row.revenue_yoy)}</td>
+					<td className={row.deducted_net_profit != null ? (row.deducted_net_profit > 0 ? 'pos' : 'neg') : ''}>{row.deducted_net_profit != null ? formatYiAmount(row.deducted_net_profit) : '--'}</td>
+					<td>{row.research_ratio != null ? `${row.research_ratio.toFixed(1)}%` : '--'}</td>
+					<td>{row.cumulative_gross_margin != null ? `${row.cumulative_gross_margin.toFixed(1)}%` : '--'}</td>
+				</tr>)}
+			</tbody></table></div>
+		</div>}
+		{signalTags.length > 0 && <div className="stock-research-signal-list">
+			<div className="stock-research-subhead"><strong>财报特征与资产质量信号</strong></div>
+			<ul>{signalTags.map((sig, i) => <li key={i}>{sig}</li>)}</ul>
+		</div>}
+		{flags.length > 0 && <div className="stock-research-redflags">
+			<div className="stock-research-subhead"><strong>买方排雷与证伪清单</strong><small>每项均附可跟踪排雷/一票否决指标</small></div>
+			<div className="stock-research-redflag-grid">{flags.map((flag, i) => <article key={`${flag.title}-${i}`} className={`stock-research-redflag ${flag.severity}`}>
+				<header><span className={`severity ${flag.severity}`}>{redFlagSeverityLabel(flag.severity)}</span><span className="category">{redFlagCategoryLabel(flag.category)}</span><strong>{flag.title}</strong></header>
+				<p>{flag.detail}</p>
+				{flag.verification_metric && <div className="stock-research-verify-metric"><strong>排雷 / 证伪指标：</strong><span>{flag.verification_metric}</span></div>}
+				<SourceButtons ids={flag.source_ids} onSource={onSource} />
+			</article>)}</div>
+		</div>}
+	</ResearchPanel>;
+}
 
 export { ResearchPanel, Claim as ResearchClaimView };
