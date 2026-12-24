@@ -17,7 +17,7 @@ const NewsEvidencePolicy = `新闻按具体陈述评估：来源可追溯且内�
 // not become body evidence merely because the transport added a disclaimer.
 func researchNewsBody(source ResearchSource) string {
 	body := strings.TrimSpace(source.Content)
-	for _, prefix := range []string{"新闻检索摘要（非全文，第三方报道需核实）：", "新闻检索摘要（非全文）："} {
+	for _, prefix := range []string{"新闻检索摘要（非全文，第三方报道需核实）：", "新闻检索摘要（非全文）：", "联网检索摘要（第三方公开报道，非公司公告原文）："} {
 		body = strings.TrimSpace(strings.TrimPrefix(body, prefix))
 	}
 	if source.ContentStatus == "title_only" || body == strings.TrimSpace(source.Title) {
@@ -30,7 +30,9 @@ func researchNewsTraceable(source ResearchSource) bool {
 	if source.Kind != "news" || researchNewsBody(source) == "" || source.PublishedAt.IsZero() {
 		return false
 	}
-	publisher := strings.TrimSpace(strings.TrimPrefix(source.Provider, "eastmoney:stock-news-search:"))
+	publisher := strings.TrimSpace(source.Provider)
+	publisher = strings.TrimSpace(strings.TrimPrefix(publisher, "eastmoney:stock-news-search:"))
+	publisher = strings.TrimSpace(strings.TrimPrefix(publisher, "web_search:"))
 	u, err := url.Parse(source.URL)
 	return publisher != "" && err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil
 }

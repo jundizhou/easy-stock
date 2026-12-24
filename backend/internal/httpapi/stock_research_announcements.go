@@ -88,6 +88,7 @@ func stockAnnouncementPrefetchScore(title string) int {
 		"公司章程", "管理制度", "管理办法", "关于召开", "临时股东会通知",
 		"股东大会通知", "会议资料", "职工董事", "辞任", "离任", "聘任",
 		"补选", "监事会", "提示性公告", "独立董事", "简历",
+		"前十大股东", "前十大无限售",
 	} {
 		if strings.Contains(trimmed, skip) {
 			return -50
@@ -101,18 +102,27 @@ func stockAnnouncementPrefetchScore(title string) int {
 			return 100
 		}
 	}
+	for _, researchHigh := range []string{
+		"投资者关系活动记录", "调研纪要", "调研记录", "业绩说明会",
+		"增资", "引战", "战略投资", "H股", "境外发行",
+		"重大合同", "中标", "订单",
+	} {
+		if strings.Contains(trimmed, researchHigh) {
+			return 95
+		}
+	}
 	for _, midHigh := range []string{
-		"投资者关系活动记录", "调研纪要", "调研记录", "权益分派", "利润分配",
-		"分红", "回购", "重大合同", "中标", "订单", "业绩说明会",
+		"权益分派", "利润分配", "分红", "回购",
 	} {
 		if strings.Contains(trimmed, midHigh) {
-			return 90
+			return 85
 		}
 	}
 	for _, mid := range []string{
 		"增持", "减持", "股权激励", "员工持股", "并购", "重组", "收购",
 		"股权转让", "产能", "投产", "合作协议", "委托贷款", "担保",
 		"问询", "监管", "诉讼", "停牌", "复牌", "退市", "定增", "可转债",
+		"存货", "资产减值", "信用减值",
 	} {
 		if strings.Contains(trimmed, mid) {
 			return 75
@@ -178,7 +188,29 @@ func (s *Server) prefetchStockResearchAnnouncements(ctx context.Context, symbol 
 		return candidates[i].index < candidates[j].index
 	})
 	if len(candidates) > stockAnnouncementPrefetchLimit {
-		candidates = candidates[:stockAnnouncementPrefetchLimit]
+		selected := make([]candidate, 0, stockAnnouncementPrefetchLimit)
+		deferred := make([]candidate, 0, len(candidates))
+		buybackPicked := 0
+		for _, c := range candidates {
+			if strings.Contains(announcements[c.index].Title, "回购") {
+				if buybackPicked >= 1 {
+					deferred = append(deferred, c)
+					continue
+				}
+				buybackPicked++
+			}
+			selected = append(selected, c)
+			if len(selected) == stockAnnouncementPrefetchLimit {
+				break
+			}
+		}
+		for _, c := range deferred {
+			if len(selected) == stockAnnouncementPrefetchLimit {
+				break
+			}
+			selected = append(selected, c)
+		}
+		candidates = selected
 	}
 	started := time.Now()
 	totalCtx, cancelTotal := context.WithTimeout(ctx, stockAnnouncementPrefetchTimeout)
