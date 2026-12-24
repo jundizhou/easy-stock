@@ -109,3 +109,65 @@ func TestFinancialHistoryDistinguishesFlatGrowthFromMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestStockBusinessSegmentsKeepsLatestPeriodPerClassification(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("reportName") != "RPT_F10_FN_MAINOP" {
+			t.Fatalf("unexpected reportName: %s", r.URL.String())
+		}
+		_, _ = w.Write([]byte(`{"success":true,"result":{"data":[
+			{"REPORT_DATE":"2026-06-30 00:00:00","MAINOP_TYPE":"2","ITEM_NAME":"芯片产品销售","MAIN_BUSINESS_INCOME":2113622293.11,"MBI_RATIO":0.862254,"GROSS_RPOFIT_RATIO":0.27767},
+			{"REPORT_DATE":"2026-06-30 00:00:00","MAINOP_TYPE":"2","ITEM_NAME":"芯片定制业务","MAIN_BUSINESS_INCOME":321902456.53,"MBI_RATIO":0.13132,"GROSS_RPOFIT_RATIO":0.369626},
+			{"REPORT_DATE":"2025-12-31 00:00:00","MAINOP_TYPE":"2","ITEM_NAME":"旧期产品","MAIN_BUSINESS_INCOME":3000000000,"MBI_RATIO":0.9,"GROSS_RPOFIT_RATIO":0.21},
+			{"REPORT_DATE":"2025-12-31 00:00:00","MAINOP_TYPE":"3","ITEM_NAME":"境外","MAIN_BUSINESS_INCOME":3264538880,"MBI_RATIO":0.855307,"GROSS_RPOFIT_RATIO":0.248178}
+		]}}`))
+	}))
+	defer server.Close()
+	segs, err := NewClient(WithF10BaseURL(server.URL)).StockBusinessSegments(context.Background(), "688220.SH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segs) != 3 {
+		t.Fatalf("expected 2 latest products + 1 latest region, got %d: %+v", len(segs), segs)
+	}
+	if segs[0].Classification != "product" || segs[0].Name != "芯片产品销售" || segs[0].GrossMargin == nil || *segs[0].GrossMargin < 27.7 || *segs[0].GrossMargin > 27.8 {
+		t.Fatalf("unexpected top product segment: %+v", segs[0])
+	}
+	if segs[2].Classification != "region" || segs[2].Name != "境外" {
+		t.Fatalf("unexpected region segment: %+v", segs[2])
+	}
+}
+
+func TestEnrichStockFinancialHistoryMergesRDAndBalanceItems(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("reportName") {
+		case "RPT_F10_FINANCE_MAINFINADATA":
+			_, _ = w.Write([]byte(`{"success":true,"result":{"data":[{"SECUCODE":"688220.SH","REPORT_DATE":"2026-09-30 00:00:00","REPORT_DATE_NAME":"2026三季报","TOTALOPERATEREVE":3814370654.82,"PARENTNETPROFIT":358499495.32,"NETCASH_OPERATE_PK":-236768647.62,"TOTAL_EQUITY_PK":6004235611.21}]}}`))
+		case "RPT_F10_FINANCE_GINCOME":
+			_, _ = w.Write([]byte(`{"success":true,"result":{"data":[{"REPORT_DATE":"2026-09-30 00:00:00","RESEARCH_EXPENSE":903545201.68,"RESEARCH_EXPENSE_YOY":-10.06}]}}`))
+		case "RPT_F10_FINANCE_GBALANCE":
+			_, _ = w.Write([]byte(`{"success":true,"result":{"data":[{"REPORT_DATE":"2026-09-30 00:00:00","MONETARYFUNDS":2703127793.83,"TRADE_FINASSET_NOTFVTPL":40034147.95,"INVENTORY":2612808444.96,"INVENTORY_YOY":70.01,"CONTRACT_LIAB":887030121.79,"CONTRACT_LIAB_YOY":346.37,"SHORT_LOAN":362341074.43,"NONCURRENT_LIAB_1YEAR":90931370.89,"TOTAL_PARENT_EQUITY":6004235611.21,"TOTAL_EQUITY":6104235611.21}]}}`))
+		default:
+			t.Fatalf("unexpected report: %s", r.URL.String())
+		}
+	}))
+	defer server.Close()
+	client := NewClient(WithF10BaseURL(server.URL))
+	items, err := client.StockFinancialHistory(context.Background(), "688220.SH", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items = client.EnrichStockFinancialHistory(context.Background(), "688220.SH", items)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	got := items[0]
+	if got.ResearchExpense < 9e8 || got.MonetaryFunds < 2.7e9 || got.Inventory < 2.6e9 || got.ContractLiabilities < 8.8e8 || got.InterestBearingDebt < 4.5e8 || got.MinorityEquity < 9.9e7 {
+		t.Fatalf("enrichment missing expected fields: %+v", got)
+	}
+	for _, field := range []string{"operating_cash_flow", "research_expense", "monetary_funds", "inventory", "contract_liabilities", "interest_bearing_debt", "minority_equity"} {
+		if !slices.Contains(got.Meta.AvailableFields, field) {
+			t.Fatalf("missing AvailableField %q in %v", field, got.Meta.AvailableFields)
+		}
+	}
+}

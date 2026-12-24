@@ -15,9 +15,10 @@ const ResearchPeerLimit = 24
 const ResearchPeerDailyBars = 121
 
 type ResearchPeerInput struct {
-	Symbol string
-	Name   string
-	KLines []foundation.KLine
+	Symbol    string
+	Name      string
+	KLines    []foundation.KLine
+	Valuation *foundation.StockValuation
 }
 
 type ResearchPeerGroup struct {

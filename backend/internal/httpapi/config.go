@@ -96,6 +96,14 @@ type StockFinancialHistoryProvider interface {
 	StockFinancialHistory(ctx context.Context, symbol string, limit int) ([]foundation.StockFundamentals, error)
 }
 
+type StockFinancialDetailEnricher interface {
+	EnrichStockFinancialHistory(ctx context.Context, symbol string, items []foundation.StockFundamentals) []foundation.StockFundamentals
+}
+
+type StockBusinessSegmentsProvider interface {
+	StockBusinessSegments(ctx context.Context, symbol string) ([]foundation.StockBusinessSegment, error)
+}
+
 type StockFinancialSupplementProvider interface {
 	StockFinancialEvidence(ctx context.Context, symbol string, limit int) ([]foundation.StockFinancialEvidence, error)
 }

@@ -59,9 +59,12 @@ type ResearchSnapshot struct {
 	Sources        []ResearchSource      `json:"sources"`
 	Anchors             []PriceAnchor         `json:"anchors"`
 	Limitations         []string              `json:"limitations"`
-	StandardDisclosures []string              `json:"standard_disclosures,omitempty"`
-	DailyBars           []AIDailyBar          `json:"daily_bars"`
-	Baseline       Scorecard             `json:"rule_baseline"`
+	StandardDisclosures []string                  `json:"standard_disclosures,omitempty"`
+	Valuation           *ValuationSnapshot        `json:"valuation,omitempty"`
+	FinancialSignals    *FinancialSignalsSnapshot `json:"financial_signals,omitempty"`
+	Segments            *BusinessSegmentsSnapshot `json:"segments,omitempty"`
+	DailyBars           []AIDailyBar              `json:"daily_bars"`
+	Baseline            Scorecard                 `json:"rule_baseline"`
 }
 
 type ResearchClaim struct {

@@ -204,13 +204,41 @@ type StockFundamentals struct {
 	DeductedNetProfitReportDate   string    `json:"deducted_net_profit_report_date,omitempty"`
 	EPS                           float64   `json:"eps"`
 	ROE                           float64   `json:"roe"`
-	GrossMargin                   float64   `json:"gross_margin"`
-	DebtRatio                     float64   `json:"debt_ratio"`
-	OperatingCashFlowPerShare     float64   `json:"operating_cash_flow_per_share"`
+	GrossMargin                     float64    `json:"gross_margin"`
+	DebtRatio                       float64    `json:"debt_ratio"`
+	OperatingCashFlowPerShare       float64    `json:"operating_cash_flow_per_share"`
+	OperatingCashFlow               float64    `json:"operating_cash_flow,omitempty"`
+	TotalAssets                     float64    `json:"total_assets,omitempty"`
+	ParentEquity                    float64    `json:"parent_equity,omitempty"`
+	MinorityEquity                  float64    `json:"minority_equity,omitempty"`
+	ResearchExpense                 float64    `json:"research_expense,omitempty"`
+	ResearchExpenseYearOverYear     float64    `json:"research_expense_yoy,omitempty"`
+	MonetaryFunds                   float64    `json:"monetary_funds,omitempty"`
+	TradingFinancialAssets          float64    `json:"trading_financial_assets,omitempty"`
+	Inventory                       float64    `json:"inventory,omitempty"`
+	InventoryYearOverYear           float64    `json:"inventory_yoy,omitempty"`
+	AccountsReceivable              float64    `json:"accounts_receivable,omitempty"`
+	ContractLiabilities             float64    `json:"contract_liabilities,omitempty"`
+	ContractLiabilitiesYearOverYear float64    `json:"contract_liabilities_yoy,omitempty"`
+	Goodwill                        float64    `json:"goodwill,omitempty"`
+	InterestBearingDebt             float64    `json:"interest_bearing_debt,omitempty"`
 	// Currency 是财报计价货币（CNY/HKD）。港股报表可能以港元或人民币列示，
 	// 与 A 股的人民币口径不同，下游展示时必须带上单位。
 	Currency string     `json:"currency,omitempty"`
 	Meta     SourceMeta `json:"meta"`
+}
+
+// StockBusinessSegment represents one disclosed revenue segment (by product,
+// industry, or region) from F10 main-operation composition disclosures.
+type StockBusinessSegment struct {
+	Symbol         string     `json:"symbol"`
+	ReportDate     string     `json:"report_date"`
+	Classification string     `json:"classification"` // "product" | "industry" | "region"
+	Name           string     `json:"name"`
+	Revenue        float64    `json:"revenue"`
+	RevenueRatio   float64    `json:"revenue_ratio"`          // 0..100 (%)
+	GrossMargin    *float64   `json:"gross_margin,omitempty"` // 0..100 (%)
+	Meta           SourceMeta `json:"meta"`
 }
 
 // StockFinancialEvidence keeps only fields actually returned by a second
