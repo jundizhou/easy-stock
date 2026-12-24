@@ -1644,11 +1644,10 @@ func summarizeDailyUSMarket(data DailyUSMarket) string {
 }
 
 func normalizeDailySummaryModel(model *dailySummaryModel, viewpoints []DailyAuthorView) {
-	knownAuthors := make(map[string]bool, len(viewpoints))
+	knownAuthors := buildAuthorAliasMap(viewpoints)
 	knownStocks := map[string]bool{}
 	knownSymbols := map[string]map[string]bool{}
 	for _, viewpoint := range viewpoints {
-		knownAuthors[viewpoint.Author] = true
 		for _, item := range append(append([]DailyStockView{}, viewpoint.TodaySurprises...), viewpoint.TomorrowFocus...) {
 			name := strings.TrimSpace(item.Name)
 			if name == "" {
@@ -1692,11 +1691,12 @@ func normalizeDailySummaryModel(model *dailySummaryModel, viewpoints []DailyAuth
 		item.Authors = filterKnownAuthors(item.Authors, knownAuthors)
 		positions := make([]DailyDisagreementPosition, 0, len(item.Positions))
 		for _, position := range item.Positions {
-			position.Author = strings.TrimSpace(position.Author)
+			canonicalAuthor, ok := resolveKnownAuthor(position.Author, knownAuthors)
+			position.Author = canonicalAuthor
 			position.Stance = strings.TrimSpace(position.Stance)
 			position.View = strings.TrimSpace(position.View)
 			position.Evidence = strings.TrimSpace(position.Evidence)
-			if !knownAuthors[position.Author] || position.View == "" {
+			if !ok || position.View == "" {
 				continue
 			}
 			positions = append(positions, position)
@@ -1727,10 +1727,20 @@ func normalizeDailySummaryModel(model *dailySummaryModel, viewpoints []DailyAuth
 
 func normalizeScenarios(items []DailyScenario) []DailyScenario {
 	allowed := map[string]string{"base": "基础情景", "strong": "偏强情景", "weak": "偏弱情景"}
+	aliases := map[string]string{
+		"base": "base", "baseline": "base", "neutral": "base", "基础": "base", "基准": "base", "中性": "base", "基础情景": "base",
+		"strong": "strong", "bull": "strong", "bullish": "strong", "optimistic": "strong", "偏强": "strong", "强": "strong", "偏强情景": "strong",
+		"weak": "weak", "bear": "weak", "bearish": "weak", "pessimistic": "weak", "偏弱": "weak", "弱": "weak", "偏弱情景": "weak",
+	}
 	seen := map[string]bool{}
 	result := make([]DailyScenario, 0, 3)
 	for _, item := range items {
-		item.Key = strings.ToLower(strings.TrimSpace(item.Key))
+		rawKey := strings.ToLower(strings.TrimSpace(item.Key))
+		if mapped, ok := aliases[rawKey]; ok {
+			item.Key = mapped
+		} else {
+			item.Key = rawKey
+		}
 		defaultName, ok := allowed[item.Key]
 		if !ok || seen[item.Key] {
 			continue
@@ -1757,7 +1767,7 @@ func normalizeScenarios(items []DailyScenario) []DailyScenario {
 	return result
 }
 
-func normalizeDirections(items []DailyDirectionView, knownAuthors, knownStocks map[string]bool) []DailyDirectionView {
+func normalizeDirections(items []DailyDirectionView, knownAuthors map[string]string, knownStocks map[string]bool) []DailyDirectionView {
 	result := make([]DailyDirectionView, 0, len(items))
 	for _, item := range items {
 		item.Name = strings.TrimSpace(item.Name)
@@ -1776,7 +1786,7 @@ func normalizeDirections(items []DailyDirectionView, knownAuthors, knownStocks m
 	return result
 }
 
-func normalizeStockViews(items []DailyStockView, knownAuthors map[string]bool, knownSymbols map[string]map[string]bool) []DailyStockView {
+func normalizeStockViews(items []DailyStockView, knownAuthors map[string]string, knownSymbols map[string]map[string]bool) []DailyStockView {
 	result := make([]DailyStockView, 0, len(items))
 	for _, item := range items {
 		item.Name = strings.TrimSpace(item.Name)
@@ -1808,12 +1818,108 @@ func filterKnownValues(values []string, known map[string]bool) []string {
 	return filtered
 }
 
-func filterKnownAuthors(values []string, known map[string]bool) []string {
-	filtered := []string{}
-	for _, value := range cleanStringList(values) {
-		if known[value] {
-			filtered = append(filtered, value)
+func normalizeAuthorKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.NewReplacer("（", "(", "）", ")").Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.ToLower(s)
+}
+
+func authorSecondaryAliases(canonical string) []string {
+	normalized := strings.NewReplacer("（", "(", "）", ")").Replace(strings.TrimSpace(canonical))
+	var out []string
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			out = append(out, v)
 		}
+	}
+	if strings.HasPrefix(normalized, "@") && len(normalized) > 1 {
+		add(strings.TrimPrefix(normalized, "@"))
+	}
+	if openIdx := strings.LastIndex(normalized, "("); openIdx > 0 && strings.HasSuffix(normalized, ")") {
+		prefix := strings.TrimSpace(normalized[:openIdx])
+		inner := strings.TrimSpace(normalized[openIdx+1 : len(normalized)-1])
+		add(prefix)
+		if inner != "" {
+			add(inner)
+			if strings.HasPrefix(inner, "@") && len(inner) > 1 {
+				add(strings.TrimPrefix(inner, "@"))
+			}
+		}
+	}
+	return out
+}
+
+func buildAuthorAliasMap(viewpoints []DailyAuthorView) map[string]string {
+	exact := make(map[string]string, len(viewpoints))
+	secondary := make(map[string]string, len(viewpoints)*2)
+	ambiguous := map[string]bool{}
+	for _, viewpoint := range viewpoints {
+		canonical := strings.TrimSpace(viewpoint.Author)
+		if canonical == "" {
+			continue
+		}
+		exact[normalizeAuthorKey(canonical)] = canonical
+	}
+	for _, viewpoint := range viewpoints {
+		canonical := strings.TrimSpace(viewpoint.Author)
+		if canonical == "" {
+			continue
+		}
+		for _, alias := range authorSecondaryAliases(canonical) {
+			key := normalizeAuthorKey(alias)
+			if key == "" {
+				continue
+			}
+			if _, isExact := exact[key]; isExact {
+				continue
+			}
+			if prev, exists := secondary[key]; exists && prev != canonical {
+				ambiguous[key] = true
+				delete(secondary, key)
+				continue
+			}
+			if !ambiguous[key] {
+				secondary[key] = canonical
+			}
+		}
+	}
+	merged := make(map[string]string, len(exact)+len(secondary))
+	for k, v := range secondary {
+		merged[k] = v
+	}
+	for k, v := range exact {
+		merged[k] = v
+	}
+	return merged
+}
+
+func resolveKnownAuthor(value string, aliases map[string]string) (string, bool) {
+	key := normalizeAuthorKey(value)
+	if key == "" {
+		return "", false
+	}
+	canonical, ok := aliases[key]
+	if !ok || canonical == "" {
+		return "", false
+	}
+	return canonical, true
+}
+
+func filterKnownAuthors(values []string, known map[string]string) []string {
+	filtered := []string{}
+	seen := map[string]bool{}
+	for _, value := range cleanStringList(values) {
+		canonical, ok := resolveKnownAuthor(value, known)
+		if !ok || seen[canonical] {
+			continue
+		}
+		seen[canonical] = true
+		filtered = append(filtered, canonical)
 	}
 	return filtered
 }
