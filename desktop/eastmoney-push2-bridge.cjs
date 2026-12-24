@@ -202,7 +202,10 @@ function createEastmoneyPush2Bridge({ request, session, logger = console, now = 
     server = undefined;
     baseURL = '';
     if (!active) return;
-    await new Promise((resolve) => active.close(() => resolve()));
+    const closed = new Promise((resolve) => active.close(() => resolve()));
+    active.closeIdleConnections?.();
+    active.closeAllConnections?.();
+    await closed;
   }
 
   return {
