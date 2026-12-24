@@ -26,7 +26,7 @@ func validateResearch(result *ResearchSynthesis, snapshot ResearchSnapshot) ([]s
 		notes = append(notes, "未提供直接资金流或板块因果证据，已将题材/资金归因降为待验证假设")
 	}
 	validateClaim := func(claim *ResearchClaim) error {
-		claim.Text = truncateExactText(claim.Text, 420)
+		claim.Text = truncateExactText(claim.Text, 560)
 		if strings.TrimSpace(claim.Text) == "" {
 			return fmt.Errorf("claim缺少text")
 		}
