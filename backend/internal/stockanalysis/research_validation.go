@@ -800,9 +800,13 @@ func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot Research
 			risk.RiskReward = round2((target.Price - entry.Price) / (entry.Price - stop.Price))
 		}
 		risk = finalizeRiskControl(risk, analysis.Profile, analysis.Trend, analysis.ShortTerm, analysis.Market)
-		risk.SuggestedPositionMax = min(risk.SuggestedPositionMax, maxPosition)
-		risk.SuggestedPositionMin = min(risk.SuggestedPositionMin, risk.SuggestedPositionMax)
-		risk.SingleTradeRisk = math.Min(risk.SingleTradeRisk, maxTradeRisk)
+		if maxPosition > 0 {
+			risk.SuggestedPositionMax = min(risk.SuggestedPositionMax, maxPosition)
+			risk.SuggestedPositionMin = min(risk.SuggestedPositionMin, risk.SuggestedPositionMax)
+		}
+		if maxTradeRisk > 0 {
+			risk.SingleTradeRisk = math.Min(risk.SingleTradeRisk, maxTradeRisk)
+		}
 	}
 	analysis.RiskControl = risk
 	analysis.NextDay = NextDayPlan{Bias: "条件情景", Expectation: report.Thesis.Text, Levels: []PriceLevel{}, Scenarios: []NextDayScenario{}, PreOpenChecks: checks, OpeningChecks: []string{}, IntradayChecks: []string{}, CloseChecks: invalidations}
