@@ -116,7 +116,7 @@ func (r *CodexRuntime) renderConfiguration(options PromptOptions) (string, map[s
 		}
 		fmt.Fprintf(&b, "model_reasoning_effort = %s\n", strconv.Quote(effort))
 	}
-	fmt.Fprintf(&b, "[model_providers.easy-stock]\nname = \"easy-stock\"\nbase_url = %s\nwire_api = \"responses\"\nenv_key = \"EASY_STOCK_MODEL_API_KEY\"\nrequires_openai_auth = false\nsupports_websockets = false\nstream_idle_timeout_ms = %d\n", strconv.Quote(strings.TrimRight(cfg.BaseURL, "/")), appsettings.NormalizeLLMResponseTimeoutSeconds(cfg.ResponseTimeoutSeconds)*1000)
+	fmt.Fprintf(&b, "[model_providers.easy-stock]\nname = \"easy-stock\"\nbase_url = %s\nwire_api = \"responses\"\nenv_key = \"EASY_STOCK_MODEL_API_KEY\"\nrequires_openai_auth = false\nsupports_websockets = false\nstream_idle_timeout_ms = %d\n", strconv.Quote(strings.TrimRight(cfg.BaseURL, "/")), codexStreamIdleTimeoutMS(cfg, options))
 	b.WriteString("[skills]\nbundled = { enabled = false }\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n[shell_environment_policy]\ninherit = \"core\"\nignore_default_excludes = false\nexclude = [\"*KEY*\", \"*TOKEN*\", \"*SECRET*\", \"*PASSWORD*\", \"*COOKIE*\"]\n[features]\nmulti_agent = false\nmemories = false\nshell_snapshot = false\ngoals = false\nsleep_tool = false\nhooks = false\nplugins = false\napps = false\nskill_mcp_dependency_install = false\nomit_skill_descriptions = false\n")
 	if options.Sandbox || options.DisableTools {
 		b.WriteString("shell_tool = false\nunified_exec = false\nview_image = false\n[tools]\nview_image = false\nexperimental_request_user_input = { enabled = false }\nupdate_plan = { enabled = false }\n")
@@ -456,13 +456,43 @@ func copySkillDirectory(source, target string) error {
 	})
 }
 
+func codexStreamIdleTimeoutMS(cfg appsettings.LLM, options PromptOptions) int64 {
+	watch := options.FirstResponseTimeout
+	if options.IdleTimeout > watch {
+		watch = options.IdleTimeout
+	}
+	if watch > 0 {
+		return (watch + 10*time.Second).Milliseconds()
+	}
+	return int64(appsettings.NormalizeLLMResponseTimeoutSeconds(cfg.ResponseTimeoutSeconds)) * 1000
+}
+
+func (r *CodexRuntime) codexFailure(summary, diagnostic string) error {
+	apiKey, _ := r.shared.ModelAPIKey()
+	summary = sanitizeHermesDiagnostic(summary, apiKey)
+	diagnostic = sanitizeHermesDiagnostic(diagnostic, apiKey)
+	if diagnostic == "" {
+		return errors.New(summary)
+	}
+	return fmt.Errorf("%s\n运行时详情：%s", summary, diagnostic)
+}
+
 func (r *CodexRuntime) PromptWithOptions(ctx context.Context, prompt string, options PromptOptions) (PromptResult, error) {
 	p, err := r.start(ctx, options)
 	if err != nil {
 		return PromptResult{}, err
 	}
+	return r.promptWithProcess(ctx, p, prompt, options)
+}
+
+func (r *CodexRuntime) promptWithProcess(ctx context.Context, p Process, prompt string, options PromptOptions) (PromptResult, error) {
 	defer func() { _ = p.Stop(); _ = p.Wait() }()
-	go io.Copy(io.Discard, p.Errors())
+	diagnostics := newTailBuffer(hermesErrorTailSize)
+	diagnosticsDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(diagnostics, p.Errors())
+		close(diagnosticsDone)
+	}()
 	frames := make(chan rpcFrame, 1)
 	done := make(chan struct{})
 	defer close(done)
@@ -495,27 +525,39 @@ func (r *CodexRuntime) PromptWithOptions(ctx context.Context, prompt string, opt
 			result.Progress = watchdog.snapshot()
 			return result, ctx.Err()
 		case <-watchdog.channel():
+			err := watchdog.timeout()
+			if timeout, ok := err.(*PromptTimeoutError); ok {
+				key, _ := r.shared.ModelAPIKey()
+				detail := sanitizeHermesDiagnostic(diagnostics.String(), key)
+				if len(detail) > 1200 {
+					detail = detail[len(detail)-1200:]
+				}
+				timeout.RuntimeDetail = detail
+			}
 			result.Progress = watchdog.snapshot()
-			return result, watchdog.timeout()
+			return result, err
 		case f, ok := <-frames:
 			if !ok {
-				return result, errors.New("Codex 会话意外结束")
+				waitForDiagnostics(diagnosticsDone)
+				return result, r.codexFailure("Codex 会话意外结束", diagnostics.String())
 			}
 			if f.Error != nil {
-				return result, errors.New(f.Error.Message)
+				waitForDiagnostics(diagnosticsDone)
+				return result, r.codexFailure(f.Error.Message, diagnostics.String())
 			}
 			watchdog.observe(f)
 			result.Progress = watchdog.snapshot()
 			if err := watchdog.retryLimitError(); err != nil {
 				return result, err
 			}
+			var err error
 			switch eventType(f) {
 			case "message.delta":
 				result.Content += firstNonEmpty(eventText(f, "delta"), eventText(f, "text"))
 			case "gateway.ready":
 				err = send("create", "session.create", map[string]any{})
 			case "message.complete":
-				result.Content = eventText(f, "content")
+				result.Content = firstNonEmpty(eventText(f, "content"), eventText(f, "text"), result.Content)
 				result.Usage = usageFromFrame(f)
 				if result.Usage.Model == "" {
 					r.shared.mu.RLock()
@@ -527,9 +569,17 @@ func (r *CodexRuntime) PromptWithOptions(ctx context.Context, prompt string, opt
 				}
 				return result, nil
 			case "gateway.error", "message.error":
-				return result, errors.New(eventText(f, "message"))
-			case "approval", "clarify":
-				data, _ := json.Marshal(map[string]any{"id": f.ID, "result": map[string]any{"choice": "deny", "answer": ""}})
+				waitForDiagnostics(diagnosticsDone)
+				return result, r.codexFailure(firstNonEmpty(eventText(f, "message"), "Codex 执行失败"), diagnostics.String())
+			case "approval":
+				choice := "deny"
+				if options.AutoApprove && !options.DisableTools {
+					choice = "session"
+				}
+				data, _ := json.Marshal(map[string]any{"id": f.ID, "result": map[string]any{"choice": choice, "answer": ""}})
+				_, err = p.Input().Write(append(data, '\n'))
+			case "clarify":
+				data, _ := json.Marshal(map[string]any{"id": f.ID, "result": map[string]any{"choice": "deny", "answer": "", "answers": map[string]string{}}})
 				_, err = p.Input().Write(append(data, '\n'))
 			}
 			if f.ID == "create" && f.Result != nil {
@@ -925,7 +975,9 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 					if _, exists := agentMessages[itemID]; !exists {
 						messageOrder = append(messageOrder, itemID)
 					}
-					agentMessages[itemID] = stringValue(item["text"])
+					if text := stringValue(item["text"]); text != "" {
+						agentMessages[itemID] = text
+					}
 					finalMessages[itemID] = stringValue(item["phase"]) == "final_answer"
 				} else if kind != "agentMessage" {
 					if err := notify("status.update", map[string]any{"kind": "tool", "text": firstNonEmpty(stringValue(item["tool"]), stringValue(item["command"]), kind)}); err != nil {

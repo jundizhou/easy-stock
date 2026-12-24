@@ -563,6 +563,7 @@ func (r *HermesRuntime) start(ctx context.Context, browserStatePath string, opti
 	}
 	processEnv = setEnv(processEnv, "EASY_STOCK_REASONING_POLICY", string(policy))
 	cmd := exec.CommandContext(ctx, r.pythonPath, "-c", reasoningLauncher)
+	IsolateProcess(cmd)
 	cmd.Dir = firstExistingDirectory(options.workDir, r.workDir, r.home)
 	cmd.Env = processEnv
 	stdin, err := cmd.StdinPipe()
@@ -1176,7 +1177,7 @@ func (p *commandProcess) Stop() error {
 	p.once.Do(func() {
 		_ = p.stdin.Close()
 		if p.cmd.Process != nil {
-			result = p.cmd.Process.Kill()
+			result = killProcessTree(p.cmd)
 		}
 	})
 	return result

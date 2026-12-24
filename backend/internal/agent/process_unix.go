@@ -43,7 +43,11 @@ func killProcessTree(cmd *exec.Cmd) error {
 	stopChildren(cmd.Process.Pid)
 	err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	if err == syscall.ESRCH {
-		return os.ErrProcessDone
+		directErr := syscall.Kill(cmd.Process.Pid, syscall.SIGKILL)
+		if directErr == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return directErr
 	}
 	return err
 }
