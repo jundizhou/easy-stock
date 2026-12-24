@@ -75,8 +75,11 @@ export function useAgentSettings(config: BackendConfig | null, open: boolean) {
   };
 
   // All saves and Skill mutations share one lock, including the global Save.
-  const run = async (operation: () => Promise<void>) => {
-    if (!open || !config || !ready || !draft || loading) throw new Error('Skill/MCP 配置尚未读取成功，请重试读取后保存');
+  // Allow saving non-agent settings (e.g. switching runtime or updating API keys)
+  // when Skill/MCP loading failed and there are no unsaved Skill/MCP edits.
+  const run = async (operation: () => Promise<void>, options?: { allowWithoutAgent?: boolean }) => {
+    if (!open || !config || loading) throw new Error('Skill/MCP 配置正在加载，请稍后保存');
+    if (!options?.allowWithoutAgent && (!ready || !draft)) throw new Error('Skill/MCP 配置尚未读取成功，请重试读取后保存');
     if (lock.current) throw new Error('Skill/MCP 操作正在进行，请稍后保存');
     lock.current = true; setBusy(true);
     try { await operation(); }

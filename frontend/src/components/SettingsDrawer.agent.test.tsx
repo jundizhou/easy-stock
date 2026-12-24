@@ -301,4 +301,26 @@ describe('shared settings save lifecycle', () => {
     expect(writes('/api/v1/settings')[1]).not.toHaveProperty('agent_settings');
   });
 
+  it('allows switching runtime, saving model settings, and testing connection when Agent settings fail to load', async () => {
+    failAgentLoad = true;
+    render(<Harness />);
+    await screen.findByText('Agent settings load failed');
+    const dialog = within(screen.getByRole('dialog', { name: '系统设置' }));
+    fireEvent.click(dialog.getByRole('button', { name: /Codex/ }));
+    const testButton = dialog.getByRole('button', { name: '保存并测试连接' }) as HTMLButtonElement;
+    expect(testButton.disabled).toBe(false);
+    fireEvent.click(testButton);
+    await dialog.findByText('Agent 模型连接可用');
+    expect(writes('/api/v1/settings')).toHaveLength(1);
+    expect(writes('/api/v1/settings')[0].agent_runtime).toBe('codex');
+    expect(writes('/api/v1/settings')[0]).not.toHaveProperty('agent_settings');
+
+    const saveModelOnly = dialog.getByRole('button', { name: '仅保存模型与引擎设置' }) as HTMLButtonElement;
+    expect(saveModelOnly.disabled).toBe(false);
+    fireEvent.click(saveModelOnly);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes('/api/v1/settings')).toHaveLength(2);
+    expect(writes('/api/v1/settings')[1]).not.toHaveProperty('agent_settings');
+  });
+
 });
