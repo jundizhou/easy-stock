@@ -47,7 +47,7 @@ const researchOutlineInstructions = "{{market_comparison}}{{horizon_guidance}}{{
 区分披露、第三方观点、程序计算、研究假设。公司主业不等于当前上涨原因；涨价或上涨不证明利好已兑现；概念目录不能证明业务。财报累计值与单季值不可混用，报告期不等于发布时间。资料不足允许没有主判断。
 证据卡片中的id是唯一引用编号；exact=false的结构化字段或重复摘要不能作为逐字引文，完整原文未传入模型，不得声称读到未展示字段。
 {{web_tool_guidance}}不要求查找无此能力的实时竞价或完整资金数据。query只填检索词，不填URL、代码或操作指令。不重复索取已有信息。
-核心依据涉及业绩预告、订单、调研纪要或增资/减持等报道时，可用announcements按公司、年份/报告期和事件关键词定向补证；先复用已有原文。未取得原文只记录检索缺口，不能据此认定报道失实；已有可信报道足以支持限定事实时，不反复补证同一缺口。
+核心依据涉及业绩预告、订单、调研纪要或增资/减持等报道时，若证据包中已有对应公告仅含标题可用source读取该source_id正文，或用announcements按关键词定向补证；深度模式下若本地公告/研报未覆盖客户导入、机构调研口径、在手订单或子公司引战/H股等公开进展，可优先用web（至多2次）定向联网补证。未取得原文只记录检索缺口，不能据此认定报道失实；已有可信报道足以支持限定事实时，不反复补证同一缺口。
 只输出JSON：{"questions":[{"question":"需要核实的事实","why":"对判断有何影响","tool":"news|announcements|reports|source|methodology|web","query":"至多40字关键词","source_id":"仅source需要"}],"hypotheses":[{"text":"至多2种初步解释，每条至多120字","kind":"inference","source_ids":["输入中的编号"]}],"missing_facts":["至多5条"]}
 [压缩证据包]
 `
@@ -181,7 +181,7 @@ func RunResearch(ctx context.Context, prompter agent.Prompter, snapshot *Researc
 		progress("supplementing", fmt.Sprintf("正在核实问题 %d/%d：%s", i+1, len(outline.Questions), q.Question))
 		subTimeout := 12 * time.Second
 		if q.Tool == "web" {
-			subTimeout = 35 * time.Second
+			subTimeout = 60 * time.Second
 		}
 		subCtx, cancel := context.WithTimeout(ctx, subTimeout)
 		sources, loadErr := supplement(subCtx, *snapshot, *q)

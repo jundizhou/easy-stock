@@ -496,17 +496,37 @@ func (s *Server) supplementStockResearch(ctx context.Context, snapshot stockanal
 	}
 	if question.Tool == "announcements" {
 		terms := researchAnnouncementQueryTerms(question.Query, snapshot)
+		seen := make(map[string]bool, len(result))
+		for _, item := range result {
+			if item.ExternalID != "" {
+				seen[item.ExternalID] = true
+			}
+			if item.URL != "" {
+				seen[item.URL] = true
+			}
+		}
 		for _, source := range snapshot.Sources {
 			if source.Kind != "announcement" {
 				continue
 			}
+			if (source.ExternalID != "" && seen[source.ExternalID]) || (source.URL != "" && seen[source.URL]) {
+				continue
+			}
+			haystack := source.Title + "\n" + source.Content
 			for _, term := range terms {
-				if strings.Contains(source.Content, term) {
+				if strings.Contains(haystack, term) {
 					result = append(result, source)
+					if source.ExternalID != "" {
+						seen[source.ExternalID] = true
+					}
+					if source.URL != "" {
+						seen[source.URL] = true
+					}
 					break
 				}
 			}
 		}
+		result = s.hydrateAnnouncementSources(ctx, snapshot.Symbol, result, 2)
 	}
 	if len(result) == 0 && err != nil {
 		return nil, err
@@ -514,9 +534,113 @@ func (s *Server) supplementStockResearch(ctx context.Context, snapshot stockanal
 	return result, nil
 }
 
+func (s *Server) hydrateAnnouncementSources(ctx context.Context, symbol string, sources []stockanalysis.ResearchSource, limit int) []stockanalysis.ResearchSource {
+	if s.marketOverview == nil || len(sources) == 0 || limit <= 0 {
+		return sources
+	}
+	primaryProvider, hasPrimary := s.marketOverview.(MarketAnnouncementContentProvider)
+	fallbackProvider, hasFallback := s.marketOverview.(announcementBodyFallbackProvider)
+	if !hasPrimary && !hasFallback {
+		return sources
+	}
+	targetIndices := make([]int, 0, limit)
+	// Prefer title-only items that already carry a notice ExternalID or URL before
+	// generic fallback stubs so hydration slots go to fetchable notices first.
+	for _, requireID := range []bool{true, false} {
+		for i := range sources {
+			if len(targetIndices) == limit {
+				break
+			}
+			if sources[i].Kind != "announcement" || stockanalysis.ResearchSourceHasBody(sources[i]) {
+				continue
+			}
+			hasID := strings.TrimSpace(sources[i].ExternalID) != "" || strings.Contains(sources[i].URL, "data.eastmoney.com/notices/detail/")
+			if requireID && !hasID {
+				continue
+			}
+			if !requireID && hasID {
+				continue
+			}
+			targetIndices = append(targetIndices, i)
+		}
+	}
+	if len(targetIndices) == 0 {
+		return sources
+	}
+	hydrated := append([]stockanalysis.ResearchSource(nil), sources...)
+	missingItems := make([]foundation.MarketResearchItem, 0, len(targetIndices))
+	missingMap := make([]int, 0, len(targetIndices))
+	for _, idx := range targetIndices {
+		src := hydrated[idx]
+		id := strings.TrimSpace(src.ExternalID)
+		if id == "" {
+			if parsed, parseErr := url.Parse(strings.TrimSpace(src.URL)); parseErr == nil && parsed.Hostname() == "data.eastmoney.com" {
+				id = strings.TrimSuffix(path.Base(parsed.Path), ".html")
+			}
+		}
+		filled := false
+		if hasPrimary && id != "" {
+			fetchCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			body, bodyErr := primaryProvider.MarketAnnouncementContent(fetchCtx, id)
+			cancel()
+			if bodyErr == nil && strings.TrimSpace(body) != "" {
+				runes := []rune(strings.TrimSpace(body))
+				if len(runes) > stockAnnouncementPrefetchMaxRunes {
+					body = string(runes[:stockAnnouncementPrefetchMaxRunes])
+				}
+				updated := stockanalysis.NewResearchSource("announcement", src.Title, strings.TrimSpace(body), src.Provider, src.URL, src.PublishedAt, time.Now().UTC())
+				updated.ExternalID = id
+				hydrated[idx] = updated
+				filled = true
+			}
+		}
+		if !filled && hasFallback {
+			missingItems = append(missingItems, foundation.MarketResearchItem{
+				Kind:        "announcement",
+				ID:          id,
+				Symbol:      symbol,
+				Title:       src.Title,
+				PublishedAt: src.PublishedAt,
+				URL:         src.URL,
+			})
+			missingMap = append(missingMap, idx)
+		}
+	}
+	if hasFallback && len(missingItems) > 0 && ctx.Err() == nil {
+		indices := make([]int, len(missingItems))
+		for i := range indices {
+			indices[i] = i
+		}
+		fallbackProvider.FillStockAnnouncementBodies(ctx, symbol, missingItems, indices)
+		for i, item := range missingItems {
+			body := strings.TrimSpace(item.Content)
+			if body == "" || body == strings.TrimSpace(item.Title) {
+				continue
+			}
+			runes := []rune(body)
+			if len(runes) > stockAnnouncementPrefetchMaxRunes {
+				body = string(runes[:stockAnnouncementPrefetchMaxRunes])
+			}
+			src := hydrated[missingMap[i]]
+			updated := stockanalysis.NewResearchSource("announcement", src.Title, body, "sina:announcement", src.URL, src.PublishedAt, time.Now().UTC())
+			updated.ExternalID = item.ID
+			hydrated[missingMap[i]] = updated
+		}
+	}
+	return hydrated
+}
+
 func researchAnnouncementQueryTerms(query string, snapshot stockanalysis.ResearchSnapshot) []string {
 	terms := stockanalysis.ResearchQueryTerms(query)
 	specific, general := []string{}, []string{}
+	seen := map[string]bool{}
+	addSpecific := func(term string) {
+		if term == "" || seen[term] {
+			return
+		}
+		seen[term] = true
+		specific = append(specific, term)
+	}
 	for _, term := range terms {
 		if term == snapshot.Name || term == snapshot.Symbol || term == strings.Split(snapshot.Symbol, ".")[0] {
 			continue
@@ -525,7 +649,16 @@ func researchAnnouncementQueryTerms(query string, snapshot stockanalysis.Researc
 		case "公告", "进展", "发行", "上市", "公司", "股份", "消息", "最新":
 			general = append(general, term)
 		default:
-			specific = append(specific, term)
+			addSpecific(term)
+		}
+	}
+	for _, kw := range []string{
+		"投资者关系", "调研", "增资", "引战", "战略投资", "H股", "境外",
+		"存货", "跌价", "减值", "合同负债", "回购", "减持", "增持",
+		"定增", "可转债", "业绩预告", "业绩快报", "订单", "中标",
+	} {
+		if strings.Contains(query, kw) {
+			addSpecific(kw)
 		}
 	}
 	if len(specific) > 0 {

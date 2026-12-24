@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	stockWebSupplementFirstResponseTimeout = 20 * time.Second
-	stockWebSupplementIdleTimeout          = 25 * time.Second
+	stockWebSupplementFirstResponseTimeout = 30 * time.Second
+	stockWebSupplementIdleTimeout          = 35 * time.Second
 	stockWebSupplementMaxSources           = 3
 )
 
