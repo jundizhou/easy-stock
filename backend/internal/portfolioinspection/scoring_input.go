@@ -194,7 +194,7 @@ func buildCompactScoringInput(request Request, results []HoldingResult, metrics 
 		rr := r.Analysis.ResearchReport
 		bounded := boundedSynthesis(rr.ResearchSynthesis)
 		card := PortfolioAssetCard{Symbol: r.Holding.Symbol, Name: r.Holding.Name, Type: "stock", ReportID: r.AnalysisID, CompletedAt: r.ReportCompletedAt, CutoffAt: r.ResearchCutoffAt, ResearchVersion: rr.PromptVersion, OriginalHorizon: rr.Request.Horizon,
-			EquityWeight: EquityPercent(r.Holding.Weight, metrics.TotalPositionPercent), Thesis: bounded.Thesis, Support: bounded.Support, Counter: rr.Counter, Alternatives: rr.Alternatives, Conflict: rr.MainConflict, TradingLogic: rr.TradingLogic, ETF: rr.ETFJudgments,
+			EquityWeight: EquityPercent(r.Holding.Weight, metrics.TotalPositionPercent), Thesis: bounded.Thesis, Support: bounded.Support, Counter: rr.Counter, Alternatives: bounded.Alternatives, Conflict: bounded.MainConflict, TradingLogic: bounded.TradingLogic, ETF: bounded.ETFJudgments,
 			EvidenceLevel: rr.EvidenceLevel, EvidenceReasons: rr.EvidenceReasons, Limitations: rr.Limitations, Conditions: rr.Conditions, InvalidationIDs: rr.InvalidationIDs, DecisionStatus: rr.Decision.Status, Blockers: rr.Decision.Blockers,
 			Prerequisites: append([]string(nil), rr.Decision.ExecutionPrerequisites...), QuoteStatus: r.QuoteStatus, QuoteMessage: r.QuoteMessage}
 		if isETF(r.Analysis) {

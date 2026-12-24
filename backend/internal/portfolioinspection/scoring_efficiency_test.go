@@ -349,3 +349,58 @@ func TestCompactInputPreservesUnsortedCorrelationsAndOmitsUnverifiedConditions(t
 		t.Fatalf("expected verified post-cutoff quote condition to remain in compact input, got ok=%v fact=%+v", ok, verified)
 	}
 }
+
+func TestCompactInputUsesBoundedAlternativesConflictAndLogic(t *testing.T) {
+	req, results, metrics, _, at := etfScoringFixture(0.2, 50)
+	rr := results[0].Analysis.ResearchReport
+	rr.MainConflict = strings.Repeat("冲", 800)
+	rr.Alternatives = make([]stockanalysis.ResearchClaim, 6)
+	for i := range rr.Alternatives {
+		rr.Alternatives[i] = stockanalysis.ResearchClaim{Text: strings.Repeat("替", 600), SourceIDs: []string{rr.Sources[0].ID}}
+	}
+	rr.TradingLogic = &stockanalysis.ResearchTradingLogic{
+		Business: &stockanalysis.ResearchClaim{Text: strings.Repeat("业", 700), SourceIDs: []string{rr.Sources[0].ID}},
+	}
+	rules, _ := RulesFor(req.TraderProfile)
+	input := buildCompactScoringInput(req, results, metrics, rules, at)
+	card := input.Holdings[0]
+	if len([]rune(card.Conflict)) > 405 {
+		t.Fatalf("expected MainConflict bounded, got %d runes", len([]rune(card.Conflict)))
+	}
+	if len(card.Alternatives) != 4 || len([]rune(card.Alternatives[0].Text)) > 405 {
+		t.Fatalf("expected Alternatives bounded to 4 items <=400 runes, got %d", len(card.Alternatives))
+	}
+	if card.TradingLogic == nil || card.TradingLogic.Business == nil || len([]rune(card.TradingLogic.Business.Text)) > 405 {
+		t.Fatalf("expected TradingLogic.Business bounded, got %+v", card.TradingLogic)
+	}
+}
+
+func TestConcentrationNeedsExplanationSkipsTopThreeForSmallPortfolios(t *testing.T) {
+	makeResults := func(weights ...int) (Request, []HoldingResult, Metrics) {
+		req := Request{TraderProfile: ProfileBalanced}
+		results := make([]HoldingResult, len(weights))
+		total := 0
+		for i, w := range weights {
+			sym := fmt.Sprintf("600%03d.SH", i+1)
+			req.Holdings = append(req.Holdings, Holding{Symbol: sym, Weight: w})
+			results[i] = HoldingResult{Holding: Holding{Symbol: sym, Weight: w}}
+			total += w
+		}
+		return req, results, Metrics{TotalPositionPercent: total}
+	}
+	// 3 equal holdings under 35% single limit: top-3 is trivially 100%, should not trigger explanation requirement.
+	req3, res3, m3 := makeResults(34, 33, 33)
+	if concentrationNeedsExplanation(req3, res3, m3, nil) {
+		t.Fatal("3-holding balanced portfolio below single-stock limit should not trigger top-3 concentration breach")
+	}
+	// 2 holdings with 60% single weight still triggers single-stock limit.
+	req2, res2, m2 := makeResults(60, 40)
+	if !concentrationNeedsExplanation(req2, res2, m2, nil) {
+		t.Fatal("2-holding portfolio exceeding single-stock limit must still require explanation")
+	}
+	// 4 holdings with top-3 = 80% > 75% still triggers top-3 limit.
+	req4, res4, m4 := makeResults(30, 25, 25, 20)
+	if !concentrationNeedsExplanation(req4, res4, m4, nil) {
+		t.Fatal("4-holding portfolio exceeding top-3 limit must still require explanation")
+	}
+}

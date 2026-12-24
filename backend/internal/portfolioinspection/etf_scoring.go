@@ -39,7 +39,7 @@ func concentrationNeedsExplanation(request Request, results []HoldingResult, met
 			topThree += w
 		}
 	}
-	return EquityPercent(maxWeight, metrics.TotalPositionPercent) > float64(rulesSingleLimit(request)) || EquityPercent(topThree, metrics.TotalPositionPercent) > float64(rulesThreeLimit(request))
+	return EquityPercent(maxWeight, metrics.TotalPositionPercent) > float64(rulesSingleLimit(request)) || (len(weights) >= 4 && EquityPercent(topThree, metrics.TotalPositionPercent) > float64(rulesThreeLimit(request)))
 }
 
 // These are versioned product heuristics, not measured probabilities of loss.
