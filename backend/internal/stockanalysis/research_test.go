@@ -514,3 +514,33 @@ func TestResearchVerificationRejectsMissingSessionsAndAdjustedPrices(t *testing.
 		t.Fatalf("compared incompatible adjusted prices: %+v", got)
 	}
 }
+
+func TestApplyResearchPreservesPositionCapsAfterQuantitativeOnlyResume(t *testing.T) {
+	fresh, snapshot := researchFixture(t)
+	result := validResearch()
+	if _, err := validateResearch(&result, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	report := ResearchReport{ResearchSynthesis: result, Validation: "references_checked"}
+	// Simulate the Resume path where previous.Analysis was scrubbed by QuantitativeOnly.
+	resumed := QuantitativeOnly(fresh)
+	if resumed.RiskControl.SuggestedPositionMax != 0 || resumed.RiskControl.SingleTradeRisk != 0 {
+		t.Fatalf("expected QuantitativeOnly to zero provisional position fields, got %+v", resumed.RiskControl)
+	}
+	ApplyResearch(&fresh, &report, snapshot)
+	ApplyResearch(&resumed, &report, snapshot)
+	if resumed.RiskControl.SuggestedPositionMax <= 0 || resumed.RiskControl.SingleTradeRisk <= 0 {
+		t.Fatalf("resumed research lost position/risk caps: %+v", resumed.RiskControl)
+	}
+	if resumed.RiskControl.SuggestedPositionMax != fresh.RiskControl.SuggestedPositionMax || resumed.RiskControl.SingleTradeRisk != fresh.RiskControl.SingleTradeRisk {
+		t.Fatalf("resumed caps %+v differ from fresh %+v", resumed.RiskControl, fresh.RiskControl)
+	}
+	// Positive explicit prior caps still bound the final risk control.
+	capped, _ := researchFixture(t)
+	capped.RiskControl.SuggestedPositionMax = 5
+	capped.RiskControl.SingleTradeRisk = 0.25
+	ApplyResearch(&capped, &report, snapshot)
+	if capped.RiskControl.SuggestedPositionMax != 5 || capped.RiskControl.SingleTradeRisk != 0.25 {
+		t.Fatalf("expected positive prior caps respected, got %+v", capped.RiskControl)
+	}
+}
