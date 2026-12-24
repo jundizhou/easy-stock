@@ -1,0 +1,32 @@
+{
+  "company": "Harbor Automation",
+  "symbol": "DEMO.A",
+  "snapshot": "2026-10-09 16:00 Asia/Shanghai",
+  "purpose": "Observation",
+  "horizon": "Swing research",
+  "headline": "Better earnings. A thesis still to verify.",
+  "thesis": "The fictional filing reports stronger revenue and earnings. That supports a business-recovery interpretation, but weak cash conversion and uneven price strength leave the thesis unresolved. The useful next step is to verify cash collection and the durability of demand.",
+  "support": [
+    {"text": "Revenue increased 18% and net profit increased 24% year over year in the completed reporting period.", "source": "s1", "kind": "Source statement"},
+    {"text": "The company reports higher automation-equipment orders. A company statement does not independently establish future demand.", "source": "s1", "kind": "Source statement"}
+  ],
+  "counter": [
+    {"text": "Operating cash flow was 12 million units versus net profit of 30 million; receivables increased 28% year over year.", "source": "s2", "kind": "Source statement"},
+    {"text": "The illustrative stock gained 3% over 20 sessions while its peer reference gained 6%.", "source": "s3", "kind": "Snapshot fact"}
+  ],
+  "interpretations": [
+    {"label": "Fact", "text": "The example filing reports revenue growth of 18%.", "sources": ["s1"]},
+    {"label": "Inference", "text": "Stronger reported earnings may indicate a business recovery, but cash conversion weakens confidence in its quality.", "sources": ["s1", "s2"]},
+    {"label": "Unknown", "text": "The example evidence does not establish whether new orders will convert to cash or whether demand will persist.", "sources": ["s1", "s2"]}
+  ],
+  "conditions": [
+    {"type": "Confirmation", "question": "Does the next completed reporting period show sustained orders and better cash conversion?", "check": "Compare the next filing's order commentary, operating cash flow, earnings, and receivables with S1 and S2."},
+    {"type": "Invalidation", "question": "Does the operating thesis weaken?", "check": "Reassess if disclosed order cancellations, declining revenue, or persistent collection problems contradict the recovery interpretation."},
+    {"type": "Market check", "question": "Does relative price strength improve?", "check": "Refresh the price snapshot and peer comparison. The frozen S3 example cannot confirm a future change."}
+  ],
+  "sources": [
+    {"id": "s1", "title": "Fictional business-results excerpt", "type": "Synthetic filing excerpt", "published": "2026-10-08 18:00 Asia/Shanghai", "captured": "2026-10-09 16:00 Asia/Shanghai", "excerpt": "For the completed example reporting period, revenue was 500 million units, up 18% year over year, and net profit was 30 million units, up 24%. Management reports higher automation-equipment orders.", "limit": "Invented for this demonstration. Management commentary is a source statement, not independent verification of future demand."},
+    {"id": "s2", "title": "Fictional cash-flow and receivables excerpt", "type": "Synthetic filing excerpt", "published": "2026-10-08 18:00 Asia/Shanghai", "captured": "2026-10-09 16:00 Asia/Shanghai", "excerpt": "For the same example period, operating cash flow was 12 million units and net profit was 30 million units. Closing receivables increased 28% year over year.", "limit": "Invented for this demonstration. One reporting period does not establish the cause of a cash-collection gap."},
+    {"id": "s3", "title": "Fictional 20-session price snapshot", "type": "Synthetic market snapshot", "published": "2026-10-09 15:00 Asia/Shanghai", "captured": "2026-10-09 16:00 Asia/Shanghai", "excerpt": "Across the example's 20-session window, DEMO.A gained 3% and its peer reference gained 6%, a difference of minus 3 percentage points.", "limit": "Invented for this demonstration. This is a fixed historical example, not a market feed, backtest, forecast, or performance claim."}
+  ]
+}

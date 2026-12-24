@@ -1,0 +1,47 @@
+1
+00:00:00,000 --> 00:00:06,000
+Meet easy-stock: an AI research workbench for China's A-share market.
+
+2
+00:00:06,000 --> 00:00:12,000
+Move from a market signal to a thesis, then inspect the evidence behind it.
+
+3
+00:00:12,000 --> 00:00:18,000
+Begin with market themes, sector strength, and the wider trading environment.
+
+4
+00:00:18,000 --> 00:00:24,000
+The current app interface is Chinese, built around the A-share market.
+
+5
+00:00:24,000 --> 00:00:30,000
+Choose a research purpose and horizon, then run a stock research task.
+
+6
+00:00:30,000 --> 00:00:36,000
+Compare the core thesis with supporting evidence and the strongest counterargument.
+
+7
+00:00:36,000 --> 00:00:44,000
+In this fictional English example, open S1 to inspect the underlying source excerpt.
+
+8
+00:00:44,000 --> 00:00:52,000
+Read its dates and limitations. A source statement and a research inference are different.
+
+9
+00:00:52,000 --> 00:00:58,000
+Write down what needs confirmation, and what would invalidate the research thesis.
+
+10
+00:00:58,000 --> 00:01:04,000
+Research can also feed portfolio checks, where holdings are reviewed together.
+
+11
+00:01:04,000 --> 00:01:10,000
+Explore the English sample immediately. No installation or API key is needed.
+
+12
+00:01:10,000 --> 00:01:15,000
+For your own research, download easy-stock and follow the English model-setup guide.

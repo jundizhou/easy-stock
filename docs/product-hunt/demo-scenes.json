@@ -1,0 +1,80 @@
+[
+  {
+    "start": 0,
+    "end": 12,
+    "chapter": "THE QUESTION",
+    "title": "A stock idea is only\na starting point.",
+    "description": "Connect the market context, a research thesis, and the evidence behind it.",
+    "image": "sample-overview",
+    "note": "Fictional English reading preview · not an app interface",
+    "captions": [
+      {"start": 0, "end": 6, "text": "Meet easy-stock: an AI research workbench for China's A-share market."},
+      {"start": 6, "end": 12, "text": "Move from a market signal to a thesis, then inspect the evidence behind it."}
+    ]
+  },
+  {
+    "start": 12,
+    "end": 24,
+    "chapter": "01 / DISCOVER",
+    "title": "Start with\nmarket context.",
+    "description": "Explore themes and sector strength before researching a stock in isolation.",
+    "image": "docs/assets/readme-theme-radar-2026-11.webp",
+    "note": "Existing Chinese app screenshot · historical interface example",
+    "captions": [
+      {"start": 12, "end": 18, "text": "Begin with market themes, sector strength, and the wider trading environment."},
+      {"start": 18, "end": 24, "text": "The current app interface is Chinese, built around the A-share market."}
+    ]
+  },
+  {
+    "start": 24,
+    "end": 36,
+    "chapter": "02 / RESEARCH",
+    "title": "Read the thesis.\nRead the other side.",
+    "description": "Stock research brings the core judgment, supporting facts, and counterarguments together.",
+    "image": "docs/assets/easy-stock-stock-research-2026-10.jpg",
+    "note": "Chinese component preview · fictional documentation data",
+    "captions": [
+      {"start": 24, "end": 30, "text": "Choose a research purpose and horizon, then run a stock research task."},
+      {"start": 30, "end": 36, "text": "Compare the core thesis with supporting evidence and the strongest counterargument."}
+    ]
+  },
+  {
+    "start": 36,
+    "end": 52,
+    "chapter": "03 / VERIFY",
+    "title": "Follow a claim\nto its source.",
+    "description": "This English sample shows a source statement, its timestamp, and its limitations.",
+    "image": "sample-evidence",
+    "note": "Fictional English reading preview · all evidence is synthetic",
+    "captions": [
+      {"start": 36, "end": 44, "text": "In this fictional English example, open S1 to inspect the underlying source excerpt."},
+      {"start": 44, "end": 52, "text": "Read its dates and limitations. A source statement and a research inference are different."}
+    ]
+  },
+  {
+    "start": 52,
+    "end": 64,
+    "chapter": "04 / REVISIT",
+    "title": "What would\nchange your view?",
+    "description": "Keep confirmation conditions, invalidation conditions, and missing information in view.",
+    "image": "sample-conditions",
+    "note": "Fictional English reading preview · not investment advice",
+    "captions": [
+      {"start": 52, "end": 58, "text": "Write down what needs confirmation, and what would invalidate the research thesis."},
+      {"start": 58, "end": 64, "text": "Research can also feed portfolio checks, where holdings are reviewed together."}
+    ]
+  },
+  {
+    "start": 64,
+    "end": 75,
+    "chapter": "YOUR NEXT QUESTION",
+    "title": "Explore the sample.\nStart your research.",
+    "description": "Read the English example now. Download for Windows or macOS when you are ready.",
+    "image": "sample-overview",
+    "note": "Chinese desktop UI · model API connection required for AI features",
+    "captions": [
+      {"start": 64, "end": 70, "text": "Explore the English sample immediately. No installation or API key is needed."},
+      {"start": 70, "end": 75, "text": "For your own research, download easy-stock and follow the English model-setup guide."}
+    ]
+  }
+]
