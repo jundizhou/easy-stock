@@ -43,7 +43,7 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 	if strings.TrimSpace(narrative) == "" {
 		return nil
 	}
-	current, previous := map[int64]bool{}, map[int64]bool{}
+	current, previous := newFactNumberSet(), newFactNumberSet()
 	for i, facts := range factSets {
 		known := current
 		if i > 0 {
@@ -99,7 +99,7 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 		valid := false
 		if metric, ok := metrics[position[0]]; ok {
 			for i, facts := range factSets {
-				if (i > 0) == metric.historical && temperatureNumberMatches(facts.Temperature, metric.name, value) {
+				if (i > 0) == metric.historical && temperatureNumberMatches(facts.Temperature, metric.name, token, value) {
 					valid = true
 					break
 				}
@@ -109,7 +109,7 @@ func VerifyNarrativeAgainst(narrative string, factSets ...Facts) []string {
 			if len(factSets) > 1 && narrativeNumberIsHistorical(narrative, position[0], position[1]) {
 				known = previous
 			}
-			valid = known[roundKey(math.Abs(value))]
+			valid = known.matches(token, value)
 		}
 		if !valid && !seen[token] {
 			unverified = append(unverified, token)
@@ -160,13 +160,56 @@ func NarrativeNumberIsTemperatureReference(narrative, token string) bool {
 	return found
 }
 
+type factNumberSet struct {
+	signed   map[int64]bool
+	unsigned map[int64]bool
+	percent  map[int64]bool
+}
+
+func newFactNumberSet() *factNumberSet {
+	return &factNumberSet{
+		signed:   map[int64]bool{},
+		unsigned: map[int64]bool{},
+		percent:  map[int64]bool{},
+	}
+}
+
+func (s *factNumberSet) addValue(value float64) {
+	s.signed[roundKey(value)] = true
+	s.unsigned[roundKey(math.Abs(value))] = true
+}
+
+func (s *factNumberSet) addRatioPercent(ratio float64) {
+	if ratio >= 0 && ratio <= 1 {
+		s.percent[roundKey(ratio*100)] = true
+	}
+}
+
+func (s *factNumberSet) matches(token string, value float64) bool {
+	if strings.HasPrefix(token, "+") || strings.HasPrefix(token, "-") {
+		return s.signed[roundKey(value)]
+	}
+	if s.unsigned[roundKey(math.Abs(value))] {
+		return true
+	}
+	return strings.HasSuffix(token, "%") && s.percent[roundKey(math.Abs(value))]
+}
+
 // 来源错误与温度告警不能反过来成为旧数值的验证依据。
-func addFactNumbers(known map[int64]bool, facts Facts) {
+func addFactNumbers(known *factNumberSet, facts Facts) {
 	facts.Sources = nil
 	if facts.Temperature != nil {
 		temperature := *facts.Temperature
 		temperature.Warning = ""
 		facts.Temperature = &temperature
+	}
+	if facts.Emotion != nil {
+		known.addRatioPercent(facts.Emotion.FinalBreakRate)
+	}
+	if facts.Intraday != nil {
+		known.addRatioPercent(facts.Intraday.HighDownRate)
+		known.addRatioPercent(facts.Intraday.HighWeakRate)
+		known.addRatioPercent(facts.Intraday.SealRate)
 	}
 	encoded, err := json.Marshal(facts)
 	if err != nil {
@@ -174,7 +217,7 @@ func addFactNumbers(known map[int64]bool, facts Facts) {
 	}
 	for _, raw := range factNumberPattern.FindAllString(string(encoded), -1) {
 		if value, err := strconv.ParseFloat(raw, 64); err == nil {
-			known[roundKey(math.Abs(value))] = true
+			known.addValue(value)
 		}
 	}
 }
@@ -247,7 +290,7 @@ func lastNarrativeMarker(text string, markers []string) int {
 	return last
 }
 
-func temperatureNumberMatches(temperature *Temperature, metric string, value float64) bool {
+func temperatureNumberMatches(temperature *Temperature, metric, token string, value float64) bool {
 	if temperature == nil {
 		return false
 	}
@@ -261,6 +304,9 @@ func temperatureNumberMatches(temperature *Temperature, metric string, value flo
 		expected = temperature.MeanChangePercent
 	case "中位涨跌幅":
 		expected = temperature.MedianChangePercent
+	}
+	if strings.HasPrefix(token, "+") || strings.HasPrefix(token, "-") {
+		return roundKey(value) == roundKey(expected)
 	}
 	return roundKey(math.Abs(value)) == roundKey(math.Abs(expected))
 }

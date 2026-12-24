@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"easy-stock/backend/internal/agent"
+	"easy-stock/backend/internal/appsettings"
 	"easy-stock/backend/internal/cockpit"
 	"easy-stock/backend/internal/foundation"
 	"easy-stock/backend/internal/marketemotion"
@@ -91,8 +92,9 @@ type cockpitLiveFacts struct {
 // cockpitNarrator 把 AI 叙述接到统一 Agent 运行时。驾驶舱巡查不需要工具，
 // 只读取已采集的事实，因此禁用工具并使用沙箱。
 type cockpitNarrator struct {
-	gateway agent.Gateway
-	usage   agent.Gateway
+	gateway  agent.Gateway
+	usage    agent.Gateway
+	settings *appsettings.Store
 }
 
 func (n cockpitNarrator) UnavailableReason() string {
@@ -114,7 +116,26 @@ func (n cockpitNarrator) Narrate(ctx context.Context, prompt string) (string, er
 	if n.usage != nil {
 		gateway = n.usage
 	}
-	result, err := agent.PromptUsingOptions(agent.WithUsageModule(ctx, "cockpit-patrol"), gateway, prompt, agent.PromptOptions{Sandbox: true, DisableTools: true})
+	responseTimeout := 180 * time.Second
+	if n.settings != nil {
+		if sec := n.settings.Snapshot().LLM.ResponseTimeoutSeconds; sec >= 30 {
+			responseTimeout = time.Duration(sec) * time.Second
+		}
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < responseTimeout {
+			responseTimeout = remaining
+		}
+	}
+	options := agent.PromptOptions{
+		Sandbox:              true,
+		AutoApprove:          true,
+		DisableTools:         true,
+		FirstResponseTimeout: responseTimeout,
+		IdleTimeout:          responseTimeout,
+		MaxAttempts:          1,
+	}
+	result, err := agent.PromptUsingOptions(agent.WithUsageModule(ctx, "cockpit-patrol"), gateway, prompt, options)
 	if err == nil {
 		return result.Content, nil
 	}
@@ -148,7 +169,7 @@ func (s *Server) newCockpitPatrolService(settingsPath string, logger *log.Logger
 		}
 		return nil
 	}
-	return cockpit.NewService(store, s.cockpitFeed(), cockpitNarrator{gateway: s.agentGateway, usage: s.usageGateway}, logger, s.settingsStore)
+	return cockpit.NewService(store, s.cockpitFeed(), cockpitNarrator{gateway: s.agentGateway, usage: s.usageGateway, settings: s.settingsStore}, logger, s.settingsStore)
 }
 
 func (s *Server) cockpitFeed() cockpit.Feed {
