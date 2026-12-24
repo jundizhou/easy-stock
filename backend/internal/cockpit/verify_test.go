@@ -27,6 +27,24 @@ func TestVerifyNarrativeIgnoresIntegersAndEmptyText(t *testing.T) {
 	}
 }
 
+func TestVerifyNarrativeSupportsRatioPercentagesAndChecksExplicitSigns(t *testing.T) {
+	facts := Facts{
+		CNIndexes: []IndexQuote{{Name: "上证指数", ChangePercent: -1.3, Price: 3730.65}},
+		Emotion:   &Emotion{Score: 44.5, FinalBreakRate: 0.3134328},
+		Intraday:  &IntradayView{SealRate: 0.7213, HighWeakRate: 0.1818},
+	}
+	// Valid ratio-to-percent rendering and valid negative/unsigned phrasing.
+	valid := "上证指数下跌 1.3%（-1.3%），封板率 72.13%，高位走弱比例 18.18%，最终炸板率 31.34%。"
+	if got := VerifyNarrative(valid, facts); len(got) != 0 {
+		t.Fatalf("valid ratio percentages and signed numbers flagged: %v", got)
+	}
+	// Explicit opposite sign (+1.3% when fact is -1.3) must be flagged as unverified.
+	flipped := "上证指数上涨 +1.3%，封板率 72.13%。"
+	if got := VerifyNarrative(flipped, facts); !reflect.DeepEqual(got, []string{"+1.3%"}) {
+		t.Fatalf("explicit opposite sign was not flagged: got %v, want [+1.3%%]", got)
+	}
+}
+
 func TestVerifyNarrativeSeparatesNeutralTemperatureReferencesFromReadings(t *testing.T) {
 	facts := Facts{Temperature: &Temperature{Value: 76.0109}}
 	for _, tc := range []struct {

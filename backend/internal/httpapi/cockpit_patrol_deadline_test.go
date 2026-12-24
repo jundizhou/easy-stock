@@ -65,3 +65,29 @@ func TestCockpitNarratorPreservesOtherErrors(t *testing.T) {
 		})
 	}
 }
+
+type cockpitOptionsGateway struct {
+	*fakeAgentGateway
+	captured agent.PromptOptions
+}
+
+func (g *cockpitOptionsGateway) PromptWithOptions(ctx context.Context, prompt string, options agent.PromptOptions) (agent.PromptResult, error) {
+	g.captured = options
+	return g.fakeAgentGateway.PromptWithOptions(ctx, prompt, options)
+}
+
+func TestCockpitNarratorConfiguresWatchdogTimeouts(t *testing.T) {
+	gateway := &cockpitOptionsGateway{fakeAgentGateway: &fakeAgentGateway{promptResult: agent.PromptResult{Content: "巡查完成"}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	text, err := (cockpitNarrator{gateway: gateway}).Narrate(ctx, "test")
+	if err != nil || text != "巡查完成" {
+		t.Fatalf("unexpected narrate result: text=%q err=%v", text, err)
+	}
+	if !gateway.captured.DisableTools || !gateway.captured.Sandbox || gateway.captured.MaxAttempts != 1 {
+		t.Fatalf("unexpected cockpit prompt options: %+v", gateway.captured)
+	}
+	if gateway.captured.FirstResponseTimeout <= 0 || gateway.captured.FirstResponseTimeout > 45*time.Second || gateway.captured.IdleTimeout <= 0 {
+		t.Fatalf("expected watchdog timeouts bounded by context deadline, got %+v", gateway.captured)
+	}
+}
