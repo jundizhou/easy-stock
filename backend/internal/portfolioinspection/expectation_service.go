@@ -36,6 +36,8 @@ type ExpectationService struct {
 	concurrency    int
 	mu             sync.Mutex
 	runningID      string
+	runningCancel  context.CancelFunc
+	wg             sync.WaitGroup
 }
 
 func NewExpectationService(store *Store, reviews DailySummaryStore, gateway agent.Gateway, analyze StockAnalyzer, logger *log.Logger, holdingAnalyzers ...HoldingAnalyzer) *ExpectationService {
@@ -117,8 +119,36 @@ func (s *ExpectationService) Start(ctx context.Context, request ExpectationReque
 	initial := job
 	initial.Results = append([]HoldingResult(nil), job.Results...)
 	initial.Request.Holdings = append([]Holding(nil), job.Request.Holdings...)
-	go s.run(job, summary)
+	runCtx, runCancel := context.WithTimeout(context.Background(), 90*time.Minute)
+	s.runningCancel = runCancel
+	s.wg.Add(1)
+	go s.run(runCtx, runCancel, job, summary)
 	return initial, nil
+}
+
+func (s *ExpectationService) Cancel(id string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	cancel := context.CancelFunc(nil)
+	if id == "" || s.runningID == id {
+		cancel = s.runningCancel
+	}
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		return true
+	}
+	return false
+}
+
+func (s *ExpectationService) Close() {
+	if s == nil {
+		return
+	}
+	s.Cancel("")
+	s.wg.Wait()
 }
 
 func (s *ExpectationService) Get(ctx context.Context, id string) (ExpectationJob, error) {
@@ -135,17 +165,18 @@ func (s *ExpectationService) Latest(ctx context.Context, tradeDate string) (Expe
 	return s.store.LatestExpectation(ctx, tradeDate)
 }
 
-func (s *ExpectationService) run(job ExpectationJob, summary review.DailySummary) {
+func (s *ExpectationService) run(ctx context.Context, cancel context.CancelFunc, job ExpectationJob, summary review.DailySummary) {
 	started := time.Now()
+	defer s.wg.Done()
+	defer cancel()
 	defer func() {
 		s.mu.Lock()
 		if s.runningID == job.ID {
 			s.runningID = ""
+			s.runningCancel = nil
 		}
 		s.mu.Unlock()
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
-	defer cancel()
 	ctx, release, bindErr := agent.BindTask(ctx, s.gateway)
 	if bindErr != nil {
 		job.Status, job.Error, job.CompletedAt = "failed", bindErr.Error(), time.Now().UTC()
@@ -229,14 +260,10 @@ func (s *ExpectationService) run(job ExpectationJob, summary review.DailySummary
 		prompt, promptErr := buildExpectationPrompt(summary, request, job.Results, metrics, rules)
 		if promptErr != nil {
 			aiErr = promptErr
-		} else if response, err := agent.PromptFullyAuthorized(agent.WithUsageModule(ctx, "portfolio-expectation"), s.gateway, prompt); err != nil {
-			aiErr = fmt.Errorf("持仓明日预期AI分析失败: %w", err)
-		} else if err := decodeJSONObject(response.Content, &conclusion); err != nil {
-			aiErr = fmt.Errorf("持仓明日预期AI未返回有效JSON: %w", err)
-		} else if err := normalizeExpectationConclusion(&conclusion, request, job.Results); err != nil {
-			aiErr = err
+		} else if len(prompt) > maxScoringPromptBytes {
+			aiErr = fmt.Errorf("持仓明日预期输入资料%d字节超过预算上限", len(prompt))
 		} else {
-			conclusion.Source = "hermes-ai"
+			conclusion, aiErr = s.synthesizeExpectation(ctx, prompt, request, job.Results)
 		}
 	} else {
 		aiErr = fmt.Errorf("有效个股AI研究仅覆盖 %.1f%% 持仓，低于完整预期所需的 %d%%；量化快照不算作AI研究成功", researchCoverage, MinimumAICoverage)
@@ -250,7 +277,12 @@ func (s *ExpectationService) run(job ExpectationJob, summary review.DailySummary
 	job.ReportAvailable = true
 	job.Stage = "completed"
 	job.UpdatedAt, job.CompletedAt = completedAt, completedAt
-	if aiErr == nil && succeededCount(job.Results) == len(job.Results) {
+	if ctx.Err() != nil {
+		job.Status, job.Message, job.Error = "interrupted", "持仓明日预期已取消或超时，已保留降级结果", errorText(aiErr)
+		if job.Error == "" {
+			job.Error = ctx.Err().Error()
+		}
+	} else if aiErr == nil && succeededCount(job.Results) == len(job.Results) {
 		job.Status, job.Message, job.Error = "succeeded", "持仓明日预期已完成并保存到本机", ""
 	} else {
 		job.Status, job.Message, job.Error = "partial", "持仓明日预期已生成，部分内容使用降级结果", errorText(aiErr)
@@ -259,6 +291,55 @@ func (s *ExpectationService) run(job ExpectationJob, summary review.DailySummary
 	if s.logger != nil {
 		s.logger.Printf("level=info event=portfolio_expectation_complete feature=portfolio-expectation job_id=%q status=%s coverage=%.1f duration_ms=%d", job.ID, job.Status, metrics.CoveragePercent, time.Since(started).Milliseconds())
 	}
+}
+
+func (s *ExpectationService) synthesizeExpectation(ctx context.Context, basePrompt string, request Request, results []HoldingResult) (ExpectationConclusion, error) {
+	budget := aggregationBudgetFromContext(ctx)
+	options := agent.PromptOptions{
+		Sandbox:              true,
+		AutoApprove:          true,
+		DisableTools:         true,
+		FirstResponseTimeout: budget.ResponseTimeout,
+		IdleTimeout:          budget.ResponseTimeout,
+		MaxAttempts:          1,
+	}
+	prompt := basePrompt
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return ExpectationConclusion{}, fmt.Errorf("持仓明日预期AI分析已中断: %w", err)
+		}
+		if len(prompt) > maxScoringPromptBytes {
+			return ExpectationConclusion{}, lastErr
+		}
+		callCtx, cancelCall := context.WithTimeout(agent.WithUsageModule(ctx, "portfolio-expectation"), budget.StageTimeout)
+		node := "expectation"
+		if attempt > 0 {
+			node = "expectation-repair"
+		}
+		callCtx = agent.WithCallTrace(callCtx, agent.CallTrace{NodeID: node, AttemptID: fmt.Sprint(attempt + 1), ProtocolVersion: ExpectationPromptVersion})
+		response, err := agent.PromptUsingOptions(callCtx, s.gateway, prompt, options)
+		cancelCall()
+		if err != nil {
+			return ExpectationConclusion{}, fmt.Errorf("持仓明日预期AI分析失败: %w", err)
+		}
+		var parsed ExpectationConclusion
+		if err := decodeJSONObject(response.Content, &parsed); err != nil {
+			lastErr = fmt.Errorf("持仓明日预期AI未返回有效JSON: %w", err)
+		} else if err := normalizeExpectationConclusion(&parsed, request, results); err != nil {
+			lastErr = err
+		} else {
+			parsed.Source = "hermes-ai"
+			return parsed, nil
+		}
+		if attempt == 0 && ctx.Err() == nil {
+			prompt = basePrompt + "\n上次输出未通过校验，请严格修复并重新输出单个合法JSON对象，不得调用工具。\n校验错误：" + clip(lastErr.Error(), 400) + "\n[上次输出，仅用于修复]\n" + clip(response.Content, 8000)
+			if len(prompt) > maxScoringPromptBytes {
+				prompt = basePrompt + "\n上次输出未通过校验，请根据以上资料重新输出完整且简洁的单个JSON对象。\n校验错误：" + clip(lastErr.Error(), 400)
+			}
+		}
+	}
+	return ExpectationConclusion{}, lastErr
 }
 
 func (s *ExpectationService) persistExpectation(job ExpectationJob) {
