@@ -1,6 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { requestJSON, type BackendConfig } from './backend';
+import { BackendRequestError, requestJSON, type BackendConfig } from './backend';
 import { isResearchRunning, type ResearchJob, type ResearchJobSummary, type ResearchRequest, type ResearchVerification } from './stock-research';
+
+const POLL_INTERVAL_MS = 1500;
+const BASE_RETRY_DELAY_MS = 3000;
+const MAX_RETRY_DELAY_MS = 15000;
+
+function isPermanentPollError(reason: unknown): boolean {
+	return reason instanceof BackendRequestError
+		&& reason.status >= 400
+		&& reason.status < 500
+		&& reason.status !== 408
+		&& reason.status !== 429;
+}
+
+export function researchPollRetryDelayMs(failures: number): number {
+	const exponent = Math.max(0, Math.min(failures - 1, 3));
+	return Math.min(BASE_RETRY_DELAY_MS * (2 ** exponent), MAX_RETRY_DELAY_MS);
+}
 
 const selectionKey = 'easy-stock.stock-research.selected.v1';
 function readSelection() { try { return window.localStorage.getItem(selectionKey) || ''; } catch { return ''; } }
@@ -38,17 +55,25 @@ export function useStockResearch(config: BackendConfig | null) {
 					setJob(response.data);
 				}
 				setError(''); failures = 0;
-				if (isResearchRunning(response.data)) timer = setTimeout(poll, 1500);
+				if (isResearchRunning(response.data)) timer = setTimeout(poll, POLL_INTERVAL_MS);
 				else void refreshHistory();
 			} catch (reason) {
 				if (controller.signal.aborted || currentSequence !== sequence.current) return;
 				setError(reason instanceof Error ? reason.message : '研究任务读取失败');
-				if (++failures < 5) timer = setTimeout(poll, 3000);
+				if (isPermanentPollError(reason)) return;
+				failures += 1;
+				timer = setTimeout(poll, researchPollRetryDelayMs(failures));
 			}
 		};
 		void poll();
 		return () => { controller.abort(); if (timer) clearTimeout(timer); };
 	}, [config, selectedID, selectionVersion, refreshHistory]);
+
+	const retryPoll = useCallback(() => {
+		if (!selectedID) return;
+		setError('');
+		setSelectionVersion((value) => value + 1);
+	}, [selectedID]);
 
 	const open = useCallback((id: string) => { sequence.current++; latestJob.current = null; setJob(null); setError(''); setSelectedID(id); setSelectionVersion((value) => value + 1); rememberSelection(id); }, []);
 	const clear = useCallback(() => open(''), [open]);
@@ -100,7 +125,7 @@ export function useStockResearch(config: BackendConfig | null) {
 		} catch (reason) { setError(reason instanceof Error ? reason.message : '核验失败'); }
 		finally { setVerifying(false); }
 	}, [config, job]);
-	return { job, history, error, starting, verifying, selectedID, start, open, clear, cancel, resume, remove, verify, refreshHistory };
+	return { job, history, error, starting, verifying, selectedID, start, open, clear, cancel, resume, remove, verify, refreshHistory, retryPoll };
 }
 
 function sameResearchJob(previous: ResearchJob | null, next: ResearchJob) {

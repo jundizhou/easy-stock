@@ -86,6 +86,7 @@ export type StockAIWorkspaceMode = 'analysis' | 'expectation' | 'risk';
 type Props = {
 	config: BackendConfig | null;
 	refreshKey: number;
+	settingsVersion?: number;
 	mode: StockAIWorkspaceMode;
 	onModeChange: (mode: StockAIWorkspaceMode) => void;
 	initialAnalysis?: InstrumentAnalysis | null;
@@ -119,7 +120,7 @@ function writeStoredValue(key: string, value: string) { try { window.localStorag
 
 type DirectoryState = 'idle' | 'loading' | 'cached' | 'ready' | 'error';
 type HotRankState = 'idle' | 'loading' | 'ready' | 'error';
-export function StockAIAnalysisWorkspace({ config, refreshKey, mode, onModeChange, initialAnalysis, onInitialAnalysisConsumed, onAskAI, onOpenSettings }: Props) {
+export function StockAIAnalysisWorkspace({ config, refreshKey, settingsVersion = 0, mode, onModeChange, initialAnalysis, onInitialAnalysisConsumed, onAskAI, onOpenSettings }: Props) {
 	const research = useStockResearch(config);
 	const [purpose, setPurpose] = useState<ResearchRequest['purpose']>('observe');
 	const [horizon, setHorizon] = useState<ResearchRequest['horizon']>('swing');
@@ -167,7 +168,7 @@ export function StockAIAnalysisWorkspace({ config, refreshKey, mode, onModeChang
 			setActiveLLMProfileID(settings.data.active_llm_profile_id || settings.data.llm_profiles?.[0]?.id || '');
 		}).catch(() => undefined);
 		return () => { cancelled = true; };
-	}, [config, refreshKey]);
+	}, [config, refreshKey, settingsVersion]);
 
 	const switchResearchModel = async (profileID: string) => {
 		if (!config || !profileID || profileID === activeLLMProfileID || aiChoiceBusy) return;
@@ -431,7 +432,7 @@ export function StockAIAnalysisWorkspace({ config, refreshKey, mode, onModeChang
 				</nav>
 				<div className="stock-ai-research-options">
 					<label><select value={activeLLMProfileID} onChange={(event) => void switchResearchModel(event.target.value)} disabled={aiChoiceBusy || state === 'loading' || state === 'refining' || !llmProfiles.length} aria-label="完整分析模型"><option value="">当前模型</option>{llmProfiles.map((profile) => <option value={profile.id} key={profile.id}>{profile.name} · {profile.model}</option>)}</select></label>
-					<ReasoningControl config={config} refreshKey={JSON.stringify([activeLLMProfileID, llmProfiles.find((profile) => profile.id === activeLLMProfileID), String(refreshKey)])} disabled={aiChoiceBusy || state === 'loading' || state === 'refining'} label="完整分析思考等级" />
+					<ReasoningControl config={config} refreshKey={JSON.stringify([activeLLMProfileID, llmProfiles.find((profile) => profile.id === activeLLMProfileID), String(refreshKey), String(settingsVersion)])} disabled={aiChoiceBusy || state === 'loading' || state === 'refining'} label="完整分析思考等级" />
 				</div>
 			</div>
 			{levelDialogOpen && <StockResearchSetupDialog symbol={pendingAnalysisSymbol} isETF={isETFCandidate(pendingAnalysisSymbol)} initialOptions={{ purpose, horizon, cost, level: isETFCandidate(pendingAnalysisSymbol) ? 'standard' : 'deep' }} onCancel={() => setLevelDialogOpen(false)} onConfirm={confirmResearchLevel} />}

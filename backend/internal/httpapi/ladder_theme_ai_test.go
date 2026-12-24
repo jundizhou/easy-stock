@@ -183,3 +183,23 @@ func TestLadderThemePromptDoesNotAnchorOnOldTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestLadderThemeUsesShortCooldownAndPromptWatchdogs(t *testing.T) {
+	if ladderThemeCooldown <= time.Hour || ladderThemeCooldown > 6*time.Hour {
+		t.Fatalf("expected bounded failure cooldown (1h < cooldown <= 6h), got %s", ladderThemeCooldown)
+	}
+	c := newLadderThemeAI("")
+	input := ladderThemeInput{Symbol: "300285.SZ", Name: "国瓷材料", TradeDate: "2026-09-18"}
+	if _, start, err := c.reserve(input, time.Now()); err != nil || !start {
+		t.Fatalf("reserve failed: %v %v", start, err)
+	}
+	p := &ladderThemePrompter{err: &agent.PromptTimeoutError{Kind: "first_response", Wait: ladderThemeFirstResponseTimeout}}
+	c.run(input, p)
+	if p.options.FirstResponseTimeout != ladderThemeFirstResponseTimeout || p.options.IdleTimeout != ladderThemeIdleTimeout {
+		t.Fatalf("expected bounded watchdogs on ladder theme prompt, got %+v", p.options)
+	}
+	entry := c.entries[input.Symbol]
+	if entry.Status != "failed" || !strings.Contains(entry.Error, "超时") {
+		t.Fatalf("expected timeout error recorded on entry, got %+v", entry)
+	}
+}
