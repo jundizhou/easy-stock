@@ -57,6 +57,78 @@ func TestFetchLimitUpPoolDecryptsKaipanlaPayload(t *testing.T) {
 	}
 }
 
+func TestFetchLimitUpPoolPrefersPlainSnapshot(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	now := time.Date(2026, 12, 25, 16, 15, 0, 0, location)
+	plain := `{"date":"2026-12-25","count":1,"list":[["603232","格尔软件",10.01,106262677,0,"14:30:12","抗量子密码+AI安全","首板",1658560000,4091530981,"长腿",1,"14:30:12"]]}`
+	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/vendor/stockdata/plain/ztpool.json" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Last-Modified", "Fri, 25 Dec 2026 07:32:40 GMT")
+		_, _ = w.Write([]byte(plain))
+	}))
+	defer data.Close()
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/vendor/stockdata/datasource.json" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"data_url": data.URL})
+	}))
+	defer remote.Close()
+
+	client := NewClient(ClientConfig{BaseURL: remote.URL, Now: func() time.Time { return now }})
+	snapshot, err := client.FetchLimitUpPool(context.Background())
+	if err != nil {
+		t.Fatalf("FetchLimitUpPool: %v", err)
+	}
+	if snapshot.SourceURL != data.URL+"/vendor/stockdata/plain/ztpool.json" || snapshot.TradeDate != "2026-12-25" || len(snapshot.Events) != 1 {
+		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+	if snapshot.Events[0].Symbol != "603232.SH" || snapshot.Events[0].Streak != 1 || len(snapshot.Events[0].Concepts) != 2 {
+		t.Fatalf("unexpected event: %+v", snapshot.Events[0])
+	}
+}
+
+func TestFetchLimitUpPoolFallsBackToDynamicAPIWhenStaticSnapshots404(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	now := time.Date(2026, 12, 25, 16, 15, 0, 0, location)
+	dynamicPayload := `{"count":1,"list":[["600579","中化装备",9.95,80186355,0,"14:13:44","机器人概念+并购重组","首板",1200000000,5100000000,"换手",1,"14:13:44"]]}`
+	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer data.Close()
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/vendor/stockdata/datasource.json":
+			_ = json.NewEncoder(w).Encode(map[string]string{"data_url": data.URL})
+		case "/data/getZtPoolData/":
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			_, _ = w.Write([]byte(dynamicPayload))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+
+	client := NewClient(ClientConfig{BaseURL: remote.URL, Now: func() time.Time { return now }})
+	snapshot, err := client.FetchLimitUpPool(context.Background())
+	if err != nil {
+		t.Fatalf("FetchLimitUpPool fallback: %v", err)
+	}
+	if snapshot.SourceURL != remote.URL+"/data/getZtPoolData/" || snapshot.TradeDate != "2026-12-25" || len(snapshot.Events) != 1 {
+		t.Fatalf("unexpected fallback snapshot: %+v", snapshot)
+	}
+	if snapshot.Events[0].Symbol != "600579.SH" || snapshot.Events[0].Name != "中化装备" {
+		t.Fatalf("unexpected fallback event: %+v", snapshot.Events[0])
+	}
+}
+
 func TestLimitUpProviderPrefersKaipanlaAndFillsFromEastMoney(t *testing.T) {
 	location := time.FixedZone("CST", 8*60*60)
 	date := time.Date(2026, 8, 7, 0, 0, 0, 0, location)

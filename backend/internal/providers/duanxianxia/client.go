@@ -111,11 +111,52 @@ func (c *Client) FetchLimitUpPool(ctx context.Context) (LimitUpPoolSnapshot, err
 		}
 	}
 
-	sourceURL := dataBaseURL + "/vendor/stockdata/ztpool.json"
-	payload, headers, err := c.getBytes(ctx, sourceURL, nil)
-	if err != nil {
-		return LimitUpPoolSnapshot{}, err
+	candidates := []struct {
+		method string
+		url    string
+	}{
+		{method: http.MethodGet, url: dataBaseURL + "/vendor/stockdata/plain/ztpool.json"},
+		{method: http.MethodGet, url: dataBaseURL + "/vendor/stockdata/ztpool.json"},
+		{method: http.MethodPost, url: c.baseURL + "/data/getZtPoolData/"},
 	}
+
+	var firstErr error
+	for _, candidate := range candidates {
+		if ctx.Err() != nil {
+			if firstErr != nil {
+				return LimitUpPoolSnapshot{}, firstErr
+			}
+			return LimitUpPoolSnapshot{}, ctx.Err()
+		}
+		var (
+			payload []byte
+			headers http.Header
+			err     error
+		)
+		if candidate.method == http.MethodPost {
+			payload, headers, err = c.postBytes(ctx, candidate.url, nil)
+		} else {
+			payload, headers, err = c.getBytes(ctx, candidate.url, nil)
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		snapshot, parseErr := c.decodeLimitUpPoolSnapshot(payload, headers, candidate.url)
+		if parseErr != nil {
+			if firstErr == nil {
+				firstErr = parseErr
+			}
+			continue
+		}
+		return snapshot, nil
+	}
+	return LimitUpPoolSnapshot{}, firstErr
+}
+
+func (c *Client) decodeLimitUpPoolSnapshot(payload []byte, headers http.Header, sourceURL string) (LimitUpPoolSnapshot, error) {
 	plain, err := decryptPoolPayload(payload)
 	if err != nil {
 		return LimitUpPoolSnapshot{}, fmt.Errorf("decrypt limit-up pool: %w", err)
@@ -134,7 +175,7 @@ func (c *Client) FetchLimitUpPool(ctx context.Context) (LimitUpPoolSnapshot, err
 			tradeTime = parsed
 		}
 	}
-	tradeDate := document.Date
+	tradeDate := strings.TrimSpace(document.Date)
 	if tradeDate == "" {
 		location := time.FixedZone("Asia/Shanghai", 8*60*60)
 		tradeDate = tradeTime.In(location).Format(time.DateOnly)
@@ -152,6 +193,38 @@ func (c *Client) FetchLimitUpPool(ctx context.Context) (LimitUpPoolSnapshot, err
 		ETag:       strings.TrimSpace(headers.Get("ETag")),
 		Events:     events,
 	}, nil
+}
+
+func (c *Client) postBytes(ctx context.Context, requestURL string, form url.Values) ([]byte, http.Header, error) {
+	body := ""
+	if form != nil {
+		body = form.Encode()
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, strings.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Accept", "application/json,text/plain,*/*")
+	request.Header.Set("Referer", websiteURL)
+	request.Header.Set("User-Agent", "easy-stock/1.0 short-term-radar")
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, nil, fmt.Errorf("post %s: %w", requestURL, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		return nil, response.Header, fmt.Errorf("post %s: unexpected status %d", requestURL, response.StatusCode)
+	}
+	payload, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, response.Header, fmt.Errorf("read %s response: %w", requestURL, err)
+	}
+	if len(payload) > maxResponseBytes {
+		return nil, response.Header, fmt.Errorf("post %s: response exceeds %d bytes", requestURL, maxResponseBytes)
+	}
+	return payload, response.Header, nil
 }
 
 func (c *Client) getBytes(ctx context.Context, requestURL string, target any) ([]byte, http.Header, error) {
