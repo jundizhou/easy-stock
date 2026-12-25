@@ -2028,13 +2028,13 @@
 	font-size: var(--fs-title);
 	font-weight: 700;
 	line-height: 1.6;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 .nv-market-state .nv-tag {
-	margin-inline: 5px;
+	margin: 2px 4px;
+	vertical-align: 2px;
 }
 
 .nv-snapshot-footer {

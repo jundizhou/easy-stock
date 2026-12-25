@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -59,6 +60,15 @@ describe('patrol narrative snapshot', () => {
 		const legacy = renderToStaticMarkup(createElement(NarrativeSnapshot, { snapshot: parseNarrativeSnapshot(`市场状态：${longText}`)! }));
 		expect(legacy).toContain(`title="${longText}"`);
 		expect(legacy).toContain(longText);
+	});
+
+	it('wraps long market-state headlines instead of clipping them with ellipsis', () => {
+		const css = readFileSync(new URL('./CockpitPatrolPanel.css', import.meta.url), 'utf8');
+		const block = /\.nv-market-state\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+		expect(block).toContain('white-space: normal');
+		expect(block).toContain('overflow-wrap: anywhere');
+		expect(block).not.toContain('text-overflow: ellipsis');
+		expect(block).not.toContain('white-space: nowrap');
 	});
 
 	it('uses placeholders for missing fields without inventing a market judgment', () => {
