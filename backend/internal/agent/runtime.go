@@ -1597,7 +1597,10 @@ func hermesEnvironment(base []string, home, workDir, binDir string) []string {
 	if strings.TrimSpace(workDir) != "" {
 		values = setEnv(values, "TERMINAL_CWD", workDir)
 	}
-	pathValue := os.Getenv("PATH")
+	pathValue := environmentValue(base, "PATH")
+	if pathValue == "" {
+		pathValue = os.Getenv("PATH")
+	}
 	if pathValue == "" {
 		pathValue = filepath.Dir(binDir)
 	}
@@ -1618,32 +1621,62 @@ func hermesEnvironment(base []string, home, workDir, binDir string) []string {
 	return values
 }
 
+func envKeyMatches(entry, key string) (string, bool) {
+	eq := strings.IndexByte(entry, '=')
+	if eq <= 0 {
+		return "", false
+	}
+	entryKey := entry[:eq]
+	if envKeysEqual(entryKey, key) {
+		return entry[eq+1:], true
+	}
+	return "", false
+}
+
+func envKeysEqual(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 func environmentValue(values []string, key string) string {
-	prefix := key + "="
 	for _, value := range values {
-		if strings.HasPrefix(value, prefix) {
-			return strings.TrimPrefix(value, prefix)
+		if found, ok := envKeyMatches(value, key); ok {
+			return found
 		}
 	}
 	return ""
 }
 
 func setEnv(values []string, key, value string) []string {
-	prefix := key + "="
-	for index := range values {
-		if strings.HasPrefix(values[index], prefix) {
-			values[index] = prefix + value
-			return values
+	return setEnvWithMatcher(values, key, value, envKeysEqual)
+}
+
+func setEnvWithMatcher(values []string, key, value string, equal func(string, string) bool) []string {
+	result := make([]string, 0, len(values)+1)
+	replaced := false
+	for _, entry := range values {
+		eq := strings.IndexByte(entry, '=')
+		if eq > 0 && equal(entry[:eq], key) {
+			if !replaced {
+				result = append(result, key+"="+value)
+				replaced = true
+			}
+			continue
 		}
+		result = append(result, entry)
 	}
-	return append(values, prefix+value)
+	if !replaced {
+		result = append(result, key+"="+value)
+	}
+	return result
 }
 
 func unsetEnv(values []string, key string) []string {
-	prefix := key + "="
 	result := values[:0]
 	for _, value := range values {
-		if !strings.HasPrefix(value, prefix) {
+		if _, ok := envKeyMatches(value, key); !ok {
 			result = append(result, value)
 		}
 	}

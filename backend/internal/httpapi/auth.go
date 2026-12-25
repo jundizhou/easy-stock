@@ -24,8 +24,9 @@ func (s *Server) allowedBrowserOrigin(origin string) bool {
 	if origin == "" {
 		return true
 	}
-	if origin == "null" {
-		// Packaged Electron file:// pages send Origin: null and authenticate with s.token.
+	if origin == "null" || strings.EqualFold(origin, "file://") {
+		// Packaged Electron file:// pages send Origin: null for fetch/XHR and
+		// Origin: file:// for WebSocket handshakes, authenticating with s.token.
 		return s.token != ""
 	}
 	parsed, err := url.Parse(origin)

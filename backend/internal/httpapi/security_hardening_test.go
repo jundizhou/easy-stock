@@ -12,6 +12,7 @@ import (
 
 	"easy-stock/backend/internal/agent"
 	"easy-stock/backend/internal/appsettings"
+	"github.com/gorilla/websocket"
 )
 
 func TestCORSAndOriginGuardBlocksExternalSitesWhileAllowingLoopbackAndTokenizedDesktop(t *testing.T) {
@@ -60,6 +61,70 @@ func TestCORSAndOriginGuardBlocksExternalSitesWhileAllowingLoopbackAndTokenizedD
 	evilWS.Header.Set("Origin", "https://evil.example")
 	if devServer.checkWebSocketOrigin(evilWS) {
 		t.Fatal("external Origin WebSocket must be rejected")
+	}
+}
+
+func TestDesktopFileOriginWebSocketHandshake(t *testing.T) {
+	gateway := &fakeAgentGateway{status: agent.Status{Available: true, Configured: true, APIKeyConfigured: true}}
+
+	// Tokenized packaged desktop server must allow Chromium's Origin: file://
+	// on authenticated WebSocket upgrades (both AI chat and quote stream).
+	desktopApp := NewServer(Config{
+		Token:        "desktop-secret",
+		AgentGateway: gateway,
+		Realtime:     fakeThemeRealtimeProvider{},
+	})
+	defer desktopApp.Close()
+	desktopHTTP := httptest.NewServer(desktopApp)
+	defer desktopHTTP.Close()
+	wsBase := "ws" + strings.TrimPrefix(desktopHTTP.URL, "http")
+
+	for _, path := range []string{
+		"/api/v1/ai/ws?token=desktop-secret",
+		"/api/v1/ws/stream?symbols=600519.SH&token=desktop-secret",
+	} {
+		conn, resp, err := websocket.DefaultDialer.Dial(wsBase+path, http.Header{"Origin": {"file://"}})
+		if err != nil {
+			status := 0
+			if resp != nil {
+				status = resp.StatusCode
+			}
+			t.Fatalf("tokenized desktop %s with Origin: file:// failed: status=%d err=%v", path, status, err)
+		}
+		_ = conn.Close()
+	}
+
+	// Missing token must still fail with 401 even from Origin: file://.
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ai/ws", http.Header{"Origin": {"file://"}}); err == nil {
+		_ = conn.Close()
+		t.Fatal("missing token with Origin: file:// must be rejected")
+	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("missing token status=%v err=%v, want 401", resp, err)
+	}
+
+	// Cross-site, non-empty file host, and unknown schemes stay 403 even with a valid token.
+	for _, blockedOrigin := range []string{"https://evil.example", "app://easy-stock", "file://evil-share"} {
+		conn, resp, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ai/ws?token=desktop-secret", http.Header{"Origin": {blockedOrigin}})
+		if err == nil {
+			_ = conn.Close()
+			t.Fatalf("blocked origin %q must not upgrade", blockedOrigin)
+		}
+		if resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("blocked origin %q status=%v err=%v, want 403", blockedOrigin, resp, err)
+		}
+	}
+
+	// Tokenless dev server must still reject Origin: file://.
+	devApp := NewServer(Config{AgentGateway: gateway})
+	defer devApp.Close()
+	devHTTP := httptest.NewServer(devApp)
+	defer devHTTP.Close()
+	devWSBase := "ws" + strings.TrimPrefix(devHTTP.URL, "http")
+	if conn, resp, err := websocket.DefaultDialer.Dial(devWSBase+"/api/v1/ai/ws", http.Header{"Origin": {"file://"}}); err == nil {
+		_ = conn.Close()
+		t.Fatal("tokenless server must reject Origin: file://")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("tokenless Origin: file:// status=%v err=%v, want 403", resp, err)
 	}
 }
 
