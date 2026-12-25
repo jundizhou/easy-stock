@@ -1,4 +1,4 @@
-# Product Hunt & Launch Copy (v2.0.0 Baseline)
+# Product Hunt & Launch Copy (v2.0.1 Baseline)
 
 ## Name
 
@@ -18,7 +18,7 @@ Hi everyone! I built easy-stock to make stock research easier to examine, challe
 
 When researching China A-shares, Hong Kong stocks, and ETFs, pasting scattered quotes and filings into a generic chatbot often yields missing metrics, static-PE shortcuts, or fabricated numbers. I wanted a local workbench that computes the hard financial math deterministically first, then asks the model to stress-test both sides of a thesis.
 
-In **v2.0.0**, easy-stock combines market discovery (themes, limit-up ladders, sentiment), buy-side stock & ETF research (F10 product/region margins, 4-quarter single-quarter inflections, 5 valuation archetypes with SOTP, buy-side red-flag checklists, and cutoff-gated deep web search), portfolio inspection & paired rebalancing comparison, and automated multi-platform post-market reviews (Xueqiu, TaoGuba, Knowledge Planet via bundled `zsxq-cli`, WeChat links, and X) with optional Feishu/DingTalk alerts.
+In **v2.0.1**, easy-stock combines market discovery (themes, limit-up ladders, sentiment), buy-side stock & ETF research (F10 product/region margins, 4-quarter single-quarter inflections, 5 valuation archetypes with SOTP, buy-side red-flag checklists, and cutoff-gated deep web search), portfolio inspection & paired rebalancing comparison, and automated multi-platform post-market reviews (Xueqiu, TaoGuba, Knowledge Planet via bundled `zsxq-cli`, WeChat links, and X) with optional Feishu/DingTalk alerts.
 
 You can explore the fictional English sample report on the product site right away without installing anything or providing an API key. Inside the desktop app, Market Overview, Theme Radar, Limit-Up Ladder, and Stock Quantitative Preview also run with zero model calls.
 
@@ -32,4 +32,4 @@ I'd love your feedback on how clearly the evidence and red-flag checks read, and
 - Do not claim an English desktop interface, US-stock research support, automated trading, guaranteed returns, or verified predictive performance.
 - Identify the video as a screenshot walkthrough. Existing screenshots represent different sessions; the English sample is a separate illustration.
 - Link the public GitHub Pages URL only after Pages deployment is enabled and verified live.
-- Download links and the quick start were verified against **v2.0.0** on **December 24, 2026**. Check the latest public release again before publication.
+- Download links and the quick start were verified against **v2.0.1** on **December 25, 2026**. Check the latest public release again before publication.

@@ -1,6 +1,6 @@
 # Your first research task in easy-stock
 
-This guide covers installing easy-stock, connecting a model, and running your first stock research task. It was checked against the public **v2.0.0** release on **December 24, 2026**.
+This guide covers installing easy-stock, connecting a model, and running your first stock research task. It was checked against the public **v2.0.1** release on **December 25, 2026**.
 
 > **Language:** the desktop app currently uses a primarily Chinese interface. This English guide includes the Chinese labels you will see. The English sample report is a separate reading illustration; it is not a released English app interface.
 
@@ -14,7 +14,7 @@ Download from [GitHub Releases](https://github.com/jundizhou/easy-stock/releases
 | Mac with an Intel processor | `macos-x64.dmg` |
 | Windows 10/11, x64 | `windows-x64-setup.exe` |
 
-The v2.0.0 installers are approximately 585–600 MB. Linux desktop and Windows ARM installers are not provided. ZIP, `blockmap`, and `latest*.yml` files are update support files, not the manual installers described here.
+The v2.0.1 installers are approximately 585–600 MB. Linux desktop and Windows ARM installers are not provided. ZIP, `blockmap`, and `latest*.yml` files are update support files, not the manual installers described here.
 
 On macOS, open the DMG and drag easy-stock to Applications. On Windows, run the EXE installer. For upgrades, quit easy-stock first and retain the existing application data directory. macOS uses manual replacement installation; Windows also supports updates through the app's update check.
 

@@ -1,12 +1,12 @@
 {
   "repository": "jundizhou/easy-stock",
-  "tag": "v2.0.0",
-  "verifiedOn": "2026-12-24",
-  "releaseURL": "https://github.com/jundizhou/easy-stock/releases/tag/v2.0.0",
+  "tag": "v2.0.1",
+  "verifiedOn": "2026-12-25",
+  "releaseURL": "https://github.com/jundizhou/easy-stock/releases/tag/v2.0.1",
   "assets": [
-    "easy-stock-v2.0.0-macos-arm64.dmg",
-    "easy-stock-v2.0.0-macos-x64.dmg",
-    "easy-stock-v2.0.0-windows-x64-setup.exe"
+    "easy-stock-v2.0.1-macos-arm64.dmg",
+    "easy-stock-v2.0.1-macos-x64.dmg",
+    "easy-stock-v2.0.1-windows-x64-setup.exe"
   ],
   "scope": "A-shares, Hong Kong stocks, and ETFs; market themes and limit-up ladders; deterministic financial math, 5 valuation archetypes/SOTP, 4-quarter inflections, buy-side red-flag checklist, and cutoff-gated deep web supplement; portfolio inspection and paired rebalancing comparison; multi-platform post-market reviews (Xueqiu, TaoGuba, Knowledge Planet via zsxq-cli, WeChat, X) and Feishu/DingTalk notifications; bundled Hermes and Codex runtimes.",
   "screenshotNotes": "Existing documentation screenshots from different sessions and dates. Do not imply one continuous research run or current quotes. The October stock-research preview uses fictional fixtures. The English sample is an editorial illustration, not a released English interface."
