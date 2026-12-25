@@ -355,6 +355,26 @@ func TestRuntimePythonUsesStandaloneWindowsInterpreter(t *testing.T) {
 	}
 }
 
+func TestSetEnvDeduplicatesCaseInsensitiveMatches(t *testing.T) {
+	base := []string{`Path=C:\Windows\System32`, `PATH=C:\Old`, `SystemRoot=C:\Windows`}
+	got := setEnvWithMatcher(base, "PATH", `C:\App\python;C:\Windows\System32`, strings.EqualFold)
+	pathCount := 0
+	var pathVal string
+	for _, entry := range got {
+		key, val, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(key, "PATH") {
+			pathCount++
+			pathVal = val
+		}
+	}
+	if pathCount != 1 || pathVal != `C:\App\python;C:\Windows\System32` {
+		t.Fatalf("expected single deduplicated PATH entry, got %v", got)
+	}
+	if envValue(got, "SystemRoot") != `C:\Windows` {
+		t.Fatalf("SystemRoot lost: %v", got)
+	}
+}
+
 func TestChineseLLMProviderDefaults(t *testing.T) {
 	tests := []struct {
 		provider string
