@@ -498,7 +498,7 @@ func TestServerUsesKaipanlaSnapshotForOverviewAndThemeScreen(t *testing.T) {
 			fmt.Fprintf(w, `{"result":"success","data":[{"date":%q,"stocks":[{"code":%q,"name":%q,"long":"龙一"}]}]}`, tradeDate, stockCode, name)
 		case "/vendor/stockdata/datasource.json":
 			_ = json.NewEncoder(w).Encode(map[string]string{"data_url": remote.URL})
-		case "/vendor/stockdata/ztpool.json":
+		case "/vendor/stockdata/plain/ztpool.json":
 			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
 			_ = json.NewEncoder(w).Encode(map[string]any{"list": [][]any{{"002792", "通宇通讯", 10.0, 100000000, 0, "09:25:00", "通信+卫星通信", "2天2板", 300000000, 5000000000, "一字", 2, "09:25:00"}}})
 		default:
