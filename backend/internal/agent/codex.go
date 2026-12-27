@@ -799,7 +799,27 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 			switch f.Method {
 			case "session.create", "session.resume":
 				method := "thread/start"
-				params := map[string]any{"cwd": work, "baseInstructions": systemPrompt, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
+				approvalPolicy, sandbox := "on-request", "workspace-write"
+				if !options.Sandbox {
+					if rawVal, hasPerm := f.Params["permission_mode"]; hasPerm && rawVal != nil {
+						rawMode, isString := rawVal.(string)
+						if !isString {
+							if err := write(clientOut, map[string]any{"id": f.ID, "error": map[string]any{"code": -32602, "message": "不支持的权限模式"}}); err != nil {
+								return err
+							}
+							continue
+						}
+						mode, err := ValidateChatPermissionMode(rawMode)
+						if err != nil {
+							if err := write(clientOut, map[string]any{"id": f.ID, "error": map[string]any{"code": -32602, "message": err.Error()}}); err != nil {
+								return err
+							}
+							continue
+						}
+						approvalPolicy, sandbox = codexSessionPolicy(mode)
+					}
+				}
+				params := map[string]any{"cwd": work, "baseInstructions": systemPrompt, "approvalPolicy": approvalPolicy, "sandbox": sandbox}
 				if options.Sandbox {
 					params["approvalPolicy"] = "never"
 					params["sandbox"] = "read-only"

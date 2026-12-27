@@ -236,4 +236,24 @@ describe('Agent TUI gateway client', () => {
 		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'message.complete', payload: { status: 'error', text: '模型暂时不可用' } } });
 		await expect(promise).rejects.toThrow('模型暂时不可用');
 	});
+
+	it('forwards permission_mode on session.resume and fallback session.create', async () => {
+		vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+		const promise = streamAgentPrompt({
+			config: { backendUrl: 'http://127.0.0.1:20001', token: '' },
+			prompt: '执行检查',
+			agentSessionID: 'missing-session',
+			permissionMode: 'full_access',
+		});
+		const socket = FakeWebSocket.instances[0]; socket.open();
+		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } });
+		const resume = JSON.parse(socket.sent[0]);
+		expect(resume).toMatchObject({ method: 'session.resume', params: { session_id: 'missing-session', permission_mode: 'full_access' } });
+		socket.receive({ jsonrpc: '2.0', id: resume.id, error: { code: 4007, message: 'session not found' } });
+		const create = JSON.parse(socket.sent[1]);
+		expect(create).toMatchObject({ method: 'session.create', params: { permission_mode: 'full_access' } });
+		socket.receive({ jsonrpc: '2.0', id: create.id, result: { session_id: 'live-full', stored_session_id: 'stored-full' } });
+		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'message.complete', payload: { content: '完成' } } });
+		await expect(promise).resolves.toEqual({ content: '完成', agentSessionID: 'stored-full' });
+	});
 });

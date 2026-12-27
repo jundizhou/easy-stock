@@ -1,5 +1,14 @@
 export type ChatRole = 'user' | 'assistant';
 
+export type ChatPermissionMode = 'default' | 'read_only' | 'workspace_auto' | 'full_access';
+
+export type ChatPermissionOption = {
+	value: ChatPermissionMode;
+	label: string;
+	description: string;
+	danger?: boolean;
+};
+
 export type ChatMessage = {
 	id: string;
 	role: ChatRole;
@@ -13,6 +22,7 @@ export type ChatConversation = {
 	analysis_id?: string;
 	id: string;
 	title: string;
+	permission_mode?: ChatPermissionMode;
 	agent_session_id?: string;
 	hermes_session_id?: string;
 	hermes_model_key?: string;
@@ -37,10 +47,75 @@ export function createChatID(prefix = 'chat') {
 	return `${prefix}-${random}`;
 }
 
+const VALID_PERMISSION_MODES: ReadonlySet<ChatPermissionMode> = new Set([
+	'default',
+	'read_only',
+	'workspace_auto',
+	'full_access',
+]);
+
+export function isChatPermissionMode(value: unknown): value is ChatPermissionMode {
+	return typeof value === 'string' && VALID_PERMISSION_MODES.has(value as ChatPermissionMode);
+}
+
+export function normalizeChatPermissionMode(value: unknown): ChatPermissionMode {
+	return isChatPermissionMode(value) ? value : 'default';
+}
+
+export function effectiveChatPermissionMode(mode: ChatPermissionMode | undefined, runtime = 'hermes'): ChatPermissionMode {
+	const normalized = normalizeChatPermissionMode(mode);
+	if (runtime === 'codex') return normalized;
+	// Hermes does not provide an OS-level directory sandbox; never silently
+	// escalate workspace_auto into full_access when switching runtimes.
+	return normalized === 'full_access' ? 'full_access' : 'default';
+}
+
+export function chatPermissionOptions(runtime = 'hermes'): ChatPermissionOption[] {
+	if (runtime === 'codex') {
+		return [
+			{
+				value: 'default',
+				label: '默认审批',
+				description: '工作区可写，执行命令与修改文件前按需弹窗确认',
+			},
+			{
+				value: 'workspace_auto',
+				label: '工作区自动',
+				description: '工作区内免确认自动执行，超出工作区仍受沙箱限制',
+			},
+			{
+				value: 'full_access',
+				label: '完全允许',
+				description: '免审批且放开沙箱限制（支持联网与跨目录），请谨慎使用',
+				danger: true,
+			},
+			{
+				value: 'read_only',
+				label: '只读模式',
+				description: '只读沙箱，仅分析与查阅资料，不修改本机文件',
+			},
+		];
+	}
+	return [
+		{
+			value: 'default',
+			label: '默认审批',
+			description: '执行高危命令或脚本前弹窗确认',
+		},
+		{
+			value: 'full_access',
+			label: '完全允许',
+			description: '当前会话免审批执行命令与工具（保留内置高危底线），请谨慎使用',
+			danger: true,
+		},
+	];
+}
+
 export function createChatConversation(now = new Date().toISOString()): ChatConversation {
 	return {
 		id: createChatID('conversation'),
 		title: '新对话',
+		permission_mode: 'default',
 		messages: [],
 		created_at: now,
 		updated_at: now,
@@ -67,7 +142,9 @@ export function parseStoredConversations(raw: string | null): ChatConversation[]
                 if (hermes_model_key) {
                     try { legacyKey = JSON.stringify({ ...JSON.parse(hermes_model_key), runtime: 'hermes' }); } catch { /* Unrecognized bindings are reseeded from visible history. */ }
                 }
-                return { ...current, agent_session_id: current.agent_session_id || hermes_session_id,
+                return { ...current,
+                    ...(isChatPermissionMode(current.permission_mode) ? { permission_mode: current.permission_mode } : { permission_mode: undefined }),
+                    agent_session_id: current.agent_session_id || hermes_session_id,
                     agent_model_key: current.agent_model_key || legacyKey,
                     messages: current.messages.slice(-MAX_STORED_MESSAGES) };
             })
@@ -120,6 +197,7 @@ function isConversation(value: unknown): value is ChatConversation {
 		&& typeof item.title === 'string'
 		&& typeof item.created_at === 'string'
 		&& typeof item.updated_at === 'string'
+		&& (item.permission_mode === undefined || typeof item.permission_mode === 'string')
 		&& (item.agent_session_id === undefined || typeof item.agent_session_id === 'string')
 		&& (item.agent_model_key === undefined || typeof item.agent_model_key === 'string')
 		&& Array.isArray(item.messages)

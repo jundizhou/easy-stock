@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createChatConversation, chatModelKey, clearAgentSessionIDs, deriveChatTitle, parseStoredConversations, resumableAgentSessionID, storeableConversations, type ChatConversation } from './chat';
+import { chatModelKey, chatPermissionOptions, clearAgentSessionIDs, createChatConversation, deriveChatTitle, effectiveChatPermissionMode, parseStoredConversations, resumableAgentSessionID, storeableConversations, type ChatConversation } from './chat';
 
 describe('AI chat history helpers', () => {
 	it('restores saved reasoning while continuing to accept older messages', () => {
@@ -83,4 +83,28 @@ it('migrates legacy Hermes bindings and preserves history across runtime switche
   expect(resumableAgentSessionID(migrated, chatModelKey(config, '', 'codex'))).toBeUndefined();
   expect(migrated.messages[0].content).toBe('existing history');
   expect(migrated.hermes_session_id).toBeUndefined();
+});
+
+describe('AI chat permission modes', () => {
+	it('exposes runtime-accurate options and never escalates Codex-only modes on Hermes', () => {
+		expect(chatPermissionOptions('codex').map((o) => o.value)).toEqual(['default', 'workspace_auto', 'full_access', 'read_only']);
+		expect(chatPermissionOptions('hermes').map((o) => o.value)).toEqual(['default', 'full_access']);
+
+		expect(effectiveChatPermissionMode('workspace_auto', 'codex')).toBe('workspace_auto');
+		expect(effectiveChatPermissionMode('read_only', 'codex')).toBe('read_only');
+		expect(effectiveChatPermissionMode('full_access', 'codex')).toBe('full_access');
+
+		expect(effectiveChatPermissionMode('workspace_auto', 'hermes')).toBe('default');
+		expect(effectiveChatPermissionMode('read_only', 'hermes')).toBe('default');
+		expect(effectiveChatPermissionMode('full_access', 'hermes')).toBe('full_access');
+	});
+
+	it('persists valid permission modes and sanitizes unknown stored values without dropping conversations', () => {
+		const valid = { ...conversation('p1', '2026-12-27T00:00:00.000Z'), permission_mode: 'full_access' as const };
+		const invalid = { ...conversation('p2', '2026-12-26T00:00:00.000Z'), permission_mode: 'unknown_mode' };
+		const restored = parseStoredConversations(JSON.stringify([valid, invalid]));
+		expect(restored).toHaveLength(2);
+		expect(restored[0].permission_mode).toBe('full_access');
+		expect(restored[1].permission_mode).toBeUndefined();
+	});
 });
