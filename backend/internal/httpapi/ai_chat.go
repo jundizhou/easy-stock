@@ -68,6 +68,13 @@ func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	var wsWriteMu sync.Mutex
+	writeText := func(data []byte) error {
+		wsWriteMu.Lock()
+		defer wsWriteMu.Unlock()
+		return connection.WriteMessage(websocket.TextMessage, data)
+	}
+
 	var stderrMu sync.Mutex
 	stderrTail := ""
 	go func() {
@@ -101,6 +108,14 @@ func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
 				_ = process.Stop()
 				return
 			}
+			if errFrame := validateChatSessionPermissionFrame(payload); errFrame != nil {
+				if writeErr := writeText(errFrame); writeErr != nil {
+					clientDone <- writeErr
+					_ = process.Stop()
+					return
+				}
+				continue
+			}
 			payload = s.enrichHermesPrompt(r.Context(), payload)
 			payload = append(payload, '\n')
 			if _, writeErr := process.Input().Write(payload); writeErr != nil {
@@ -118,7 +133,7 @@ func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
 		if len(strings.TrimSpace(string(payload))) == 0 {
 			continue
 		}
-		if err := connection.WriteMessage(websocket.TextMessage, payload); err != nil {
+		if err := writeText(payload); err != nil {
 			return
 		}
 	}
@@ -141,8 +156,53 @@ func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
 		if detail != "" {
 			message += ": " + runtimelog.Redact(detail)
 		}
+		wsWriteMu.Lock()
 		_ = writeAgentGatewayError(connection, message)
+		wsWriteMu.Unlock()
 	}
+}
+
+func validateChatSessionPermissionFrame(payload []byte) []byte {
+	var frame map[string]any
+	if err := json.Unmarshal(payload, &frame); err != nil {
+		return nil
+	}
+	method := rpcString(frame["method"])
+	if method != "session.create" && method != "session.resume" {
+		return nil
+	}
+	params, ok := frame["params"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	rawVal, hasPerm := params["permission_mode"]
+	if !hasPerm || rawVal == nil {
+		return nil
+	}
+	rawMode, isString := rawVal.(string)
+	if !isString {
+		data, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      frame["id"],
+			"error": map[string]any{
+				"code":    -32602,
+				"message": "不支持的权限模式",
+			},
+		})
+		return data
+	}
+	if _, err := agent.ValidateChatPermissionMode(rawMode); err != nil {
+		data, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      frame["id"],
+			"error": map[string]any{
+				"code":    -32602,
+				"message": err.Error(),
+			},
+		})
+		return data
+	}
+	return nil
 }
 
 func (s *Server) enrichHermesPrompt(parent context.Context, payload []byte) []byte {

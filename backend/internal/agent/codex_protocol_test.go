@@ -351,3 +351,109 @@ func TestCodexPromptWithProcessCapturesStderrRedactsSecretsAndHonorsAutoApprove(
 		}
 	})
 }
+
+func TestCodexProtocolPermissionModesAndSandboxIsolation(t *testing.T) {
+	t.Run("maps interactive permission modes on create and resume", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ci, cw := io.Pipe()
+		co, ow := io.Pipe()
+		si, sw := io.Pipe()
+		so, sow := io.Pipe()
+		defer ci.Close()
+		defer cw.Close()
+		defer co.Close()
+		defer ow.Close()
+		defer si.Close()
+		defer sw.Close()
+		defer so.Close()
+		defer sow.Close()
+		go func() { <-ctx.Done(); ci.Close(); co.Close(); si.Close(); so.Close() }()
+		done := make(chan error, 1)
+		go func() { done <- runCodexProtocol(ctx, ci, ow, sw, so, t.TempDir(), PromptOptions{}, "test-secret") }()
+		client := protocolPeer{cw, json.NewDecoder(co), co}
+		server := protocolPeer{sow, json.NewDecoder(si), si}
+
+		init := server.next(t)
+		server.send(t, map[string]any{"id": init["id"], "result": map[string]any{}})
+		_ = server.next(t) // initialized
+		_ = client.next(t) // gateway.ready
+
+		// Invalid mode is rejected with -32602 without touching Codex app-server.
+		client.send(t, map[string]any{"id": "bad", "method": "session.create", "params": map[string]any{"permission_mode": "invalid"}})
+		badResp := client.next(t)
+		if badResp["id"] != "bad" || badResp["error"].(map[string]any)["code"] != float64(-32602) {
+			t.Fatalf("expected -32602 for invalid permission_mode, got %+v", badResp)
+		}
+
+		cases := []struct {
+			id             string
+			method         string
+			mode           string
+			wantMethod     string
+			wantApproval   string
+			wantSandbox    string
+			extraParams    map[string]any
+		}{
+			{id: "c1", method: "session.create", mode: PermissionModeReadOnly, wantMethod: "thread/start", wantApproval: "on-request", wantSandbox: "read-only"},
+			{id: "c2", method: "session.resume", mode: PermissionModeWorkspaceAuto, wantMethod: "thread/resume", wantApproval: "never", wantSandbox: "workspace-write", extraParams: map[string]any{"session_id": "codex:t1"}},
+			{id: "c3", method: "session.resume", mode: PermissionModeFullAccess, wantMethod: "thread/resume", wantApproval: "never", wantSandbox: "danger-full-access", extraParams: map[string]any{"session_id": "codex:t1"}},
+			{id: "c4", method: "session.create", mode: PermissionModeDefault, wantMethod: "thread/start", wantApproval: "on-request", wantSandbox: "workspace-write"},
+		}
+		for _, tc := range cases {
+			params := map[string]any{"permission_mode": tc.mode}
+			for k, v := range tc.extraParams {
+				params[k] = v
+			}
+			client.send(t, map[string]any{"id": tc.id, "method": tc.method, "params": params})
+			forwarded := server.next(t)
+			if forwarded["method"] != tc.wantMethod {
+				t.Fatalf("%s: got method %v, want %s", tc.id, forwarded["method"], tc.wantMethod)
+			}
+			fwdParams := forwarded["params"].(map[string]any)
+			if fwdParams["approvalPolicy"] != tc.wantApproval || fwdParams["sandbox"] != tc.wantSandbox {
+				t.Fatalf("%s: got approvalPolicy=%v sandbox=%v, want %s/%s", tc.id, fwdParams["approvalPolicy"], fwdParams["sandbox"], tc.wantApproval, tc.wantSandbox)
+			}
+			server.send(t, map[string]any{"id": tc.id, "result": map[string]any{"model": "fixture", "thread": map[string]any{"id": "t1"}}})
+			_ = client.next(t)
+		}
+		cancel()
+		<-done
+	})
+
+	t.Run("sandbox task ignores permission_mode escalation", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ci, cw := io.Pipe()
+		co, ow := io.Pipe()
+		si, sw := io.Pipe()
+		so, sow := io.Pipe()
+		defer ci.Close()
+		defer cw.Close()
+		defer co.Close()
+		defer ow.Close()
+		defer si.Close()
+		defer sw.Close()
+		defer so.Close()
+		defer sow.Close()
+		go func() { <-ctx.Done(); ci.Close(); co.Close(); si.Close(); so.Close() }()
+		done := make(chan error, 1)
+		go func() { done <- runCodexProtocol(ctx, ci, ow, sw, so, t.TempDir(), PromptOptions{Sandbox: true}, "test-secret") }()
+		client := protocolPeer{cw, json.NewDecoder(co), co}
+		server := protocolPeer{sow, json.NewDecoder(si), si}
+
+		init := server.next(t)
+		server.send(t, map[string]any{"id": init["id"], "result": map[string]any{}})
+		_ = server.next(t)
+		_ = client.next(t)
+
+		client.send(t, map[string]any{"id": "s1", "method": "session.create", "params": map[string]any{"permission_mode": PermissionModeFullAccess}})
+		forwarded := server.next(t)
+		fwdParams := forwarded["params"].(map[string]any)
+		if fwdParams["approvalPolicy"] != "never" || fwdParams["sandbox"] != "read-only" || fwdParams["ephemeral"] != true {
+			t.Fatalf("sandbox task policy was weakened: %+v", fwdParams)
+		}
+		cancel()
+		<-done
+	})
+}

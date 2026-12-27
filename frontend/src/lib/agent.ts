@@ -1,4 +1,5 @@
 import type { BackendConfig } from './backend';
+import type { ChatPermissionMode } from './chat';
 import { logRuntimeEvent, runtimeErrorDetails } from './runtime-log';
 
 export type AgentStreamResult = {
@@ -33,6 +34,7 @@ export type AgentStreamRequest = {
  configurationID?: string;
 	analysisID?: string;
 	agentSessionID?: string;
+	permissionMode?: ChatPermissionMode;
 	seedMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
 	onDelta?: (content: string) => void;
 	onReasoning?: (content: string) => void;
@@ -162,10 +164,12 @@ export function streamAgentPrompt(request: AgentStreamRequest): Promise<AgentStr
 		};
 		const setupSession = (method = setupMethod) => {
 			setupMethod = method;
+			const permissionParams = request.permissionMode ? { permission_mode: request.permissionMode } : {};
 			setupRequestID = method === 'session.resume'
-				? send(method, { session_id: request.agentSessionID })
+				? send(method, { session_id: request.agentSessionID, ...permissionParams })
 				: send(method, {
 					...(request.seedMessages?.length ? { messages: request.seedMessages } : {}),
+					...permissionParams,
 				});
 			armTimeout(method === 'session.resume' ? '恢复 Agent 对话超时' : '创建 Agent 对话超时');
 		};

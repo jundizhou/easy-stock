@@ -522,7 +522,11 @@ func (r *HermesRuntime) SyncAgentSettings(settings AgentSettings) error {
 }
 
 func (r *HermesRuntime) Start(ctx context.Context) (Process, error) {
-	return r.start(ctx, "", promptProcessOptions{})
+	process, err := r.start(ctx, "", promptProcessOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return wrapHermesChatProcess(ctx, process), nil
 }
 
 func (r *HermesRuntime) start(ctx context.Context, browserStatePath string, options promptProcessOptions) (Process, error) {

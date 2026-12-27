@@ -100,3 +100,60 @@ func TestAIChatRequiresAvailableHermesRuntime(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAIChatRejectsInvalidPermissionMode(t *testing.T) {
+	gateway := &fakeAgentGateway{status: agent.Status{Available: true, Configured: true, APIKeyConfigured: true}}
+	httpServer := httptest.NewServer(NewServer(Config{AgentGateway: gateway}))
+	defer httpServer.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/api/v1/ai/ws"
+	connection, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial websocket: %v", err)
+	}
+	defer connection.Close()
+
+	readFrame := func() map[string]any {
+		_, payload, readErr := connection.ReadMessage()
+		if readErr != nil {
+			t.Fatalf("read websocket frame: %v", readErr)
+		}
+		var frame map[string]any
+		if json.Unmarshal(payload, &frame) != nil {
+			t.Fatalf("invalid frame: %s", payload)
+		}
+		return frame
+	}
+	_ = readFrame() // gateway.ready
+
+	if err := connection.WriteJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "bad-perm",
+		"method":  "session.create",
+		"params":  map[string]any{"permission_mode": "root"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	errResp := readFrame()
+	if errResp["id"] != "bad-perm" {
+		t.Fatalf("expected bad-perm response, got %+v", errResp)
+	}
+	rpcErr, _ := errResp["error"].(map[string]any)
+	if rpcErr == nil || rpcErr["code"] != float64(-32602) {
+		t.Fatalf("expected -32602 error, got %+v", errResp)
+	}
+
+	// Valid session.create still succeeds on the same connection.
+	if err := connection.WriteJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "ok-perm",
+		"method":  "session.create",
+		"params":  map[string]any{"permission_mode": agent.PermissionModeFullAccess},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	okResp := readFrame()
+	if okResp["id"] != "ok-perm" || okResp["error"] != nil {
+		t.Fatalf("expected valid session.create after rejected frame, got %+v", okResp)
+	}
+}

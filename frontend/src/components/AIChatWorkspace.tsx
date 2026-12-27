@@ -3,12 +3,16 @@ import {
 	Bot,
 	Check,
 	Copy,
+	Eye,
 	LoaderCircle,
 	MessageSquarePlus,
 	PanelLeft,
 	RefreshCw,
 	Send,
 	Settings,
+	Shield,
+	ShieldAlert,
+	ShieldCheck,
 	Square,
 	Trash2,
 	UserRound,
@@ -19,11 +23,15 @@ import { llmProviderDefaultModel } from '../lib/llm-providers';
 import {
 	ChatConversation,
 	ChatMessage,
+	ChatPermissionMode,
 	chatModelKey,
+	chatPermissionOptions,
 	clearAgentSessionIDs,
 	createChatConversation,
 	createChatID,
 	deriveChatTitle,
+	effectiveChatPermissionMode,
+	normalizeChatPermissionMode,
 	parseStoredConversations,
 	resumableAgentSessionID,
 	storeableConversations,
@@ -94,6 +102,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 	const [activityStatus, setActivityStatus] = useState('正在理解问题并组织答案…');
 	const [approvalRequest, setApprovalRequest] = useState<{ description?: string; command?: string; respond: (choice: 'once' | 'session' | 'deny') => void } | null>(null);
 	const [agentRuntime, setAgentRuntime] = useState('hermes');
+	const [draftPermissionMode, setDraftPermissionMode] = useState<ChatPermissionMode>('default');
 	const [clarifyRequest, setClarifyRequest] = useState<{ request: AgentClarifyRequest; respond: (answer: string) => void } | null>(null);
 	const [clarifyDraft, setClarifyDraft] = useState('');
 	const abortRef = useRef<AbortController | null>(null);
@@ -104,6 +113,16 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 	const activeConversation = useMemo(
 		() => conversations.find((conversation) => conversation.id === activeID) || null,
 		[activeID, conversations],
+	);
+	const permissionOptions = useMemo(() => chatPermissionOptions(agentRuntime), [agentRuntime]);
+	const rawPermissionMode = activeConversation ? activeConversation.permission_mode : draftPermissionMode;
+	const effectivePermissionMode = useMemo(
+		() => effectiveChatPermissionMode(rawPermissionMode, agentRuntime),
+		[rawPermissionMode, agentRuntime],
+	);
+	const activePermissionOption = useMemo(
+		() => permissionOptions.find((option) => option.value === effectivePermissionMode) || permissionOptions[0],
+		[permissionOptions, effectivePermissionMode],
 	);
 	const selectableModels = useMemo(() => {
 		const currentModel = llmConfig?.model.trim() || '';
@@ -299,11 +318,23 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		abortRef.current?.abort();
 		setSending(false);
 		setPendingMessageID('');
+		setDraftPermissionMode('default');
 		const next = createChatConversation();
 		upsertConversation(next);
 		setActiveID(next.id);
 		setDraft('');
 		window.setTimeout(() => textareaRef.current?.focus(), 0);
+	};
+
+	const updatePermissionMode = (nextValue: string) => {
+		const mode = effectiveChatPermissionMode(normalizeChatPermissionMode(nextValue), agentRuntime);
+		if (!activeConversation) {
+			setDraftPermissionMode(mode);
+			return;
+		}
+		setConversations((current) => current.map((conversation) => conversation.id === activeConversation.id
+			? { ...conversation, permission_mode: mode }
+			: conversation));
 	};
 
 	const deleteConversation = (id: string) => {
@@ -321,7 +352,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		if (!content || !config || !llmConfig || modelState !== 'ready' || sending) return;
 
 		const now = new Date().toISOString();
-		const current = activeConversation || createChatConversation(now);
+		const current = activeConversation || { ...createChatConversation(now), permission_mode: draftPermissionMode };
 		let modelKey = "";
 		const userMessage: ChatMessage = {
 			id: createChatID('message'),
@@ -363,6 +394,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
             setActiveLLMProfileID(latest.active_llm_profile_id);
             modelKey = chatModelKey(latest.llm, latest.active_llm_profile_id, runtime);
             const agentSessionID = resumableAgentSessionID(current, modelKey);
+			const permissionMode = effectiveChatPermissionMode(pendingConversation.permission_mode, runtime);
 			const seedMessages = current.messages
 				.filter((message) => !message.error)
 				.slice(-40)
@@ -373,6 +405,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 				prompt: content,
 				analysisID: current.analysis_id,
 				agentSessionID,
+				permissionMode,
 				seedMessages,
 				signal: controller.signal,
 				module: 'ai-chat',
@@ -510,6 +543,13 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 						<div className="ai-composer-actions"><span>AI 可能会犯错，请核对关键事实与交易数据。</span>{sending ? <button type="button" className="stop" onClick={stop} title="停止生成"><Square size={14} />停止</button> : <button type="submit" disabled={!draft.trim() || !config || modelState !== 'ready'} title="发送消息"><Send size={15} />发送</button>}</div>
 					</div>
 					<div className="ai-conversation-tools">
+						<div className={`ai-chat-permission-picker mode-${effectivePermissionMode}`} title={activePermissionOption?.description || '选择当前对话的执行权限'}>
+							{effectivePermissionMode === 'full_access' ? <ShieldAlert size={14} /> : effectivePermissionMode === 'workspace_auto' ? <ShieldCheck size={14} /> : effectivePermissionMode === 'read_only' ? <Eye size={14} /> : <Shield size={14} />}
+							<span>权限</span>
+							<select aria-label="选择权限模式" value={effectivePermissionMode} onChange={(event) => updatePermissionMode(event.target.value)} disabled={sending}>
+								{permissionOptions.map((option) => <option value={option.value} key={option.value} title={option.description}>{option.label}</option>)}
+							</select>
+						</div>
 						<div className="ai-chat-reasoning-picker">
 							<ReasoningControl config={config} refreshKey={JSON.stringify([llmConfig, activeLLMProfileID, refreshKey, modelListState, modelSwitchState === 'switching'])} disabled={sending || modelSwitchState === 'switching'} onSaved={() => setConversations((current) => clearAgentSessionIDs(current))} />
 						</div>
@@ -535,6 +575,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 						<button type="button" className={`ai-chat-model-refresh ${modelListState}`} onClick={() => void refreshModels()} disabled={!config || !llmConfig || sending || modelSwitchState === 'switching' || modelListState === 'loading'} title={modelListState === 'error' ? `模型列表获取失败：${modelListMessage}` : '刷新模型列表'}>{modelListState === 'loading' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}</button>
 						<button type="button" className="ai-chat-settings-button" onClick={onOpenSettings}><Settings size={15} />Agent 设置</button>
 					</div>
+					{effectivePermissionMode === 'full_access' && <p className="ai-permission-warning" role="status"><ShieldAlert size={14} />{agentRuntime === 'codex' ? '当前对话已启用「完全允许」：Codex 将免审批并放开沙箱限制（仍屏蔽敏感密钥环境变量），新建对话自动恢复默认审批。' : '当前对话已启用「完全允许」：Hermes 将免审批执行命令与工具（仍保留内置高危底线），新建对话自动恢复默认审批。'}</p>}
 					{modelSwitchMessage && <p className={`ai-model-switch-notice ${modelSwitchState}`} role="status">{modelSwitchMessage}</p>}
 					{modelState !== 'ready' && <button type="button" className="ai-configure-hint" onClick={onOpenSettings}><Settings size={14} />{modelState === 'error' ? 'Agent 运行时不可用，查看系统设置' : '尚未配置 Agent 模型，打开系统设置'}</button>}
 				</form>
