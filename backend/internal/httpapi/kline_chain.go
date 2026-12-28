@@ -177,3 +177,41 @@ func isNilProvider(provider any) bool {
 		return false
 	}
 }
+
+type rawKLineAdapter struct {
+	provider RawKLineProvider
+}
+
+func (a rawKLineAdapter) KLine(ctx context.Context, symbol, period string, limit int) ([]foundation.KLine, error) {
+	return a.provider.RawKLine(ctx, symbol, period, limit)
+}
+
+func (a rawKLineAdapter) SupportsKLine(symbol, period string) bool {
+	if supported, ok := a.provider.(interface{ SupportsKLine(string, string) bool }); ok {
+		return supported.SupportsKLine(symbol, period)
+	}
+	return true
+}
+
+type rawKLineChain struct {
+	chain KLineProvider
+}
+
+// newRawKLineChain 按顺序尝试多个不复权原始日线源（如 TDX → 东财），复用
+// klineChain 的熔断、时间预算分配与市场支持判断。
+func newRawKLineChain(sources ...RawKLineProvider) RawKLineProvider {
+	adapted := make([]KLineProvider, 0, len(sources))
+	for _, source := range sources {
+		if source != nil && !isNilProvider(source) {
+			adapted = append(adapted, rawKLineAdapter{provider: source})
+		}
+	}
+	if len(adapted) == 1 {
+		return adapted[0].(rawKLineAdapter).provider
+	}
+	return rawKLineChain{chain: newKLineChain(adapted...)}
+}
+
+func (c rawKLineChain) RawKLine(ctx context.Context, symbol, period string, limit int) ([]foundation.KLine, error) {
+	return c.chain.KLine(ctx, symbol, period, limit)
+}
