@@ -80,7 +80,7 @@ vi.mock('./components/ConfirmDialog', () => ({
 	ConfirmDialogHost: () => null,
 }));
 
-describe('App sidebar default expanded and hover-peek behavior', () => {
+describe('App sidebar default expanded, auto-collapse on tab selection, and hover-peek behavior', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		window.localStorage.clear();
@@ -94,29 +94,43 @@ describe('App sidebar default expanded and hover-peek behavior', () => {
 		window.localStorage.clear();
 	});
 
-	it('defaults to expanded at 1280px so users immediately see all workspace labels', () => {
-		const { container } = render(<App />);
-		const frame = container.querySelector('main.workspace-frame') as HTMLElement;
-		expect(frame.classList.contains('sidebar-expanded')).toBe(true);
-		expect(frame.classList.contains('sidebar-collapsed')).toBe(false);
-		expect(screen.getByText('收起侧栏')).toBeTruthy();
-	});
-
-	it('collapses cleanly on click without lingering peek, then peeks on subsequent hover and closes on leave or navigation', () => {
+	it('opens expanded by default and automatically collapses as soon as the user selects a tab', () => {
 		const { container } = render(<App />);
 		const frame = container.querySelector('main.workspace-frame') as HTMLElement;
 		const sidebar = container.querySelector('aside.app-sidebar') as HTMLElement;
 
-		// Collapse while mouse is over the sidebar — must stay collapsed until mouse leaves.
-		fireEvent.mouseEnter(sidebar);
-		fireEvent.click(screen.getByLabelText('收起侧边栏'));
-		expect(frame.classList.contains('sidebar-collapsed')).toBe(true);
-		expect(frame.classList.contains('sidebar-peeked')).toBe(false);
-		expect(window.localStorage.getItem('easy-stock.sidebar-expanded.v1')).toBe('0');
+		// Opens expanded at 1280px so all workspace names are immediately visible.
+		expect(frame.classList.contains('sidebar-expanded')).toBe(true);
+		expect(frame.classList.contains('sidebar-collapsed')).toBe(false);
+		expect(screen.getByText('收起侧栏')).toBeTruthy();
 
-		// Even after hover timer elapses, peek remains suppressed until pointer leaves once.
+		// Selecting a tab while mouse is inside the sidebar immediately collapses it without lingering peek.
+		fireEvent.mouseEnter(sidebar);
+		fireEvent.click(screen.getByTitle('个股分析'));
+		expect(frame.classList.contains('sidebar-collapsed')).toBe(true);
+		expect(frame.classList.contains('sidebar-expanded')).toBe(false);
+		expect(frame.classList.contains('sidebar-peeked')).toBe(false);
+
+		// Even while mouse remains on the rail, peek stays suppressed until mouse leaves once.
 		act(() => { vi.advanceTimersByTime(300); });
 		expect(frame.classList.contains('sidebar-peeked')).toBe(false);
+
+		// Re-opening the app later still starts expanded (auto-collapse does not force collapsed on next launch).
+		cleanup();
+		const { container: reopened } = render(<App />);
+		const reopenedFrame = reopened.querySelector('main.workspace-frame') as HTMLElement;
+		expect(reopenedFrame.classList.contains('sidebar-expanded')).toBe(true);
+	});
+
+	it('peeks as a hover overlay after collapsing, auto-hides on tab selection or leave, and stays open when explicitly pinned', () => {
+		const { container } = render(<App />);
+		const frame = container.querySelector('main.workspace-frame') as HTMLElement;
+		const sidebar = container.querySelector('aside.app-sidebar') as HTMLElement;
+
+		// Collapse via tab selection first.
+		fireEvent.mouseEnter(sidebar);
+		fireEvent.click(screen.getByTitle('大V复盘日记'));
+		expect(frame.classList.contains('sidebar-collapsed')).toBe(true);
 
 		// Pointer leaves and re-enters collapsed sidebar -> glides open as overlay after 110ms.
 		fireEvent.mouseLeave(sidebar);
@@ -126,7 +140,7 @@ describe('App sidebar default expanded and hover-peek behavior', () => {
 		expect(frame.classList.contains('sidebar-peeked')).toBe(true);
 		expect(screen.getByText('固定侧栏')).toBeTruthy();
 
-		// Clicking a nav item dismisses the overlay immediately so the new page is unobstructed.
+		// Clicking another tab while peeked dismisses the overlay immediately.
 		fireEvent.click(screen.getByTitle('行情总览'));
 		expect(frame.classList.contains('sidebar-peeked')).toBe(false);
 		expect(frame.classList.contains('sidebar-collapsed')).toBe(true);
@@ -140,17 +154,27 @@ describe('App sidebar default expanded and hover-peek behavior', () => {
 		fireEvent.mouseLeave(sidebar);
 		act(() => { vi.advanceTimersByTime(180); });
 		expect(frame.classList.contains('sidebar-peeked')).toBe(false);
+
+		// Explicitly pinning via "固定侧栏" keeps the sidebar expanded across tab switches.
+		fireEvent.mouseEnter(sidebar);
+		act(() => { vi.advanceTimersByTime(120); });
+		fireEvent.click(screen.getByLabelText('展开侧边栏'));
+		expect(frame.classList.contains('sidebar-expanded')).toBe(true);
+		expect(window.localStorage.getItem('easy-stock.sidebar-mode.v2')).toBe('pinned');
+
+		fireEvent.click(screen.getByTitle('监控中心'));
+		expect(frame.classList.contains('sidebar-expanded')).toBe(true);
+		expect(frame.classList.contains('sidebar-collapsed')).toBe(false);
 	});
 
-	it('toggles pinned sidebar via Cmd/Ctrl+B outside inputs and pins when clicking expand in peek mode', () => {
+	it('toggles sidebar via Cmd/Ctrl+B outside inputs and unpins on collapse', () => {
 		const { container } = render(<App />);
 		const frame = container.querySelector('main.workspace-frame') as HTMLElement;
-		const sidebar = container.querySelector('aside.app-sidebar') as HTMLElement;
 
-		// Ctrl+B collapses the sidebar.
+		// Ctrl+B collapses the sidebar and sets mode to auto.
 		fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
 		expect(frame.classList.contains('sidebar-collapsed')).toBe(true);
-		expect(window.localStorage.getItem('easy-stock.sidebar-expanded.v1')).toBe('0');
+		expect(window.localStorage.getItem('easy-stock.sidebar-mode.v2')).toBe('auto');
 
 		// Ctrl+B inside an input is ignored.
 		const input = document.createElement('input');
@@ -159,15 +183,9 @@ describe('App sidebar default expanded and hover-peek behavior', () => {
 		expect(frame.classList.contains('sidebar-collapsed')).toBe(true);
 		document.body.removeChild(input);
 
-		// Hover peek then click "固定侧栏" pins it open again.
-		fireEvent.mouseLeave(sidebar);
-		fireEvent.mouseEnter(sidebar);
-		act(() => { vi.advanceTimersByTime(120); });
-		expect(frame.classList.contains('sidebar-peeked')).toBe(true);
-
-		fireEvent.click(screen.getByLabelText('展开侧边栏'));
+		// Ctrl+B again pins it open.
+		fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
 		expect(frame.classList.contains('sidebar-expanded')).toBe(true);
-		expect(frame.classList.contains('sidebar-peeked')).toBe(false);
-		expect(window.localStorage.getItem('easy-stock.sidebar-expanded.v1')).toBe('1');
+		expect(window.localStorage.getItem('easy-stock.sidebar-mode.v2')).toBe('pinned');
 	});
 });

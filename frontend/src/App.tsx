@@ -111,16 +111,17 @@ const emptyStockPagination = (): ThemeScreenPagination => ({
 	has_more: false,
 });
 
-const SIDEBAR_EXPANDED_KEY = 'easy-stock.sidebar-expanded.v1';
+const SIDEBAR_MODE_KEY = 'easy-stock.sidebar-mode.v2';
+
+function loadInitialSidebarPinned(): boolean {
+	try {
+		return window.localStorage.getItem(SIDEBAR_MODE_KEY) === 'pinned';
+	} catch {
+		return false;
+	}
+}
 
 function loadInitialSidebarExpanded(): boolean {
-	try {
-		const saved = window.localStorage.getItem(SIDEBAR_EXPANDED_KEY);
-		if (saved === '1') return true;
-		if (saved === '0') return false;
-	} catch {
-		// ignore storage errors
-	}
 	return typeof window === 'undefined' || window.innerWidth >= 1024;
 }
 
@@ -141,6 +142,7 @@ export function App() {
 		if (window.location.hash === '#token-usage') return 'token-usage';
 		return 'cockpit';
 	});
+	const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => loadInitialSidebarPinned());
 	const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(() => loadInitialSidebarExpanded());
 	const [sidebarPeeked, setSidebarPeeked] = useState(false);
 	const peekOpenTimerRef = useRef<number | null>(null);
@@ -166,18 +168,17 @@ export function App() {
 
 	const toggleSidebar = useCallback(() => {
 		clearPeekTimers();
-		setSidebarExpanded((value) => {
-			const next = !value;
-			if (!next) suppressPeekUntilLeaveRef.current = true;
-			try {
-				window.localStorage.setItem(SIDEBAR_EXPANDED_KEY, next ? '1' : '0');
-			} catch {
-				// ignore storage errors
-			}
-			return next;
-		});
+		const next = !sidebarExpanded;
+		if (!next) suppressPeekUntilLeaveRef.current = true;
+		setSidebarExpanded(next);
+		setSidebarPinned(next);
 		setSidebarPeeked(false);
-	}, [clearPeekTimers]);
+		try {
+			window.localStorage.setItem(SIDEBAR_MODE_KEY, next ? 'pinned' : 'auto');
+		} catch {
+			// ignore storage errors
+		}
+	}, [clearPeekTimers, sidebarExpanded]);
 
 	const handleSidebarMouseEnter = useCallback(() => {
 		clearPeekTimers();
@@ -456,7 +457,12 @@ export function App() {
 
 	// subView 仅 market 工作区使用：跳到行情总览的某个模块（如 core-indexes / industry-flow）。
 	const switchWorkspace = (mode: WorkspaceTarget, subView?: string) => {
-		if (sidebarPeeked) dismissSidebarPeek(true);
+		if (!sidebarPinned) {
+			dismissSidebarPeek(true);
+			setSidebarExpanded(false);
+		} else if (sidebarPeeked) {
+			dismissSidebarPeek(true);
+		}
 		if (mode === 'mastery') {
 			setWorkspaceMode('limit-up');
 			setMasteryOpen(true);
