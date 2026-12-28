@@ -275,7 +275,7 @@ func (s *Server) enrichHermesPromptWithStatus(parent context.Context, payload []
 		}
 		return updated
 	}
-	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	contexts := []string{}
 	bound := false
@@ -299,12 +299,12 @@ func (s *Server) enrichHermesPromptWithStatus(parent context.Context, payload []
 		)
 		if targets := s.extractChatStockTargets(ctx, prompt); len(targets) > 0 {
 			if emitStatus != nil {
-				emitStatus("正在读取本机行情与财务快照：" + fmtStockTargetNames(targets) + "…")
+				emitStatus("正在采集本机行情、估值与分部财报快照：" + fmtStockTargetNames(targets) + "…")
 			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				stockContext = s.chatStockFactsContext(ctx, targets)
+				stockContext = s.chatStockFactsContext(ctx, targets, prompt)
 			}()
 		}
 		if s.masteryLibrary != nil {

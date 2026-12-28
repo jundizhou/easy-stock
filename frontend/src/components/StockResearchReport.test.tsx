@@ -167,9 +167,20 @@ describe('Evidence-led stock research',()=>{
 				scenario_bands: [{ key: 'base', label: '中性基准', valuation: '参考6-8x PS中枢', assumptions: 'ASIC交付与智能SoC放量', source_ids: ['m-price'] }],
 				source_ids: ['m-price'],
 			},
+			segments: {
+				product_report_date: '2026-06-30',
+				has_margin_dispersion: true,
+				products: [
+					{ symbol: '688220.SH', classification: 'product', report_date: '2026-06-30', name: '蜂窝基带芯片', revenue: 18.2e8, revenue_ratio: 68.0, gross_margin: 21.5 },
+					{ symbol: '688220.SH', classification: 'product', report_date: '2026-06-30', name: '芯片定制业务', revenue: 8.6e8, revenue_ratio: 32.0, gross_margin: 37.0 },
+				],
+			},
 			financial_signals: {
 				latest_report_date: '2026-09-30',
-				quarterly: [{ quarter: '2026Q3', report_date: '2026-09-30', revenue: 13.63e8, revenue_yoy: 34.5, net_profit: 2.08e8, deducted_net_profit: 1.44e8, research_ratio: 21.6, cumulative_gross_margin: 30.8 }],
+				quarterly: [
+					{ quarter: '2026Q3', report_date: '2026-09-30', revenue: 13.63e8, revenue_yoy: 34.5, net_profit: 2.08e8, deducted_net_profit: 1.44e8, research_ratio: 21.6, cumulative_gross_margin: 30.8 },
+					{ quarter: '2026Q2', report_date: '2026-06-30', revenue: 11.20e8, revenue_yoy: 22.0, net_profit: -0.42e8, deducted_net_profit: -0.68e8, research_ratio: 24.8, cumulative_gross_margin: 28.4 },
+				],
 				signals: ['2026Q3单季扣非归母净利转正至1.44亿元（盈利拐点信号）'],
 				definition: '单季拆分',
 			},
@@ -182,6 +193,9 @@ describe('Evidence-led stock research',()=>{
 		expect(html).toContain('6.03x');
 		expect(html).toContain('芯片定制业务');
 		expect(html).toContain('AI ASIC高弹性引擎');
+		expect(html).toContain('rviz-sotp-card');
+		expect(html).toContain('rviz-chart-card');
+		expect(html).toContain('单季营收 vs 单季扣非净利');
 		expect(html).toContain('2026Q3');
 		expect(html).toContain('1.44 亿');
 		expect(html).toContain('存货同比+70%的跌价风险');

@@ -3,6 +3,8 @@ import './stock-research.css';
 import { ArrowUpRight, BarChart3, CheckCircle2, ChevronDown, CircleAlert, FileText, GitBranch, History, Layers, ListChecks, LoaderCircle, Play, Scale, SearchCheck, ShieldAlert, ShieldCheck, Square, TrendingDown, TrendingUp, Trash2, type LucideIcon } from 'lucide-react';
 import type { InstrumentAnalysis } from '../lib/backend';
 import { conditionStatusLabel, etfJudgmentEntries, etfJudgmentTitle, etfJudgmentStatusLabel, evidenceLevelLabel, isResearchRunning, researchEvidenceReasons, researchConditionValue, researchLevelLabel, safeResearchURL, type BusinessSegmentsSnapshot, type FinancialSignalsSnapshot, type ResearchClaim, type ResearchJob, type ResearchJobSummary, type ResearchRedFlag, type ResearchReport, type ResearchRequest, type ResearchValuationAssessment, type ResearchVerification, type ValuationSnapshot } from '../lib/stock-research';
+import type { ResearchVizChart, ResearchVizKpi, ResearchVizSotp, VizAccentColor } from '../lib/research-viz';
+import { ResearchComboChart, ResearchKpiGrid, ResearchSotpCard } from './ResearchVizBlock';
 
 export function StockResearchOptions({ isETF = false, purpose, horizon, cost, costError, onPurpose, onHorizon, onCost }: { isETF?: boolean; purpose: ResearchRequest['purpose']; horizon: ResearchRequest['horizon']; cost: string; costError?: string; onPurpose: (value: ResearchRequest['purpose']) => void; onHorizon: (value: ResearchRequest['horizon']) => void; onCost: (value: string) => void }) {
 	return <div className="stock-research-options">
@@ -137,40 +139,78 @@ function SourceButtons({ ids, onSource }: { ids?: string[]; onSource: (id: strin
 	return <div className="stock-research-source-chips">{ids.map((id) => <button type="button" key={id} onClick={() => onSource(id)} title={`查看证据 ${id}`}><FileText size={12} />{id}</button>)}</div>;
 }
 
+const SOTP_COLORS: VizAccentColor[] = ['teal', 'blue', 'amber', 'purple', 'rose', 'slate'];
+
+function buildF10SotpData(segments: BusinessSegmentsSnapshot): ResearchVizSotp | null {
+	if (!segments.products?.length) return null;
+	return {
+		title: `主营业务营收与毛利结构（${segments.product_report_date || 'F10 披露'}）`,
+		subtitle: segments.has_margin_dispersion ? '各业务线毛利率分化显著，宜分层定价而非单一倍数一刀切' : segments.summary,
+		items: segments.products.slice(0, 6).map((seg, idx) => ({
+			name: `${idx + 1}. ${seg.name}`,
+			value: formatYiAmount(seg.revenue),
+			share: Number(seg.revenue_ratio.toFixed(1)),
+			formula: seg.gross_margin != null ? `营收占比 ${seg.revenue_ratio.toFixed(1)}% · 毛利率 ${seg.gross_margin.toFixed(1)}%` : `营收占比 ${seg.revenue_ratio.toFixed(1)}%`,
+			color: SOTP_COLORS[idx % SOTP_COLORS.length],
+		})),
+	};
+}
+
+function buildQuarterlyComboChart(signals?: FinancialSignalsSnapshot | null): ResearchVizChart | null {
+	const rows = signals?.quarterly || [];
+	if (rows.length < 2) return null;
+	const chronological = [...rows].reverse();
+	const useDeducted = chronological.some((r) => r.deducted_net_profit != null);
+	return {
+		title: `单季营收 vs ${useDeducted ? '单季扣非净利' : '单季归母净利'}（亿元）`,
+		subtitle: '由相邻累计财报确定性拆算，直观观察收入放量与盈利拐点节奏',
+		unit: '亿元',
+		barName: '单季营收',
+		lineName: useDeducted ? '单季扣非净利' : '单季归母净利',
+		points: chronological.map((row, idx) => {
+			const profitYuan = useDeducted ? (row.deducted_net_profit ?? row.net_profit) : row.net_profit;
+			return {
+				label: row.quarter,
+				bar: Number((row.revenue / 1e8).toFixed(2)),
+				line: Number((profitYuan / 1e8).toFixed(2)),
+				highlight: idx === chronological.length - 1,
+			};
+		}),
+	};
+}
+
 function ResearchValuationPanel({ valuation, snapshot, segments, onSource }: { valuation?: ResearchValuationAssessment | null; snapshot?: ValuationSnapshot | null; segments?: BusinessSegmentsSnapshot | null; onSource: (id: string) => void }) {
 	const archetypeLabel = valuation?.archetype || snapshot?.archetype?.label || '估值框架';
 	const methodLabel = valuation?.method || snapshot?.archetype?.primary_methods?.join(' + ') || '综合估值评估';
-	const metrics: Array<{ label: string; value: string; hint?: string }> = [];
+	const metrics: ResearchVizKpi[] = [];
 	if (snapshot) {
-		if (snapshot.total_market_cap != null) metrics.push({ label: '总市值', value: formatYiAmount(snapshot.total_market_cap), hint: snapshot.float_market_cap != null ? `流通 ${formatYiAmount(snapshot.float_market_cap)}` : undefined });
-		if (snapshot.ps_ttm != null) metrics.push({ label: 'PS-TTM', value: formatMultiple(snapshot.ps_ttm), hint: snapshot.revenue_ttm != null ? `TTM营收 ${formatYiAmount(snapshot.revenue_ttm)}` : undefined });
-		if (snapshot.ev_sales_ttm != null) metrics.push({ label: 'EV/Sales', value: formatMultiple(snapshot.ev_sales_ttm), hint: snapshot.ev != null ? `EV ${formatYiAmount(snapshot.ev)}` : undefined });
-		if (snapshot.pe_ttm_negative) metrics.push({ label: 'PE-TTM', value: '亏损/不适用', hint: '滚动利润为负' });
-		else if (snapshot.pe_ttm != null) metrics.push({ label: 'PE-TTM', value: formatMultiple(snapshot.pe_ttm), hint: snapshot.peers?.pe_ttm_median != null ? `同业中位 ${formatMultiple(snapshot.peers.pe_ttm_median)}` : undefined });
-		if (snapshot.pb != null) metrics.push({ label: 'PB', value: formatMultiple(snapshot.pb), hint: snapshot.peers?.pb_median != null ? `同业中位 ${formatMultiple(snapshot.peers.pb_median)}` : undefined });
-		if (snapshot.dividend_yield != null) metrics.push({ label: '股息率', value: `${snapshot.dividend_yield.toFixed(2)}%` });
-		if (snapshot.net_cash != null) metrics.push({ label: '净现金', value: formatYiAmount(snapshot.net_cash), hint: snapshot.cash_and_equivalents != null ? `现金+理财 ${formatYiAmount(snapshot.cash_and_equivalents)}` : undefined });
+		if (snapshot.total_market_cap != null) metrics.push({ label: '总市值', value: formatYiAmount(snapshot.total_market_cap), sub: snapshot.float_market_cap != null ? `流通 ${formatYiAmount(snapshot.float_market_cap)}` : undefined, tone: 'default' });
+		if (snapshot.ps_ttm != null) metrics.push({ label: 'PS-TTM', value: formatMultiple(snapshot.ps_ttm), sub: snapshot.revenue_ttm != null ? `TTM营收 ${formatYiAmount(snapshot.revenue_ttm)}` : undefined, tone: 'primary' });
+		if (snapshot.ev_sales_ttm != null) metrics.push({ label: 'EV/Sales', value: formatMultiple(snapshot.ev_sales_ttm), sub: snapshot.ev != null ? `EV ${formatYiAmount(snapshot.ev)}` : undefined, tone: 'primary' });
+		if (snapshot.pe_ttm_negative) metrics.push({ label: 'PE-TTM', value: '亏损/不适用', sub: '滚动利润为负', tone: 'warning', subTone: 'warning' });
+		else if (snapshot.pe_ttm != null) metrics.push({ label: 'PE-TTM', value: formatMultiple(snapshot.pe_ttm), sub: snapshot.peers?.pe_ttm_median != null ? `同业中位 ${formatMultiple(snapshot.peers.pe_ttm_median)}` : undefined, tone: 'default' });
+		if (snapshot.pb != null) metrics.push({ label: 'PB', value: formatMultiple(snapshot.pb), sub: snapshot.peers?.pb_median != null ? `同业中位 ${formatMultiple(snapshot.peers.pb_median)}` : undefined, tone: 'default' });
+		if (snapshot.dividend_yield != null) metrics.push({ label: '股息率', value: `${snapshot.dividend_yield.toFixed(2)}%`, tone: 'positive' });
+		if (snapshot.net_cash != null) metrics.push({ label: '净现金', value: formatYiAmount(snapshot.net_cash), sub: snapshot.cash_and_equivalents != null ? `现金+理财 ${formatYiAmount(snapshot.cash_and_equivalents)}` : undefined, tone: snapshot.net_cash > 0 ? 'positive' : 'negative', subTone: 'muted' });
 	}
 	const hasAISegments = Boolean(valuation?.segments?.length);
-	const hasF10Products = Boolean(segments?.products?.length);
+	const f10Sotp = segments ? buildF10SotpData(segments) : null;
 	return <ResearchPanel label={archetypeLabel} title={`估值定价与分部视角 · ${methodLabel}`} icon={Layers} className="stock-research-valuation">
-		{metrics.length > 0 && <div className="stock-research-kpi-grid">{metrics.map((item) => <div key={item.label} className="stock-research-kpi"><span>{item.label}</span><strong>{item.value}</strong>{item.hint && <small>{item.hint}</small>}</div>)}</div>}
+		{metrics.length > 0 && <ResearchKpiGrid items={metrics.slice(0, 6)} compact />}
 		{valuation ? <div className="stock-research-valuation-copy">
 			<p><strong>方法适配：</strong>{valuation.method_rationale}</p>
 			<p><strong>估值现状：</strong>{valuation.current_summary}{valuation.peer_comparison ? ` ${valuation.peer_comparison}` : ''}</p>
 			<SourceButtons ids={valuation.source_ids} onSource={onSource} />
 		</div> : snapshot?.archetype?.rationale ? <p className="stock-research-muted">{snapshot.archetype.rationale}</p> : null}
-		{(hasAISegments || hasF10Products) && <div className="stock-research-segments">
+		{(hasAISegments || f10Sotp) && <div className="stock-research-segments">
 			<div className="stock-research-subhead"><strong>分部业务结构{hasAISegments ? '与 SOTP 视角' : `（${segments?.product_report_date || 'F10 披露'}）`}</strong>{segments?.has_margin_dispersion && <span className="stock-research-pill">毛利率显著分化</span>}</div>
-			{hasAISegments ? <div className="stock-research-segment-grid">{valuation!.segments!.map((seg, i) => <article key={`${seg.name}-${i}`} className="stock-research-segment-card">
+			{f10Sotp && <ResearchSotpCard data={f10Sotp} />}
+			{hasAISegments && <div className="stock-research-segment-grid">{valuation!.segments!.map((seg, i) => <article key={`${seg.name}-${i}`} className="stock-research-segment-card">
 				<header><strong>{seg.name}</strong><div>{seg.revenue_share && <span>占比 {seg.revenue_share}</span>}{seg.gross_margin && <span>毛利 {seg.gross_margin}</span>}</div></header>
 				<p className="stock-research-segment-lens">{seg.valuation_lens}</p>
 				{seg.notes && <p>{seg.notes}</p>}
 				<SourceButtons ids={seg.source_ids} onSource={onSource} />
-			</article>)}</div> : <div className="stock-research-segment-bars">{segments!.products!.slice(0, 6).map((seg) => <div key={seg.name} className="stock-research-segment-bar">
-				<div><strong>{seg.name}</strong><span>{formatYiAmount(seg.revenue)} · 占比 {seg.revenue_ratio.toFixed(1)}%{seg.gross_margin != null ? ` · 毛利率 ${seg.gross_margin.toFixed(1)}%` : ''}</span></div>
-				<i style={{ width: `${Math.min(100, Math.max(2, seg.revenue_ratio))}%` }} />
-			</div>)}</div>}
+			</article>)}</div>}
 		</div>}
 		{!!valuation?.scenario_bands?.length && <div className="stock-research-bands">
 			<div className="stock-research-subhead"><strong>三情景估值推演</strong><small>条件化研究推演 · 非目标价或收益承诺</small></div>
@@ -188,10 +228,12 @@ const redFlagCategoryLabel = (category?: string) => ({ financial: '财务质量'
 
 function ResearchQualityRedFlagsPanel({ signals, redFlags, onSource }: { signals?: FinancialSignalsSnapshot | null; redFlags?: ResearchRedFlag[]; onSource: (id: string) => void }) {
 	const quarterly = signals?.quarterly || [];
+	const quarterlyChart = buildQuarterlyComboChart(signals);
 	const signalTags = signals?.signals || [];
 	const flags = redFlags || [];
 	if (!quarterly.length && !signalTags.length && !flags.length) return null;
 	return <ResearchPanel label="买方排雷与拐点" title="单季财务拐点与核心风险排雷" icon={flags.length ? ShieldAlert : BarChart3} className="stock-research-quality">
+		{quarterlyChart && <ResearchComboChart data={quarterlyChart} />}
 		{quarterly.length > 0 && <div className="stock-research-quarterly">
 			<div className="stock-research-subhead"><strong>单季财务拆解（最新至多 4 季）</strong><small>由相邻累计财报确定性拆算</small></div>
 			<div className="stock-research-table-wrap"><table><thead><tr><th>单季</th><th>单季营收</th><th>营收同比</th><th>单季扣非净利</th><th>单季研发费率</th><th>累计毛利率</th></tr></thead><tbody>

@@ -584,7 +584,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 									<div className="ai-message-body">
 										<header><strong>{message.role === 'user' ? '你' : 'AI 助手'}</strong><time>{formatMessageTime(message.created_at)}</time></header>
 										{message.role === 'assistant' && <AIThinkingPanel content={message.reasoning} pending={pending} />}
-										{message.content && <MessageContent content={message.content} markdown={message.role === 'assistant' && !message.error} />}
+										{message.content && <MessageContent content={message.content} markdown={message.role === 'assistant' && !message.error} pending={pending} />}
 										{pending && <div className="ai-answering" role="status" aria-live="polite"><span className="ai-answering-bars" aria-hidden="true"><i /><i /><i /><i /></span><strong>{clarifyRequest ? '等待你的选择' : approvalRequest ? '等待授权' : 'AI 正在回答'}{elapsedSeconds > 0 ? ` · ${formatElapsedDuration(elapsedSeconds)}` : ''}</strong><small>{approvalRequest ? (approvalQueue.length > 1 ? `还有 ${approvalQueue.length} 项操作等待确认` : '执行此操作需要你的确认') : activityStatus}</small>{activityTrail.length > 1 && !approvalRequest && !clarifyRequest && <span className="ai-answering-trail">{activityTrail.slice(0, -1).join(' → ')}</span>}</div>}
 										{!pending && message.content && <button type="button" className="ai-copy-message" onClick={() => void copyMessage(message)}>{copiedID === message.id ? <Check size={13} /> : <Copy size={13} />}{copiedID === message.id ? '已复制' : '复制'}</button>}
 									</div>
