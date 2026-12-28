@@ -160,7 +160,7 @@
 
 .cockpit-body {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+	grid-template-columns: minmax(0, 1fr) minmax(272px, 312px);
 	gap: 12px;
 	min-height: 0;
 	min-width: 0;
@@ -216,6 +216,40 @@
 .cockpit-card header {
 	justify-content: space-between;
 	min-height: 22px;
+	gap: 8px;
+}
+
+.cockpit-card-head-right {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	flex-shrink: 0;
+}
+
+.cockpit-card-open {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px 7px;
+	border: 1px solid var(--line-soft);
+	border-radius: 6px;
+	background: var(--theme-surface-soft, var(--surface-2));
+	color: var(--theme-blue);
+	font-size: var(--fs-caption);
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.cockpit-card-open:hover {
+	border-color: var(--theme-blue-line);
+	background: var(--theme-blue-soft);
+}
+
+.cockpit-card-open:focus-visible {
+	outline: 2px solid var(--theme-blue-solid, var(--theme-blue));
+	outline-offset: 2px;
 }
 
 .cockpit-card header svg,
@@ -406,21 +440,22 @@
 	display: none;
 }
 
-/* 主按钮与系统按钮同一规格：34 高、8px 圆角、12px 字。 */
+/* 主按钮与系统按钮同一规格：紧凑用于状态栏，8px 圆角、12px 字。 */
 .cockpit-primary {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
 	justify-self: start;
-	min-height: 34px;
-	padding: 0 14px;
+	min-height: 30px;
+	padding: 0 12px;
 	border: 1px solid var(--theme-blue-line);
 	border-radius: 8px;
 	background: var(--theme-blue-solid);
 	color: var(--theme-on-emphasis, #fff);
 	font-size: var(--fs-body);
 	font-weight: 600;
+	white-space: nowrap;
 	cursor: pointer;
 }
 
@@ -720,9 +755,9 @@
 	text-align: right;
 }
 
-/* 模块入口：侧栏内的按钮栅格，规格同系统导航按钮（34 高 / 8px 圆角 / 12px）。 */
+/* 模块入口：桌面宽屏下左侧主导航已常驻，侧栏仅在窄屏折叠布局展示，减少视觉重复。 */
 .cockpit-modules {
-	display: grid;
+	display: none;
 	gap: 10px;
 }
 
@@ -819,6 +854,14 @@
 
 	.cockpit-body {
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.cockpit-rail {
+		order: -1;
+	}
+
+	.cockpit-modules {
+		display: grid;
 	}
 
 	.cockpit-center,

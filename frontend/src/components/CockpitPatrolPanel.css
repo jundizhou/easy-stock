@@ -14,18 +14,14 @@
 	color: var(--theme-text);
 }
 
-/* 工具栏：主区滚动时固定在面板顶部，页签与巡查按钮始终可点。 */
+/* 工具栏：随内容自然滚动，避免在展开叙述或窄屏高度下占用首屏空间。 */
 .patrol-toolbar {
-	position: sticky;
-	top: 0;
-	z-index: 2;
 	display: grid;
 	gap: 10px;
 	padding: 12px 16px;
 	border-bottom: 1px solid var(--line-soft);
 	border-radius: 12px 12px 0 0;
 	background: var(--theme-surface, #ffffff);
-	box-shadow: 0 6px 10px -8px var(--theme-shadow, rgba(0, 0, 0, 0.28));
 	container-type: inline-size;
 	container-name: patrolhead;
 }
@@ -704,7 +700,33 @@
 .patrol-fact.is-clickable:focus-visible {
 	border-color: var(--theme-blue-line);
 	box-shadow: 0 10px 22px -16px var(--theme-shadow, rgba(30, 52, 78, 0.45));
-	outline: none;
+	outline: 2px solid var(--theme-blue-solid);
+	outline-offset: 2px;
+}
+
+.patrol-fact-open {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px 7px;
+	border: 1px solid var(--line-soft);
+	border-radius: 6px;
+	background: var(--theme-surface-soft, var(--surface-2));
+	color: var(--theme-blue);
+	font-size: var(--fs-caption);
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.patrol-fact-open:hover {
+	border-color: var(--theme-blue-line);
+	background: var(--theme-blue-soft);
+}
+
+.patrol-fact-open:focus-visible {
+	outline: 2px solid var(--theme-blue-solid);
+	outline-offset: 2px;
 }
 
 .patrol-fact > header {
@@ -1606,18 +1628,34 @@
 	text-align: right;
 }
 
-/* 快讯：时间列 + 竖线节点，按时间顺序阅读。 */
+/* 快讯：时间列 + 竖线节点，按时间顺序阅读；默认展示前 6 条，可展开全部，避免嵌套滚动陷阱。 */
 .news-timeline {
 	display: grid;
-	max-height: 232px;
 	margin: 0;
-	padding: 0 8px 0 0;
-	overflow-y: auto;
+	padding: 0;
 	list-style: none;
 	font-size: var(--fs-body);
 	line-height: var(--lh-snug);
-	-webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent);
-	mask-image: linear-gradient(#000 calc(100% - 18px), transparent);
+}
+
+.news-timeline-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-self: start;
+	gap: 4px;
+	padding: 4px 10px;
+	border: 1px solid var(--line-soft);
+	border-radius: 6px;
+	background: var(--theme-surface-soft, var(--surface-2));
+	color: var(--theme-blue);
+	font-size: var(--fs-caption);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.news-timeline-toggle:hover {
+	border-color: var(--theme-blue-line);
+	background: var(--theme-blue-soft);
 }
 
 .news-timeline li {
@@ -2172,7 +2210,7 @@
 }
 
 /* 排布按容器宽度决定：先折事实卡，再折卡内的并列图表。 */
-@container patrol (max-width: 700px) {
+@container patrol (max-width: 620px) {
 	.patrol-facts {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -2258,6 +2296,17 @@
 	.move-board {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 10px;
+	}
+}
+
+@container fact (max-width: 390px) {
+	.emotion {
+		grid-template-columns: minmax(0, 1fr);
+		justify-items: center;
+	}
+
+	.emotion-dims {
+		width: 100%;
 	}
 }
 

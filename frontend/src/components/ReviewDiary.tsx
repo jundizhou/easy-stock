@@ -3,6 +3,7 @@ import {
 	BrainCircuit,
 	CalendarDays,
 	ChevronDown,
+	ChevronLeft,
 	ChevronRight,
 	Download,
 	ExternalLink,
@@ -62,7 +63,9 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 	const [authors, setAuthors] = useState<ReviewAuthor[]>([]);
 	const [posts, setPosts] = useState<ReviewPost[]>([]);
 	const [subscriptions, setSubscriptions] = useState<ReviewSubscription[]>([]);
-	const [subscriptionsExpanded, setSubscriptionsExpanded] = useState(true);
+	const [subscriptionsExpanded, setSubscriptionsExpanded] = useState(false);
+	const [authorRailCollapsed, setAuthorRailCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1366);
+	const [summaryWindowError, setSummaryWindowError] = useState('');
 	const [reviewProfiles, setReviewProfiles] = useState<ReviewAutomationProfile[]>([]);
 	const [total, setTotal] = useState(0);
 	const [activeSource, setActiveSource] = useState('all');
@@ -400,6 +403,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 		if (!config) return;
 		setLoadingSummaryWindow(true);
 		setError('');
+		setSummaryWindowError('');
 		try {
 			const payload = await requestJSON<{ data: ReviewDailySummaryWindow }>(config, '/api/v1/reviews/daily-summary/window');
 			setSummaryWindow({
@@ -448,13 +452,14 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 	const confirmSummaryWindow = () => {
 		if (!summaryWindow) return;
 		if (!summaryWindow.start || !summaryWindow.end) {
-			setError('请选择完整的开始和结束时间');
+			setSummaryWindowError('请选择完整的开始和结束时间');
 			return;
 		}
 		if (new Date(`${summaryWindow.start}:00+08:00`) >= new Date(`${summaryWindow.end}:00+08:00`)) {
-			setError('开始时间必须早于结束时间');
+			setSummaryWindowError('开始时间必须早于结束时间');
 			return;
 		}
+		setSummaryWindowError('');
 		const chosenWindow = summaryWindow;
 		setSummaryWindow(null);
 		void summarizeToday(true, chosenWindow);
@@ -516,7 +521,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 
 	return (
 		<section className="review-diary">
-			{summaryWindow && <SummaryWindowDialog value={summaryWindow} onChange={setSummaryWindow} onClose={() => setSummaryWindow(null)} onConfirm={confirmSummaryWindow} submitting={summarizingDaily} />}
+			{summaryWindow && <SummaryWindowDialog value={summaryWindow} error={summaryWindowError} onChange={(next) => { setSummaryWindowError(''); setSummaryWindow(next); }} onClose={() => { setSummaryWindowError(''); setSummaryWindow(null); }} onConfirm={confirmSummaryWindow} submitting={summarizingDaily} />}
 			{!personalActive && <>
 			<header className="review-hero">
 				<div>
@@ -547,7 +552,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 			</nav>
 
 			{!personalActive && <>
-			<ReviewSummaryHistory {...summaryHistory} onSelect={viewSavedSummary} onPage={summaryHistory.setOffset} onRetry={summaryHistory.refresh} />
+			{reviewView !== 'library' && <ReviewSummaryHistory {...summaryHistory} onSelect={viewSavedSummary} onPage={summaryHistory.setOffset} onRetry={summaryHistory.refresh} />}
 
 			{dailySummaryJob && dailySummaryJob.status !== 'idle' && <DailySummaryJobPanel job={dailySummaryJob} onView={() => { viewSavedSummary(dailySummaryJob.trade_date); window.setTimeout(() => document.getElementById('daily-viewpoint-summary')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }} onResume={() => { const fallback = fallbackSummaryWindow(); void summarizeToday(false, { start: dailySummaryJob.window_start ? toDateTimeLocal(new Date(dailySummaryJob.window_start)) : fallback.start, end: dailySummaryJob.window_end ? toDateTimeLocal(new Date(dailySummaryJob.window_end)) : fallback.end }); }} onRetry={() => { const fallback = fallbackSummaryWindow(); setSummaryWindow({ start: dailySummaryJob.window_start ? toDateTimeLocal(new Date(dailySummaryJob.window_start)) : fallback.start, end: dailySummaryJob.window_end ? toDateTimeLocal(new Date(dailySummaryJob.window_end)) : fallback.end }); }} />}
 			{dailyValidationJob && ['running', 'succeeded', 'failed'].includes(dailyValidationJob.status) && <DailyValidationJobPanel job={dailyValidationJob} onView={() => void openDailyValidation()} onRetry={() => void startDailyValidation(true)} />}
@@ -617,9 +622,17 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 					</div>
 				</details>
 
-				<div className="review-layout">
+				<div className={`review-layout${authorRailCollapsed ? ' is-authors-collapsed' : ''}`}>
+				{authorRailCollapsed ? (
+					<aside className="review-author-rail is-collapsed" aria-label="复盘作者">
+						<button type="button" className="review-author-rail-toggle" onClick={() => setAuthorRailCollapsed(false)} title="展开复盘作者列表" aria-label="展开复盘作者列表" aria-expanded="false">
+							<Users size={16} />
+							<ChevronRight size={14} />
+						</button>
+					</aside>
+				) : (
 				<aside className="review-author-rail">
-					<div className="review-section-heading"><div><span>关注列表</span><h3>复盘作者</h3></div><Users size={17} /></div>
+					<div className="review-section-heading"><div><span>关注列表</span><h3>复盘作者</h3></div><button type="button" className="review-author-rail-toggle" onClick={() => setAuthorRailCollapsed(true)} title="收起作者栏" aria-label="收起作者栏" aria-expanded="true"><ChevronLeft size={15} /></button></div>
 					<div className="review-author-list">
 						<div className="review-author-item all"><button type="button" className={`review-author-select ${activeAuthor === 'all' ? 'active' : ''}`} onClick={() => { clearImportedSelection(); setActiveAuthor('all'); }}><span className="author-avatar all"><Users size={15} /></span><span><strong>全部作者</strong><small>{total} 篇复盘</small></span></button></div>
 						{authors.map((author) => {
@@ -632,6 +645,7 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 						{sources.map((source) => <div key={source.id}><i className={`source-dot ${source.status}`} /><span>{source.name}</span><em>{sourceStatusLabel(source.status)}</em></div>)}
 					</div>
 				</aside>
+				)}
 
 				<section className="review-feed-panel">
 					<div className="review-feed-toolbar">
@@ -653,9 +667,11 @@ export function ReviewDiary({ config, refreshKey, onOpenNotificationSettings }: 
 				<article className="review-reader">
 					{selectedPost ? <>
 						<div className="review-reader-heading"><div><span className={`source-badge ${selectedPost.source}`}>{sourceLabel(selectedPost.source)}</span><small>{selectedPost.author_name} · {formatDateTime(selectedPost.published_at)}</small></div><div className="review-reader-actions"><a href={selectedPost.original_url} target="_blank" rel="noreferrer">查看原文 <ExternalLink size={14} /></a><button type="button" title="删除本地文章和缓存" disabled={!!deletingPost || !!deletingAuthor} onClick={() => void deletePost(selectedPost)}>{deletingPost === selectedPost.id ? <RefreshCw className="spin" size={14} /> : <Trash2 size={14} />}删除</button></div></div>
-						<h2>{selectedPost.title}</h2>
-						<div className={`review-ai-placeholder ${selectedPost.ai_summary ? 'ready' : ''}`}><Sparkles size={15} /><div><strong>Agent AI 复盘提炼</strong>{selectedPost.ai_summary ? <><p>{selectedPost.ai_summary}</p>{selectedPost.ai_key_points?.length > 0 && <ul>{selectedPost.ai_key_points.map((point) => <li key={point}>{point}</li>)}</ul>}{selectedPost.ai_outlook && <span><b>后市预期：</b>{selectedPost.ai_outlook}</span>}</> : <span>{selectedPost.ai_error || '在系统设置中配置 Agent 模型后，可自动提炼核心观点和后市预期。'}</span>}</div><button type="button" disabled={analyzing === selectedPost.id} onClick={() => void analyzePost(selectedPost.id)}>{analyzing === selectedPost.id ? <RefreshCw className="spin" size={14} /> : <Sparkles size={14} />}{selectedPost.ai_summary ? '重新提炼' : '立即提炼'}</button></div>
-						<div className="review-article-text">{selectedPost.content_text || selectedPost.digest || '正文暂未获取，请查看原文。'}</div>
+						<div className="review-reader-scroll">
+							<h2>{selectedPost.title}</h2>
+							<div className={`review-ai-placeholder ${selectedPost.ai_summary ? 'ready' : ''}`}><Sparkles size={15} /><div><strong>Agent AI 复盘提炼</strong>{selectedPost.ai_summary ? <><p>{selectedPost.ai_summary}</p>{selectedPost.ai_key_points?.length > 0 && <ul>{selectedPost.ai_key_points.map((point) => <li key={point}>{point}</li>)}</ul>}{selectedPost.ai_outlook && <span><b>后市预期：</b>{selectedPost.ai_outlook}</span>}</> : <span>{selectedPost.ai_error || '在系统设置中配置 Agent 模型后，可自动提炼核心观点和后市预期。'}</span>}</div><button type="button" disabled={analyzing === selectedPost.id} onClick={() => void analyzePost(selectedPost.id)}>{analyzing === selectedPost.id ? <RefreshCw className="spin" size={14} /> : <Sparkles size={14} />}{selectedPost.ai_summary ? '重新提炼' : '立即提炼'}</button></div>
+							<div className="review-article-text">{selectedPost.content_text || selectedPost.digest || '正文暂未获取，请查看原文。'}</div>
+						</div>
 						<footer><span>抓取时间 {formatDateTime(selectedPost.fetched_at)}</span><span>观点来源于原作者，不代表系统结论</span></footer>
 					</> : <div className="review-reader-empty"><BookOpen size={28} /><strong>选择一篇复盘开始阅读</strong><span>文章正文只展示经过清洗的纯文本，原始页面可通过“查看原文”打开。</span></div>}
 				</article>
@@ -1029,11 +1045,17 @@ export function isTomorrowOutlookDegraded(summary: Pick<ReviewDailySummary, 'tom
 	return summary.tomorrow_outlook_degraded === true || Boolean(summary.generation_errors?.some((item) => item.trim().startsWith('明日计划归纳：')));
 }
 
-function SummaryWindowDialog({ value, onChange, onClose, onConfirm, submitting }: { value: SummaryWindowDraft; onChange: (value: SummaryWindowDraft) => void; onClose: () => void; onConfirm: () => void; submitting: boolean }) {
+function SummaryWindowDialog({ value, error, onChange, onClose, onConfirm, submitting }: { value: SummaryWindowDraft; error?: string; onChange: (value: SummaryWindowDraft) => void; onClose: () => void; onConfirm: () => void; submitting: boolean }) {
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !submitting) onClose(); };
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [onClose, submitting]);
 	return <div className="summary-window-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
 		<section className="summary-window-dialog" role="dialog" aria-modal="true" aria-label="选择 AI 复盘时间窗口">
-			<header><div><span><CalendarDays size={16} />SUMMARY WINDOW</span><h2>选择复盘文章时间</h2><p>默认按最近交易日收盘后至下一交易日开盘前统计，也可以自定义。</p></div><button type="button" onClick={onClose} aria-label="关闭"><ChevronDown size={18} /></button></header>
+			<header><div><span><CalendarDays size={16} />SUMMARY WINDOW</span><h2>选择复盘文章时间</h2><p>默认按最近交易日收盘后至下一交易日开盘前统计，也可以自定义。</p></div><button type="button" onClick={onClose} aria-label="关闭"><X size={18} /></button></header>
 			<div className="summary-window-fields"><label><span>开始时间</span><input type="datetime-local" value={value.start} onChange={(event) => onChange({ ...value, start: event.target.value })} /></label><ChevronRight size={18} /><label><span>结束时间</span><input type="datetime-local" value={value.end} onChange={(event) => onChange({ ...value, end: event.target.value })} /></label></div>
+			{error && <div className="summary-window-error" role="alert"><ShieldAlert size={14} /><span>{error}</span></div>}
 			<div className="summary-window-hint">仅使用该时间窗口内已确认发布时间的文章；默认范围已按周末和 A 股节假日自动延长。</div>
 			<footer><button type="button" className="secondary" onClick={onClose}>取消</button><button type="button" onClick={onConfirm} disabled={submitting}><Sparkles size={14} />确认并开始总结</button></footer>
 		</section>

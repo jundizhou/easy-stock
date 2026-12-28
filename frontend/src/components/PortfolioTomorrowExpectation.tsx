@@ -78,7 +78,7 @@ export function PortfolioTomorrowExpectation({ config, summaryDate }: Props) {
 		setSetupDraft(plans.plans.find((plan) => plan.id === plans.activeId)!.draft);
 		if (directory.length || !config) return;
 		try {
-			const payload = await requestJSON<{ data: StockDirectoryData }>(config, '/api/v1/stocks/directory');
+			const payload = await requestJSON<{ data: StockDirectoryData }>(config, '/api/v1/instruments');
 			setDirectory(payload.data.stocks || []);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : '股票目录加载失败');
@@ -103,6 +103,11 @@ export function PortfolioTomorrowExpectation({ config, summaryDate }: Props) {
 }
 
 function PortfolioExpectationSetupDialog({ config, draft, directory, busy, onChange, onClose, onSubmit }: { config: BackendConfig | null; draft: PortfolioDraft; directory: StockDirectoryEntry[]; busy: boolean; onChange: (draft: PortfolioDraft) => void; onClose: () => void; onSubmit: (holdings?: PortfolioHolding[]) => void }) {
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) onClose(); };
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [busy, onClose]);
 	return <div className="portfolio-expectation-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
 		<section className="portfolio-expectation-setup" role="dialog" aria-modal="true" aria-labelledby="portfolio-expectation-setup-title">
 			<header><div><span><WalletCards size={16} />PORTFOLIO SETUP</span><h2 id="portfolio-expectation-setup-title">配置持仓并生成明日预期</h2><p>使用“持仓 AI 巡检”中选中的方案，保存后同步更新该方案。</p></div><button type="button" onClick={onClose} aria-label="关闭"><X size={18} /></button></header>
@@ -112,6 +117,11 @@ function PortfolioExpectationSetupDialog({ config, draft, directory, busy, onCha
 }
 
 function PortfolioExpectationReportDialog({ report, partial, onClose, onRegenerate }: { report: PortfolioExpectationReport; partial: boolean; onClose: () => void; onRegenerate: () => void }) {
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [onClose]);
 	const conclusion = report.conclusion;
 	const names = useMemo(() => new Map(report.holdings.map((item) => [item.holding.symbol, item.holding.name || item.holding.symbol])), [report.holdings]);
 	return <div className="portfolio-expectation-overlay report" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>

@@ -1,4 +1,4 @@
-import { AlertTriangle, BarChart3, BookMarked, BookOpen, BrainCircuit, Bot, Flame, Gauge, LayoutDashboard, RefreshCw, Sparkles, WalletCards, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, BookMarked, BookOpen, BrainCircuit, Bot, ChevronRight, Flame, Gauge, LayoutDashboard, RefreshCw, Sparkles, WalletCards, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useId, useMemo, useState } from 'react';
 import type { BackendConfig, MarketEmotionHistory, MarketEmotionPoint, MarketIndexSnapshot, PortfolioInspectionJob, SourceHealth } from '../lib/backend';
@@ -95,26 +95,22 @@ function stateLabel<T>(resource: CockpitResource<T>) {
 }
 
 // 面板外壳沿用系统工作台的写法：标题栏 + 内容区，内容区自己滚动。
-// 有 onOpen 时整卡可点跳转，不再显示右下角的跳转字样按钮。
+// 有 onOpen 时在标题栏右侧提供显式跳转按钮，避免整卡 role="link" 与内部交互控件冲突。
 function Card({ title, icon, resource, onOpen, openLabel, children, className = '', action, sourceLabel }: { title: string; icon: ReactNode; resource?: CockpitResource<unknown>; onOpen?: () => void; openLabel?: string; children: ReactNode; className?: string; action?: ReactNode; sourceLabel?: string }) {
 	return (
-		<section
-			className={`cockpit-card ${className}${onOpen ? ' is-clickable' : ''}`.trim()}
-			role={onOpen ? 'link' : undefined}
-			tabIndex={onOpen ? 0 : undefined}
-			aria-label={onOpen ? `${title}，打开${openLabel || '对应模块'}` : undefined}
-			onClick={onOpen}
-			onKeyDown={onOpen ? (event) => {
-				if (event.key === 'Enter' || event.key === ' ') {
-					event.preventDefault();
-					onOpen();
-				}
-			} : undefined}
-		>
+		<section className={`cockpit-card ${className}`.trim()}>
 			<header>
 				<div className="cockpit-card-title">{icon}<h3>{title}</h3></div>
-				{action}
-				{resource && <small className={resource.state === 'error' && !resource.data ? 'is-error' : ''}>{resource.state === 'error' && !resource.data ? stateLabel(resource) : (sourceLabel || stateLabel(resource))}</small>}
+				<div className="cockpit-card-head-right">
+					{action}
+					{resource && <small className={resource.state === 'error' && !resource.data ? 'is-error' : ''}>{resource.state === 'error' && !resource.data ? stateLabel(resource) : (sourceLabel || stateLabel(resource))}</small>}
+					{onOpen && (
+						<button type="button" className="cockpit-card-open" onClick={onOpen} aria-label={`${title}，打开${openLabel || '对应模块'}`}>
+							<span>{openLabel || '查看'}</span>
+							<ChevronRight size={13} aria-hidden="true" />
+						</button>
+					)}
+				</div>
 			</header>
 			<div className="cockpit-card-body">{children}</div>
 		</section>
@@ -282,6 +278,15 @@ export function CockpitWorkspace({ config, refreshKey, onNavigate, onAskAI, onRe
 
 				<div className="cockpit-status-actions">
 					<small>{updatedAt ? `${clock(updatedAt)} 更新` : '未更新'}</small>
+					<button
+						type="button"
+						className="cockpit-primary"
+						disabled={!anyLoaded}
+						title="只用本页已加载的数据，按优先级给出结论并标注来源模块"
+						onClick={() => onAskAI(buildCockpitBriefPrompt(input, attention))}
+					>
+						<Sparkles size={14} aria-hidden="true" />生成 AI 简报
+					</button>
 					<button type="button" className="cockpit-icon-button" onClick={onRefresh} aria-label="刷新总控台数据" title="刷新总控台数据">
 						<RefreshCw size={15} aria-hidden="true" />
 					</button>
@@ -291,26 +296,6 @@ export function CockpitWorkspace({ config, refreshKey, onNavigate, onAskAI, onRe
 			<div className="cockpit-body">
 				{/* 主区：AI 巡查是驾驶舱的主体内容，自己滚动。 */}
 				<div className="cockpit-center">
-					{/* 简报动作放主区最上方：放在长面板底部会被直接忽略。 */}
-					<Card
-						title="AI 总控简报"
-						icon={<Sparkles size={17} aria-hidden="true" />}
-						className="cockpit-brief"
-						action={
-							<button
-								type="button"
-								className="cockpit-primary"
-								disabled={!anyLoaded}
-								title="只用本页已加载的数据，按优先级给出结论并标注来源模块"
-								onClick={() => onAskAI(buildCockpitBriefPrompt(input, attention))}
-							>
-								<Sparkles size={15} aria-hidden="true" />生成 AI 简报
-							</button>
-						}
-					>
-						{null}
-					</Card>
-
 					<CockpitPatrolPanel config={config} refreshKey={refreshKey} />
 
 					{/* 图表与快讯是固定模块：自己按分钟级采集，不跟着巡查记录的产出节奏走。 */}

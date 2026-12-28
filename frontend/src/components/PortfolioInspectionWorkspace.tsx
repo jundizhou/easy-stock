@@ -3,6 +3,8 @@ import { PortfolioValidationIssues } from './PortfolioValidationIssues';
 import {
 	Activity,
 	CheckCircle2,
+	ChevronLeft,
+	ChevronRight,
 	CircleAlert,
 	Clock3,
 	ExternalLink,
@@ -83,7 +85,9 @@ export function PortfolioInspectionWorkspace({ config, refreshKey, onOpenSetting
 	const [error, setError] = useState('');
 	const [notice, setNotice] = useState('');
 	const [pollInterrupted, setPollInterrupted] = useState(false);
- const [optimizationSignal,setOptimizationSignal] = useState(0);
+	const [optimizationSignal, setOptimizationSignal] = useState(0);
+	const [reportTab, setReportTab] = useState<'inspection' | 'optimization'>('inspection');
+	const [historyCollapsed, setHistoryCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1366);
 
 	const running = job?.status === 'running';
 	const mutationBusy = starting || applying || Boolean(deletingID);
@@ -113,6 +117,7 @@ export function PortfolioInspectionWorkspace({ config, refreshKey, onOpenSetting
 		setNotice('');
 		setAppliedPlanId('');
 		setOptimizationSignal(0);
+		setReportTab('inspection');
 		setConfirmDeleteID('');
 		setError('');
 		if (!config) { setLoading(false); return; }
@@ -316,25 +321,37 @@ export function PortfolioInspectionWorkspace({ config, refreshKey, onOpenSetting
 		finally { window.clearTimeout(timeout); applyingRef.current = false; setApplying(false); }
 	};
 
+	const openOptimization = () => {
+		setReportTab('optimization');
+		setOptimizationSignal((n) => n + 1);
+	};
+
 	const sourceRequest = job ? { ...(job.report?.request || job.request), portfolio_plan_id: job.request.portfolio_plan_id, portfolio_plan_name: originalPlan?.name || job.request.portfolio_plan_name } : undefined;
 	const optimization = job?.report && job.status !== 'running' ? <PortfolioOptimizationWorkspace key={job.id} config={config} sourceId={job.id} canStart={job.status === 'succeeded' && job.report.algorithm_version === portfolioScoringVersion && Boolean(job.report.conclusion.score_available)} startSignal={optimizationSignal} onOpenStockAnalysis={onOpenStockAnalysis}
 		onApply={(request) => void startInspection([], { ...request, portfolio_plan_id: sourceRequest?.portfolio_plan_id, portfolio_plan_name: sourceRequest?.portfolio_plan_name })}
 		onApplyToPlan={originalPlan ? (holdings) => void applyToOriginal(holdings) : undefined} originalPlanName={originalPlan?.name} applyingToPlan={applying}
 		onRefreshSource={() => void startInspection([], sourceRequest)} applyBusy={mutationBusy || Boolean(running)} /> : null;
 
-	return <div className="portfolio-inspection-workspace">
+	return <div className={`portfolio-inspection-workspace${historyCollapsed ? ' is-history-collapsed' : ''}`}>
+		{historyCollapsed ? (
+			<aside className="portfolio-history portfolio-history-collapsed stock-ai-panel" aria-label="巡检历史">
+				<span title="巡检记录"><History size={16} /></span>
+				<button type="button" onClick={() => setHistoryCollapsed(false)} title="展开巡检记录" aria-label="展开巡检记录" aria-expanded="false"><ChevronRight size={16} /></button>
+			</aside>
+		) : (
 		<aside className="portfolio-history stock-ai-panel" aria-label="巡检历史">
-			<header><History size={16} /><div><strong>巡检记录</strong><small>{historyScope === 'current' ? activePlan.name : historyScope === 'all' ? '全部方案' : '历史未绑定'}</small></div></header>
+			<header><History size={16} /><div><strong>巡检记录</strong><small>{historyScope === 'current' ? activePlan.name : historyScope === 'all' ? '全部方案' : '历史未绑定'}</small></div><button type="button" className="portfolio-history-toggle" onClick={() => setHistoryCollapsed(true)} title="收起巡检记录" aria-label="收起巡检记录" aria-expanded="true"><ChevronLeft size={15} /></button></header>
 			<select className="portfolio-history-scope" aria-label="巡检记录范围" value={historyScope} disabled={mutationBusy || Boolean(running)} onChange={(event) => setHistoryScope(event.target.value as typeof historyScope)}><option value="current">当前方案</option><option value="all">全部记录</option><option value="unbound">未绑定记录</option></select>
-			<div>
+			<div className="portfolio-history-list">
 				{loading && <span className="portfolio-history-empty"><LoaderCircle className="spin" size={17} />正在读取</span>}
 				{!loading && history.length === 0 && <span className="portfolio-history-empty">暂无报告</span>}
 				{history.map((item) => <PortfolioInspectionHistoryItem key={item.id} item={item} selected={job?.id === item.id} disabled={mutationBusy} deleting={deletingID === item.id} confirming={confirmDeleteID === item.id}
 					title={`${item.schedule_id ? '定时 · ' : ''}${item.request.holdings.length} 只持仓 · ${profileLabel(item.request.trader_profile)}`}
 					detail={`${historyScope !== 'current' ? `${plans.plans.find((plan) => plan.id === item.request.portfolio_plan_id)?.name || item.request.portfolio_plan_name || '未绑定方案'} · ` : ''}${formatDate(item.updated_at || item.started_at)}`}
-					onSelect={() => { setJob(item); setConfirmDeleteID(''); }} onRequestDelete={() => setConfirmDeleteID(item.id)} onCancelDelete={() => setConfirmDeleteID('')} onConfirmDelete={() => void deleteInspection(item)} />)}
+					onSelect={() => { setJob(item); setReportTab('inspection'); setConfirmDeleteID(''); }} onRequestDelete={() => setConfirmDeleteID(item.id)} onCancelDelete={() => setConfirmDeleteID('')} onConfirmDelete={() => void deleteInspection(item)} />)}
 			</div>
 		</aside>
+		)}
 
 		<section className="portfolio-inspection-main">
 			<PortfolioPlanPicker key={activePlan.id} state={plans} disabled={mutationBusy || removing || savingSchedule || Boolean(running)} onSelect={(id) => changePlan(() => selectPortfolioPlan(id), true)} onAdd={() => changePlan(addPortfolioPlan, true)} onRename={(name) => changePlan(() => renamePortfolioPlan(activePlan.id, name))} onRemove={deletePlan} />
@@ -344,30 +361,50 @@ export function PortfolioInspectionWorkspace({ config, refreshKey, onOpenSetting
 
 			{job && <div className="portfolio-record-binding"><span>所属方案：{originalPlan?.name || (job.request.portfolio_plan_id ? `${job.request.portfolio_plan_name || '原方案'}（已删除）` : '未绑定')}</span>{!job.request.portfolio_plan_id && <button type="button" disabled={mutationBusy || Boolean(running)} onClick={() => void bindLegacy()}>绑定到「{activePlan.name}」</button>}</div>}
 
-			{(!job?.report || job.status === 'running') && <>
+			{pollInterrupted && running && <div className="portfolio-report-warning" role="status"><CircleAlert size={16} /><span>状态同步暂时中断，正在后台自动重试；已有结果仍会保留。</span></div>}
+			{job?.status === 'running' && (
+				<>
+					<InspectionProgress job={job} onCancel={() => void cancelInspection()} canceling={starting} />
+					<details className="portfolio-setup-collapsed stock-ai-panel">
+						<summary>查看当前巡检持仓配置（进行中已锁定）</summary>
+						<PortfolioSetupForm config={config} key={activePlan.id} showResearchOptions draft={draft} directory={directory} disabled busy actionLabel="开始 AI 巡检" busyLabel="巡检进行中" onChange={(next) => changePlan(() => writePortfolioDraft(next, activePlan.id))} onSubmit={(holdings) => void startInspection([], undefined, holdings)} />
+					</details>
+				</>
+			)}
+			{!job?.report && job?.status !== 'running' && <>
 				<header className="stock-ai-search-hero portfolio-setup-hero"><div><span>持仓 AI 巡检</span><h2>配置持仓，检查组合风险</h2><p>选择交易风格，填写持仓占比与成本后开始巡检。</p></div><WalletCards size={32} aria-hidden="true" /></header>
 				<PortfolioSetupForm config={config} key={activePlan.id} showResearchOptions draft={draft} directory={directory} disabled={mutationBusy || Boolean(running)} busy={mutationBusy || Boolean(running)} actionLabel="开始 AI 巡检" busyLabel={running ? '巡检进行中' : '正在启动'} onChange={(next) => changePlan(() => writePortfolioDraft(next, activePlan.id))} onSubmit={(holdings) => void startInspection([], undefined, holdings)} />
 			</>}
 
-			{pollInterrupted && running && <div className="portfolio-report-warning" role="status"><CircleAlert size={16} /><span>状态同步暂时中断，正在后台自动重试；已有结果仍会保留。</span></div>}
-			{job?.status === 'running' && <><InspectionProgress job={job} /><button type="button" className="portfolio-task-action" disabled={starting} onClick={() => void cancelInspection()}>停止持仓分析</button></>}
 			{job?.resume_available && !running && <div className="portfolio-report-warning portfolio-recovery"><CircleAlert size={16} /><span>{job.error || '上次任务未完成，已有报告已保存'}</span><button type="button" disabled={mutationBusy} onClick={() => void resumeInspection()}>{job.results.every((r) => r.status === 'succeeded') ? '重试组合评估' : '补齐失败标的'}</button></div>}
 			{job && !job.resume_available && !running && (job.status === 'failed' || job.status === 'interrupted' || (job.status !== 'succeeded' && Boolean(job.error))) && <div className="portfolio-error" role="alert"><CircleAlert size={16} /><span>{job.error || job.message || '持仓巡检任务未完成'}</span></div>}
 			{job && !running && <PortfolioValidationIssues issues={job.validation_issues} />}
-   {job?.report && job.status !== 'running' && (['portfolio-ai-score-v3', portfolioScoringVersion].includes(job.report.algorithm_version || '')
-    ? <PortfolioAIReportView report={job.report} afterSummary={optimization} busy={mutationBusy} onOptimize={job.status === 'succeeded' && job.report.algorithm_version === portfolioScoringVersion && job.report.conclusion.score_available ? () => setOptimizationSignal((n) => n+1) : undefined} onNew={() => setJob(null)} onOpenStockAnalysis={onOpenStockAnalysis} onRefresh={(symbol) => void startInspection([symbol], sourceRequest)} />
-    : <PortfolioReportView report={job.report} afterSummary={optimization} status={job.status} onNew={() => setJob(null)} onOpenStockAnalysis={onOpenStockAnalysis} />)}
+			{job?.report && job.status !== 'running' && (
+				<>
+					<div className="portfolio-report-tabs" role="tablist" aria-label="持仓报告视图">
+						<button type="button" role="tab" aria-selected={reportTab === 'inspection'} className={reportTab === 'inspection' ? 'active' : ''} onClick={() => setReportTab('inspection')}>巡检结论与诊断</button>
+						<button type="button" role="tab" aria-selected={reportTab === 'optimization'} className={reportTab === 'optimization' ? 'active' : ''} onClick={() => setReportTab('optimization')}>AI 持仓优化</button>
+					</div>
+					<div hidden={reportTab !== 'inspection'}>
+						{['portfolio-ai-score-v3', portfolioScoringVersion].includes(job.report.algorithm_version || '')
+							? <PortfolioAIReportView report={job.report} busy={mutationBusy} onOptimize={job.status === 'succeeded' && job.report.algorithm_version === portfolioScoringVersion && job.report.conclusion.score_available ? openOptimization : undefined} onNew={() => { setJob(null); setReportTab('inspection'); }} onOpenStockAnalysis={onOpenStockAnalysis} onRefresh={(symbol) => void startInspection([symbol], sourceRequest)} />
+							: <PortfolioReportView report={job.report} status={job.status} onNew={() => { setJob(null); setReportTab('inspection'); }} onOpenStockAnalysis={onOpenStockAnalysis} />}
+					</div>
+					<div hidden={reportTab !== 'optimization'}>{optimization}</div>
+				</>
+			)}
 
 		</section>
 	</div>;
 }
 
-function InspectionProgress({ job }: { job: PortfolioInspectionJob }) {
+function InspectionProgress({ job, onCancel, canceling }: { job: PortfolioInspectionJob; onCancel?: () => void; canceling?: boolean }) {
 	const progress = job.total_stocks > 0 ? Math.round(job.completed_stocks / job.total_stocks * (job.stage === 'aggregating' ? 85 : 75)) : 3;
 	const displayProgress = job.stage === 'aggregating' ? Math.max(86, progress) : Math.max(5, progress);
 	return <section className="portfolio-progress stock-ai-panel" role="status" aria-live="polite">
 		<div className="portfolio-progress-icon"><RefreshCw className="spin" size={24} /></div>
 		<div><span>后台任务 · {stageLabel(job.stage)}</span><strong>巡检耗时较长，可以先使用其他功能</strong><p>{job.message}</p><div className="portfolio-progress-bar"><i style={{ width: `${displayProgress}%` }} /><small>{job.completed_stocks}/{job.total_stocks} 只 · {displayProgress}%</small></div>{job.current_symbols?.length > 0 && <em>正在处理 {job.current_symbols.join('、')}</em>}</div>
+		{onCancel && <button type="button" className="portfolio-task-action portfolio-progress-cancel" disabled={canceling} onClick={onCancel}>停止持仓分析</button>}
 		<ul className="portfolio-progress-stocks">{job.results.map((r) => <li key={r.holding.symbol}><b>{r.holding.name || r.holding.symbol}</b><span>{r.status === 'succeeded' ? '完成' : r.status === 'failed' ? '失败' : r.status === 'queued' ? '排队' : r.status === 'resolving' ? '查找报告' : '研究中'} · {originLabel(r.research_origin)}</span>{r.error && <small>{r.error}</small>}</li>)}</ul>
   <small><Clock3 size={14} />离开页面不会中断 · 已耗时 {elapsedLabel(job.started_at)}{job.aggregation_started_at && ` · 组合评估 ${elapsedLabel(job.aggregation_started_at)}`}</small>
 	</section>;

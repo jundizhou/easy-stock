@@ -11,7 +11,7 @@ import {
 	Search,
 	Sparkles,
 } from 'lucide-react';
-import { Fragment, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
 	BackendConfig,
 	MasteryDocument,
@@ -23,11 +23,12 @@ import {
 type Props = {
 	config: BackendConfig | null;
 	onAskAI: (traderName: string) => void;
+	inDialog?: boolean;
 };
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 
-export function TradingMastery({ config, onAskAI }: Props) {
+export function TradingMastery({ config, onAskAI, inDialog = false }: Props) {
 	const [snapshot, setSnapshot] = useState<MasterySnapshot | null>(null);
 	const [detail, setDetail] = useState<MasteryTraderDetail | null>(null);
 	const [activeTraderID, setActiveTraderID] = useState('');
@@ -37,6 +38,11 @@ export function TradingMastery({ config, onAskAI }: Props) {
 	const [detailState, setDetailState] = useState<LoadState>('idle');
 	const [error, setError] = useState('');
 	const [refreshing, setRefreshing] = useState(false);
+	const readerRef = useRef<HTMLElement>(null);
+
+	useEffect(() => {
+		if (readerRef.current) readerRef.current.scrollTop = 0;
+	}, [activeTraderID, activeDocumentID]);
 
 	const loadIndex = useCallback(async (force = false) => {
 		if (!config) return;
@@ -98,7 +104,17 @@ export function TradingMastery({ config, onAskAI }: Props) {
 	};
 
 	return (
-		<section className="mastery-workspace">
+		<section className={`mastery-workspace${inDialog ? ' in-dialog' : ''}`}>
+			{inDialog ? (
+				<div className="mastery-dialog-status-bar">
+					<span className={snapshot?.knowledge_status === 'ready' ? 'ready' : 'limited'}>
+						{snapshot?.knowledge_status === 'ready' ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+						<strong>{snapshot?.knowledge_status === 'ready' ? 'Agent 知识库已同步' : 'Agent 知识库受限'}</strong>
+						<small>{snapshot ? `${snapshot.traders.length} 位游资 · ${formatDateTime(snapshot.fetched_at)}` : '正在建立本地缓存'}</small>
+					</span>
+					<button type="button" onClick={() => void refresh()} disabled={refreshing || indexState === 'loading'}><RefreshCw className={refreshing ? 'spin' : ''} size={14} />更新资料</button>
+				</div>
+			) : (
 			<header className="mastery-hero">
 				<div className="mastery-hero-copy">
 					<span>TRADING MASTERY</span>
@@ -112,6 +128,7 @@ export function TradingMastery({ config, onAskAI }: Props) {
 					<button type="button" onClick={() => void refresh()} disabled={refreshing || indexState === 'loading'}><RefreshCw className={refreshing ? 'spin' : ''} size={15} />更新资料</button>
 				</div>
 			</header>
+			)}
 
 			{snapshot?.knowledge_message && <div className="mastery-warning"><AlertTriangle size={15} /><span>{snapshot.knowledge_message}</span></div>}
 			{error && indexState === 'error' && <div className="mastery-error"><AlertTriangle size={19} /><strong>资料库暂时不可用</strong><span>{error}</span><button type="button" onClick={() => void loadIndex()}>重新加载</button></div>}
@@ -133,7 +150,7 @@ export function TradingMastery({ config, onAskAI }: Props) {
 					</div>
 				</aside>
 
-				<article className="mastery-reader">
+				<article ref={readerRef} className="mastery-reader">
 					{detailState === 'loading' && <div className="mastery-reader-loading"><LoaderCircle className="spin" size={24} /><strong>读取心法正文</strong></div>}
 					{detailState === 'error' && <div className="mastery-reader-loading error"><AlertTriangle size={22} /><strong>{error || '正文加载失败'}</strong></div>}
 					{detail && detailState === 'ready' && (
