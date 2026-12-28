@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, ArrowLeftRight, BarChart3, Bot, ChevronDown, ChevronUp, Clock3, Compass, Gauge, LoaderCircle, Newspaper, Play, Power, Sparkles, ToggleLeft, ToggleRight, TrendingUp } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeftRight, BarChart3, Bot, ChevronDown, ChevronRight, ChevronUp, Clock3, Compass, Gauge, LoaderCircle, Newspaper, Play, Power, Sparkles, ToggleLeft, ToggleRight, TrendingUp } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import type { BackendConfig } from '../lib/backend';
 import { type CockpitTarget, cockpitTargetLabels, formatPercent } from '../lib/cockpit';
@@ -58,22 +58,10 @@ export function formatMoney(value: number) {
 	return abs.toFixed(0);
 }
 
-// 事实卡：既是图表容器，也是进入对应工作台的入口。整卡可点，悬停时才露出目标页名称。
+// 事实卡：既是图表容器，也是进入对应工作台的入口。在标题栏提供显式跳转按钮，避免整卡 role="link" 与内部交互控件冲突。
 function Fact({ title, icon, source, badge, children, wide = false, onOpen, openLabel, centerBadge = false, className }: { title: string; icon?: ReactNode; source?: string; badge?: ReactNode; children: ReactNode; wide?: boolean; onOpen?: () => void; openLabel?: string; centerBadge?: boolean; className?: string }) {
 	return (
-		<section
-			className={`patrol-fact${wide ? ' is-wide' : ''}${onOpen ? ' is-clickable' : ''}${className ? ` ${className}` : ''}`}
-			role={onOpen ? 'link' : undefined}
-			tabIndex={onOpen ? 0 : undefined}
-			aria-label={onOpen && openLabel ? `${title}，打开${openLabel}` : undefined}
-			onClick={onOpen}
-			onKeyDown={onOpen ? (event) => {
-				if (event.key === 'Enter' || event.key === ' ') {
-					event.preventDefault();
-					onOpen();
-				}
-			} : undefined}
-		>
+		<section className={`patrol-fact${wide ? ' is-wide' : ''}${className ? ` ${className}` : ''}`}>
 			<header className={centerBadge ? 'is-center-badge' : undefined}>
 				{centerBadge ? (
 					// 三栏网格：标题 | 居中徽标 | 右侧动作，让徽标与标题同一行且水平居中。
@@ -85,6 +73,12 @@ function Fact({ title, icon, source, badge, children, wide = false, onOpen, open
 						{badge ? <div className="patrol-fact-badge">{badge}</div> : null}
 						<div className="patrol-fact-meta">
 							{source ? <small>{source}</small> : null}
+							{onOpen ? (
+								<button type="button" className="patrol-fact-open" onClick={onOpen} aria-label={`${title}，打开${openLabel || '对应模块'}`}>
+									<span>{openLabel || '查看'}</span>
+									<ChevronRight size={13} aria-hidden="true" />
+								</button>
+							) : null}
 						</div>
 					</>
 				) : (
@@ -96,6 +90,12 @@ function Fact({ title, icon, source, badge, children, wide = false, onOpen, open
 						</div>
 						<div className="patrol-fact-meta">
 							{source ? <small>{source}</small> : null}
+							{onOpen ? (
+								<button type="button" className="patrol-fact-open" onClick={onOpen} aria-label={`${title}，打开${openLabel || '对应模块'}`}>
+									<span>{openLabel || '查看'}</span>
+									<ChevronRight size={13} aria-hidden="true" />
+								</button>
+							) : null}
 						</div>
 					</>
 				)}
@@ -417,6 +417,7 @@ function FactsView({ facts, intradayFallback, onNavigate }: { facts: PatrolFacts
 	const liveIntraday = facts.intraday;
 	const intraday = liveIntraday ?? intradayFallback?.intraday;
 	const [flowTab, setFlowTab] = useState<'industry' | 'concept'>('industry');
+	const [newsExpanded, setNewsExpanded] = useState(false);
 	const overseas = (facts.overseas ?? []).filter(
 		(item) => !OMITTED_OVERSEAS_CODES.has(item.code.toUpperCase()) && !OMITTED_OVERSEAS_NAMES.has(item.name),
 	);
@@ -535,13 +536,18 @@ function FactsView({ facts, intradayFallback, onNavigate }: { facts: PatrolFacts
 			{news.length > 0 && (
 				<Fact title="快讯" icon={<Newspaper size={15} aria-hidden="true" />} source={`${news.length} 条`} wide {...open('market')}>
 					<ol className="news-timeline">
-						{news.map((item, index) => (
+						{(newsExpanded ? news : news.slice(0, 6)).map((item, index) => (
 							<li key={`${item.title}-${index}`}>
 								<time>{item.published_at || '--'}</time>
 								<span>{item.title}</span>
 							</li>
 						))}
 					</ol>
+					{news.length > 6 && (
+						<button type="button" className="news-timeline-toggle" aria-expanded={newsExpanded} onClick={() => setNewsExpanded((current) => !current)}>
+							{newsExpanded ? <>收起快讯<ChevronUp size={13} aria-hidden="true" /></> : <>展开全部 {news.length} 条快讯<ChevronDown size={13} aria-hidden="true" /></>}
+						</button>
+					)}
 				</Fact>
 			)}
 		</div>
@@ -683,8 +689,10 @@ function CockpitPatrolContent({ config, refreshKey }: Props) {
 						);
 					})}
 				</div>
+			</div>
 
-				{activePhase === 'intraday' && autoOn && (timeline.length > 0 || nextIntraday) && (
+			<div className="patrol-body">
+				{activePhase === 'intraday' && (timeline.length > 0 || (autoOn && nextIntraday)) && (
 					<ol className="patrol-timeline" aria-label="今日盘中巡查时间线">
 						{foldedTimeline.hidden > 0 && (
 							<li>
@@ -709,12 +717,9 @@ function CockpitPatrolContent({ config, refreshKey }: Props) {
 								</button>
 							</li>
 						)}
-						{nextIntraday && <li><span className="patrol-timeline-next" data-next-run-at={patrol.status?.next_run_at} aria-label={`下次盘中巡查 ${nextIntraday}`}><Clock3 size={12} aria-hidden="true" />{nextIntraday}<em>待巡查</em></span></li>}
+						{autoOn && nextIntraday && <li><span className="patrol-timeline-next" data-next-run-at={patrol.status?.next_run_at} aria-label={`下次盘中巡查 ${nextIntraday}`}><Clock3 size={12} aria-hidden="true" />{nextIntraday}<em>待巡查</em></span></li>}
 					</ol>
 				)}
-			</div>
-
-			<div className="patrol-body">
 				{patrol.error && <p className="patrol-error"><AlertTriangle size={14} aria-hidden="true" />{patrol.error}</p>}
 
 				{!selected && (

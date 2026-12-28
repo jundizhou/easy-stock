@@ -298,10 +298,10 @@ export function SectorFlowWorkspace({ config, refreshKey, onAskAI }: Props) {
 		};
 
 	const summary = useMemo(() => {
-		const inflow = ranks.filter((item) => item.main_net_inflow > 0).length;
-		const total = ranks.reduce((sum, item) => sum + item.main_net_inflow, 0);
+		const inflow = ranks.filter((item) => sectorFlowNetValue(item, period) > 0).length;
+		const total = ranks.reduce((sum, item) => sum + sectorFlowNetValue(item, period), 0);
 		return { inflow, outflow: ranks.length - inflow, total };
-	}, [ranks]);
+	}, [ranks, period]);
 
 	// 榜首板块按当前资金口径取净流入最大者（与榜单当前排序、搜索无关），切到 5 日 / 10 日时同步变化。
 	const topBoard = useMemo(
@@ -429,7 +429,7 @@ export function SectorFlowWorkspace({ config, refreshKey, onAskAI }: Props) {
 					<header>
 						<div>
 							<h3>{chartMode === 'fund' ? '资金曲线' : '板块价格分时'}</h3>
-							<small>{chartMode === 'fund' ? '资金流向趋势研判' : '板块价格趋势研判'}</small>
+							<small>{chartMode === 'fund' ? '资金流向趋势研判' : '板块价格趋势研判'}{tradeDate ? ` · ${tradeDate}` : ''}</small>
 						</div>
 						<div className="sector-flow-chart-head">
 							<button type="button" className="sector-flow-button" onClick={() => setSelection([])} disabled={!selection.length}><X size={16} aria-hidden="true" />清空曲线</button>
@@ -705,7 +705,8 @@ export function SectorFlowChart({
 				{/* 十字线：有曲线时停在收盘，鼠标移上来就跟着走；没有曲线时只跟随鼠标。 */}
 				{showCrosshair ? <line className="hover-line" x1={axisX(activeIndex)} x2={axisX(activeIndex)} y1={geometry.top} y2={geometry.top + plotHeight} /> : null}
 				{hasData ? paths.map((entry) => {
-					const point = entry.item.points[Math.min(activeIndex, entry.item.points.length - 1)];
+					const targetTime = times[activeIndex] || '';
+					const point = pointAtOrBefore(entry.item.points, targetTime);
 					if (!point) return null;
 					return <circle key={entry.item.code} className={emphasisCode && entry.item.code !== emphasisCode ? 'dim' : undefined} cx={positionX(activeIndex)} cy={positionY(point.value)} r={3} fill={entry.color} />;
 				}) : null}
@@ -724,7 +725,7 @@ export function SectorFlowChart({
 				<div className={`sector-flow-chart-tip${activeIndex > lastIndex / 2 ? ' flip' : ''}`} style={{ left: 16 + positionX(activeIndex) }}>
 					<strong>{times[activeIndex] || ''}</strong>
 					{curves.map((item, index) => {
-						const point = item.points[Math.min(activeIndex, item.points.length - 1)];
+						const point = pointAtOrBefore(item.points, times[activeIndex] || '');
 						const value = point?.value || 0;
 						return <div key={item.code}>
 							<i style={{ background: sectorFlowSeriesColor(index) }} aria-hidden="true" />
@@ -736,6 +737,20 @@ export function SectorFlowChart({
 			)}
 		</div>
 	);
+}
+
+function pointAtOrBefore<T extends { time: string; value: number }>(points: T[], targetTime: string): T | undefined {
+	if (!points.length) return undefined;
+	if (!targetTime) return points[points.length - 1];
+	let matched: T | undefined;
+	for (const pt of points) {
+		if (pt.time <= targetTime) {
+			matched = pt;
+		} else {
+			break;
+		}
+	}
+	return matched;
 }
 
 // useElementSize 用 ResizeObserver 跟踪容器像素尺寸，桌面端缩放窗口时曲线按新尺寸重绘。

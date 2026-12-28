@@ -58,7 +58,7 @@ export function LLMSetupTour({ formRef, canContinue, busy, error, onDismiss, onS
 			const width = Math.max(0, Math.min(rect.right + 8, viewportWidth - 8) - left);
 			const height = Math.max(0, Math.min(rect.bottom + 8, viewportHeight - 8) - top);
 			const rightSpace = viewportWidth - left - width;
-			const placement = left >= 272 ? 'left' : rightSpace >= 272 ? 'right' : top > viewportHeight - top - height ? 'above' : 'below';
+			const placement = left >= 340 ? 'left' : rightSpace >= 340 ? 'right' : top > viewportHeight - top - height ? 'above' : 'below';
 			const cardWidth = Math.min(336, viewportWidth - 32, placement === 'left' ? left - 32 : placement === 'right' ? rightSpace - 32 : 336);
 			const cardHeight = cardRef.current?.getBoundingClientRect().height || 270;
 			const cardLeft = placement === 'left' ? left - cardWidth - 20 : placement === 'right' ? left + width + 20 : Math.max(16, Math.min(left + width / 2 - cardWidth / 2, viewportWidth - cardWidth - 16));

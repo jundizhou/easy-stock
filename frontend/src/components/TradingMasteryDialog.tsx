@@ -34,7 +34,7 @@ export function TradingMasteryDialog({ config, onAskAI, onClose }: Props) {
 				<h2 id="mastery-dialog-title"><BookMarked size={19} aria-hidden="true" />游资心法</h2>
 				<button type="button" onClick={onClose} aria-label="关闭游资心法"><X size={20} aria-hidden="true" /></button>
 			</header>
-			<div className="mastery-dialog-body"><TradingMastery config={config} onAskAI={onAskAI} /></div>
+			<div className="mastery-dialog-body"><TradingMastery config={config} onAskAI={onAskAI} inDialog /></div>
 		</dialog>,
 		document.body,
 	);

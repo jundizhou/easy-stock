@@ -2,6 +2,8 @@
    Note: intentionally avoids color-mix() so html2canvas 1.x exports crisp PNGs. */
 
 .rviz-dashboard {
+	container-type: inline-size;
+	container-name: rviz;
 	display: grid;
 	gap: 12px;
 	margin: 4px 0 20px;
@@ -123,8 +125,8 @@
 }
 
 .rviz-kpi-value.tone-primary { color: var(--theme-blue, #2563eb); }
-.rviz-kpi-value.tone-positive { color: var(--theme-green, #0d9488); }
-.rviz-kpi-value.tone-negative { color: var(--theme-red, #c4313b); }
+.rviz-kpi-value.tone-positive { color: var(--up, #c4313b); }
+.rviz-kpi-value.tone-negative { color: var(--down, #14865f); }
 .rviz-kpi-value.tone-warning { color: var(--theme-amber, #b9770e); }
 .rviz-kpi-value.tone-muted { color: var(--theme-muted, #64748b); }
 
@@ -136,8 +138,8 @@
 	overflow-wrap: anywhere;
 }
 
-.rviz-kpi-sub.tone-positive { color: var(--theme-green, #0d9488); }
-.rviz-kpi-sub.tone-negative { color: var(--theme-red, #c4313b); }
+.rviz-kpi-sub.tone-positive { color: var(--up, #c4313b); }
+.rviz-kpi-sub.tone-negative { color: var(--down, #14865f); }
 .rviz-kpi-sub.tone-primary { color: var(--theme-blue, #2563eb); }
 .rviz-kpi-sub.tone-warning { color: var(--theme-amber, #b9770e); }
 .rviz-kpi-sub.tone-muted { color: var(--theme-muted, #64748b); font-weight: 500; }
@@ -277,7 +279,7 @@
 }
 
 .rviz-readout-line {
-	color: #e11d48;
+	color: var(--up, #c4313b);
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 }
@@ -304,12 +306,12 @@
 	border-radius: 3px;
 }
 
-.rviz-chart-legend .dot.bar { background: #2563eb; }
+.rviz-chart-legend .dot.bar { background: var(--theme-blue, #2563eb); }
 .rviz-chart-legend .dot.line {
 	width: 12px;
 	height: 3px;
 	border-radius: 2px;
-	background: #e11d48;
+	background: var(--up, #e11d48);
 }
 
 .rviz-chart-stage {
@@ -342,7 +344,7 @@
 }
 
 .rviz-axis-right {
-	fill: #be123c;
+	fill: var(--theme-muted, #64748b);
 }
 
 .rviz-col-hit {
@@ -352,7 +354,7 @@
 }
 
 .rviz-col-hit.active {
-	fill: rgba(37, 99, 235, 0.06);
+	fill: var(--theme-blue-soft, rgba(37, 99, 235, 0.08));
 }
 
 .rviz-bar-val {
@@ -376,8 +378,8 @@
 	stroke-linejoin: round;
 }
 
-.rviz-line-val.pos { fill: #0d9488; }
-.rviz-line-val.neg { fill: #e11d48; }
+.rviz-line-val.pos { fill: var(--up, #c4313b); }
+.rviz-line-val.neg { fill: var(--down, #14865f); }
 
 .rviz-x-label {
 	fill: var(--theme-muted, #64748b);
@@ -530,6 +532,26 @@
 @keyframes rvizPulse {
 	0%, 100% { opacity: 0.45; }
 	50% { opacity: 0.9; }
+}
+
+@container rviz (max-width: 680px) {
+	.rviz-kpi-grid,
+	.rviz-skeleton-kpis {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.rviz-bento-pair,
+	.rviz-skeleton-bento,
+	.rviz-scenarios {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@container rviz (max-width: 440px) {
+	.rviz-kpi-grid,
+	.rviz-kpi-grid.cols-3,
+	.rviz-kpi-grid.cols-2 {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 
 @media (max-width: 820px) {

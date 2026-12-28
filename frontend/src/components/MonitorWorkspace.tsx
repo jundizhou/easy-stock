@@ -161,7 +161,7 @@ function describeRadarCondition(condition: MonitorCondition) {
 	return `${label} ${op} ${condition.value}`;
 }
 
-export function MonitorWorkspace({ config, refreshKey, onOpenMarketIndexes }: { config: BackendConfig | null; refreshKey: number; onOpenMarketIndexes: () => void }) {
+export function MonitorWorkspace({ config, refreshKey, onOpenMarketIndexes, onOpenNotificationSettings }: { config: BackendConfig | null; refreshKey: number; onOpenMarketIndexes: () => void; onOpenNotificationSettings?: () => void }) {
 	// 默认停在「触发与规则」：进监控中心先看今天触发了什么、规则还开着哪些，
 	// 异动预警是发现标的之后才要细看的一页。
 	const [tab, setTab] = useState<MonitorTab>('events');
@@ -184,7 +184,7 @@ export function MonitorWorkspace({ config, refreshKey, onOpenMarketIndexes }: { 
 			</div>
 			{tab === 'abnormal' && <AbnormalTab config={config} />}
 			{tab === 'radar' && <RadarTab config={config} onOpenMarketIndexes={onOpenMarketIndexes} />}
-			{tab === 'events' && <EventsTab config={config} refreshKey={refreshKey} />}
+			{tab === 'events' && <EventsTab config={config} refreshKey={refreshKey} onOpenNotificationSettings={onOpenNotificationSettings} />}
 			{tab === 'watch' && <WatchTab config={config} refreshKey={refreshKey} reloadTick={watchTick} onOpenRadar={() => setTab('radar')} onOpenRules={() => setTab('events')} />}
 		</section>
 	);
@@ -361,6 +361,7 @@ function AbnormalTab({ config }: { config: BackendConfig | null }) {
 	const [calcLoading, setCalcLoading] = useState(false);
 	const [calcError, setCalcError] = useState('');
 	const [query, setQuery] = useState('');
+	const [hitsOpen, setHitsOpen] = useState(false);
 	const { suggestions: hits } = useStockSuggestions(config, query);
 	// 侧栏监控清单（关注仓）：异动页是查询台，用户把个股加进来，
 	// 系统持续算这些标的的 3/10/30 日偏离，折叠列表跟智能雷达同形态。
@@ -548,9 +549,9 @@ function AbnormalTab({ config }: { config: BackendConfig | null }) {
 		return item.level === levelFilter;
 	});
 	const counts = {
-		triggered: items.filter((item) => item.level === 'triggered').length,
-		near: items.filter((item) => item.level === 'near').length,
-		monitored: items.filter((item) => item.monitored).length,
+		triggered: visibleItems.filter((item) => item.level === 'triggered').length,
+		near: visibleItems.filter((item) => item.level === 'near').length,
+		monitored: visibleItems.filter((item) => item.monitored).length,
 	};
 	// 顶部三个胶囊就是列表能出现的三类标的：已触发、接近阈值、用户监控中。
 	// 「观察」胶囊去掉了——观察级本身不进列表，留着只会永远显示 0。
@@ -574,23 +575,27 @@ function AbnormalTab({ config }: { config: BackendConfig | null }) {
 					<small title="未接入交易所公告重置及官方同向异动次数；系统提醒次数不等于交易所异动次数">3/10/30 日滚动偏离估算 · 状态非交易所公告认定</small>
 				</div>
 				<div className="monitor-strip-space" />
+				{watchNotice && <span className="monitor-abn-notice" role="status">{watchNotice}</span>}
 				{view?.error && <span className="muted">{view.error}</span>}
-				<div className="monitor-abn-searchbox">
+				<div className="monitor-abn-searchbox" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHitsOpen(false); }}>
 					<Search size={13} aria-hidden="true" />
 					<input
 						className="monitor-abn-search"
 						value={query}
 						placeholder="搜索个股加入监控"
-						onChange={(event) => setQuery(event.target.value)}
+						onFocus={() => setHitsOpen(true)}
+						onChange={(event) => { setQuery(event.target.value); setHitsOpen(true); }}
+						onKeyDown={(event) => { if (event.key === 'Escape') setHitsOpen(false); }}
 					/>
-					{hits.length > 0 && (
+					{hitsOpen && query.trim() && hits.length > 0 && (
 						<div className="monitor-abn-hits">
 							{hits.slice(0, 6).map((hit) => (
 								<div className="monitor-abn-hit" key={hit.symbol}>
 									<button
 										type="button"
 										className="monitor-abn-hit-main"
-										onClick={() => void addWatch(hit)}
+										onMouseDown={(event) => event.preventDefault()}
+										onClick={() => { setHitsOpen(false); void addWatch(hit); }}
 									>
 										<strong>{hit.name}</strong>
 										<small>{hit.symbol}</small>
@@ -603,7 +608,8 @@ function AbnormalTab({ config }: { config: BackendConfig | null }) {
 											className="monitor-abn-hit-add"
 											title="加入监控"
 											disabled={watchPending === hit.symbol}
-											onClick={() => void addWatch(hit)}
+											onMouseDown={(event) => event.preventDefault()}
+											onClick={() => { setHitsOpen(false); void addWatch(hit); }}
 										>
 											{watchPending === hit.symbol ? <LoaderCircle className="spin" size={12} /> : <Plus size={12} />}
 										</button>
@@ -1480,7 +1486,7 @@ function RadarScoreBar({ score }: { score: number }) {
 
 // ---------------------------------------------------------------- Tab 1 触发记录 + 规则
 
-function EventsTab({ config, refreshKey }: { config: BackendConfig | null; refreshKey: number }) {
+function EventsTab({ config, refreshKey, onOpenNotificationSettings }: { config: BackendConfig | null; refreshKey: number; onOpenNotificationSettings?: () => void }) {
 	const [overview, setOverview] = useState<MonitorOverview | null>(null);
 	const [events, setEvents] = useState<MonitorEvent[]>([]);
 	const [severity, setSeverity] = useState('');
@@ -1569,7 +1575,7 @@ function EventsTab({ config, refreshKey }: { config: BackendConfig | null; refre
 					{loadError || engine?.last_error ? <span className="monitor-engine-error" title={[loadError, engine?.last_error].filter(Boolean).join('；')}>· {[loadError, engine?.last_error].filter(Boolean).join('；')}</span> : null}
 				</div>
 				<div className="monitor-strip-space" />
-				<MonitorNotificationPanel config={config} refreshKey={refreshKey} />
+				<MonitorNotificationPanel config={config} refreshKey={refreshKey} onOpenSettings={onOpenNotificationSettings} />
 				<button type="button" className="monitor-small-button" onClick={() => void loadAll(config)}><RefreshCw size={13} />刷新</button>
 				<button
 					type="button"
@@ -1606,33 +1612,6 @@ function EventsTab({ config, refreshKey }: { config: BackendConfig | null; refre
 					<small>共 {overview?.lot_count ?? 0} 批 · 止盈止损托管</small>
 				</div>
 			</div>
-
-			{rules.length === 0 && (
-				<div className="monitor-quickstart">
-					<header>
-						<strong>从常用规则开始</strong>
-						<span>点击即创建，阈值之后在右侧改；也可以自己新建</span>
-						{notice && <span className="muted">· {notice}</span>}
-					</header>
-					<div className="monitor-preset-grid">
-						{quickStartPresets.map((preset) => {
-							const Icon = preset.icon;
-							return (
-								<button
-									type="button"
-									key={preset.key}
-									className="monitor-preset"
-									disabled={Boolean(presetBusy)}
-									onClick={() => void createPreset(preset)}
-								>
-									<span className="monitor-preset-icon">{presetBusy === preset.key ? <LoaderCircle className="spin" size={14} /> : <Icon size={14} />}</span>
-									<div><strong>{preset.title}</strong><small>{preset.desc}</small></div>
-								</button>
-							);
-						})}
-					</div>
-				</div>
-			)}
 
 			<div className="monitor-events-layout-body">
 				<section className="monitor-panel monitor-feed" aria-label="触发记录">
@@ -1704,7 +1683,7 @@ function EventsTab({ config, refreshKey }: { config: BackendConfig | null; refre
 											<td><em className={`monitor-notify ${item.notify_status}`} title={notificationDeliveryTitle(item)}>{notifyLabel(item.notify_status, item.notify_error)}</em></td>
 											<td>
 												<div className="trading-row-actions">
-													<button type="button" className="trading-row-action is-icon rule-action-delete" title="删除这条触发记录" aria-label="删除这条触发记录" onClick={async () => { if (config) { await deleteMonitorEvent(config, item.id); void loadAll(config); } }}><Trash2 size={13} /></button>
+													<button type="button" className="trading-row-action is-icon rule-action-delete" title="删除这条触发记录" aria-label="删除这条触发记录" onClick={async () => { if (!config) return; try { await deleteMonitorEvent(config, item.id); void loadAll(config); } catch (cause) { setNotice(`删除失败：${String((cause as Error).message)}`); } }}><Trash2 size={13} /></button>
 												</div>
 											</td>
 										</tr>
@@ -1725,10 +1704,27 @@ function EventsTab({ config, refreshKey }: { config: BackendConfig | null; refre
 						<button type="button" className="monitor-primary" onClick={() => setEditorState({ open: true, rule: null })}><Plus size={13} />新建规则</button>
 					</header>
 					{rules.length === 0 ? (
-						<div className="monitor-empty-state">
+						<div className="monitor-empty-state monitor-rules-empty-quickstart">
 							<Gauge size={26} aria-hidden="true" />
 							<strong>还没有监控规则</strong>
-							<span>规则是「什么条件下提醒你」的一句话。可以先用上方预设，也可以完全自定义字段、阈值与冷却时间。</span>
+							<span>点击下方常用预设快速创建，或点击右上角“新建规则”自定义条件与冷却时间。</span>
+							<div className="monitor-preset-grid">
+								{quickStartPresets.map((preset) => {
+									const Icon = preset.icon;
+									return (
+										<button
+											type="button"
+											key={preset.key}
+											className="monitor-preset"
+											disabled={Boolean(presetBusy)}
+											onClick={() => void createPreset(preset)}
+										>
+											<span className="monitor-preset-icon">{presetBusy === preset.key ? <LoaderCircle className="spin" size={14} /> : <Icon size={14} />}</span>
+											<div><strong>{preset.title}</strong><small>{preset.desc}</small></div>
+										</button>
+									);
+								})}
+							</div>
 						</div>
 					) : (
 						/* 规则清单同样走表格：名称外面一圈描边胶囊，启用=蓝、停用=灰，
@@ -2225,9 +2221,14 @@ function RuleEditor({ config, rule, onClose, onSaved }: {
 		: template === 'signal' ? '例如：关注仓 MACD 金叉'
 		: template === 'sector' ? '例如：半导体 板块涨跌幅 ≥ 3%'
 		: template === 'market' ? '例如：大盘急跌提醒' : '例如：证券ETF 跌破 1.0';
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !test.busy) onClose(); };
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [onClose, test.busy]);
 	return (
 		<div className="monitor-editor-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-			<div className="monitor-editor" role="dialog" aria-label={isNew ? '新建监控规则' : '编辑监控规则'}>
+			<div className="monitor-editor" role="dialog" aria-modal="true" aria-label={isNew ? '新建监控规则' : '编辑监控规则'}>
 				<header>
 					<strong>{isNew ? '新建监控规则' : '编辑监控规则'}</strong>
 					<div className="monitor-editor-head-tools">
@@ -2261,7 +2262,7 @@ function RuleEditor({ config, rule, onClose, onSaved }: {
 								</button>
 							))}
 						</div>
-						<small className="muted">提示：持仓批次的止盈止损规则在「持仓」页签录一笔自动生成；智能雷达里的发现也能一键转规则——大多数时候不需要从这里手动建。</small>
+						<small className="muted">提示：智能雷达里的发现也能一键转为监控规则，大多数场景无需从零手动配置。</small>
 					</div>
 				) : useAdvanced || template === 'custom' ? (
 					// 高级编辑：完整字段、算子、AND/OR 与过滤，行为与旧版编辑器一致。
@@ -2530,7 +2531,7 @@ function RuleEditor({ config, rule, onClose, onSaved }: {
 						</div>
 					</div>
 				)}
-				{template !== null && <label><span>群消息发送渠道</span><MonitorSelect ariaLabel="群消息发送渠道" value={draft.notify_channels?.length === 1 ? draft.notify_channels[0] : 'all'} onChange={(next) => patch({ notify_channels: next === 'all' ? [] : [next] })} options={[{ value: 'all', label: '所有已启用的机器人' }, { value: 'feishu', label: '仅飞书' }, { value: 'dingtalk', label: '仅钉钉' }]} /><small>需要先开启监控群通知；记录级别仅保存在本机。</small></label>}
+				{template !== null && <div className="monitor-editor-channel"><label><span>群消息发送渠道</span><MonitorSelect block ariaLabel="群消息发送渠道" value={draft.notify_channels?.length === 1 ? draft.notify_channels[0] : 'all'} onChange={(next) => patch({ notify_channels: next === 'all' ? [] : [next] })} options={[{ value: 'all', label: '所有已启用的机器人' }, { value: 'feishu', label: '仅飞书' }, { value: 'dingtalk', label: '仅钉钉' }]} /><small>需要先开启监控群通知；记录级别仅保存在本机。</small></label></div>}
 				<footer>
 					<span className="muted">{test.text || error}</span>
 					<div className="monitor-editor-actions">
@@ -2896,10 +2897,15 @@ function WatchTab({ config, refreshKey, reloadTick, onOpenRadar, onOpenRules }: 
 				<div className="trading-table-wrap monitor-watch-flow-wrap">
 					<table className="trading-table trading-table-fixed monitor-watch-table monitor-watch-flow-table">
 						<colgroup>
-							{Array.from({ length: 10 }, (_, index) => <col key={index} />)}
+							<col style={{ width: '16%' }} />
+							<col style={{ width: '7.5%' }} />
+							<col style={{ width: '8%' }} />
+							<col style={{ width: '8%' }} />
+							{fundColumns.map((column) => <col key={column.key} style={{ width: '8.75%' }} />)}
+							<col style={{ width: '68px' }} />
 						</colgroup>
 						<thead>
-							<tr><th>标的</th><th>价格</th><th>涨跌幅</th><th title="近5个交易日累计涨跌幅；日线不足时显示 --">5日涨跌</th>{fundColumns.map((column) => <th key={column.key}>{column.label}</th>)}</tr>
+							<tr><th>标的</th><th>价格</th><th>涨跌幅</th><th title="近5个交易日累计涨跌幅；日线不足时显示 --">5日涨跌</th>{fundColumns.map((column) => <th key={column.key}>{column.label}</th>)}<th>操作</th></tr>
 						</thead>
 						<tbody>
 							{items.map((item, index) => {
@@ -2930,8 +2936,14 @@ function WatchTab({ config, refreshKey, reloadTick, onOpenRadar, onOpenRules }: 
 											const amount = valid && !column.ratio ? value === 0 ? '0.00亿' : Math.abs(value) >= 1e8 ? `${(value / 1e8).toFixed(2)}亿` : Math.abs(value) >= 1e4 ? `${(value / 1e4).toFixed(1)}万` : value.toLocaleString('zh-CN') : '';
 											return <td key={column.key} data-flow-field={column.key} data-tt-value={valid ? value : ''} className={!valid ? 'muted' : value > 0 ? 'up' : value < 0 ? 'down' : ''}>{!valid ? '--' : column.ratio ? `${value > 0 ? '+' : ''}${value.toFixed(value !== 0 && Math.abs(value) < 0.01 ? 4 : 2)}%` : amount}</td>;
 										})}
+										<td onClick={(event) => event.stopPropagation()}>
+											<div className="trading-row-actions">
+												<button type="button" className="trading-row-action is-icon" title={item.note ? `编辑备注：${item.note}` : '添加备注'} aria-label={`编辑${item.name || item.symbol}备注`} disabled={busy} onClick={() => toggleNote(item)}><Pencil size={12} /></button>
+												<button type="button" className="trading-row-action is-icon is-danger" title="移出关注仓" aria-label={`移出${item.name || item.symbol}`} disabled={busy} onClick={() => void removeOne(item.symbol)}><Trash2 size={12} /></button>
+											</div>
+										</td>
 									</tr>
-									{editingRow && <tr className="monitor-watch-note-detail-row" data-tt-follow={item.symbol}><td colSpan={10}>
+									{editingRow && <tr className="monitor-watch-note-detail-row" data-tt-follow={item.symbol}><td colSpan={11}>
 										<div className="monitor-watch-note-editor" id={detailID}>
 											<div className="monitor-watch-note-heading"><strong>{item.name || item.symbol} · 自定义备注</strong><small>{item.created_at ? `加入于 ${new Date(item.created_at).toLocaleDateString('zh-CN')}` : '加入时间未提供'}</small></div>
 											<textarea className="monitor-watch-note-input" value={editNote} rows={3} autoFocus disabled={busy} onChange={(event) => setEditNote(event.target.value)} aria-label="编辑备注" placeholder="写下关注原因或观察计划，可换行，也可留空"

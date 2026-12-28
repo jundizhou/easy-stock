@@ -198,14 +198,14 @@ html:not(.desktop-titlebar-overlay) .workspace-frame:has(.market-overview-sector
 	.sector-flow-table-head,
 	.sector-flow-row { gap: 6px; padding: 8px 12px; }
 	.sector-flow-cell-name { grid-template-columns: 18px 10px minmax(0, 1fr); gap: 6px; }
-	.sector-flow-chart-panel > header small { display: none; }
 }
 
 /* 两级导航挤占宽度时上下排列，保留榜单和图表的阅读高度。 */
-@container sector-flow (max-width: 1000px) {
+@container sector-flow (max-width: 760px) {
 	.sector-flow-workspace { height: auto; }
 	.sector-flow-body { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: 440px 500px; }
 	.sector-flow-actions { margin-left: 0; }
+	.sector-flow-chart-panel > header small { display: none; }
 	.market-flow-summary.sector-flow-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

@@ -103,15 +103,18 @@
 	font-style: normal;
 }
 
-/* 主体：左侧保持固定宽度，右侧给产业链矩阵足够空间。 */
+/* 主体：左侧适度收窄，右侧给产业链矩阵足够空间。 */
 .theme-library-body {
 	display: grid;
-	grid-template-columns: 360px minmax(0, 1fr);
+	grid-template-columns: 300px minmax(0, 1fr);
 	align-items: stretch;
 	gap: 12px;
 	height: calc(100vh - 252px);
 	min-height: 540px;
 	min-width: 0;
+}
+@media (max-width: 1400px) {
+	.theme-library-body { grid-template-columns: 268px minmax(0, 1fr); }
 }
 
 .theme-library-list-panel {
@@ -333,12 +336,7 @@
 	min-width: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding-right: 2px;
-	scrollbar-width: none;
-}
-
-.theme-library-detail-panel::-webkit-scrollbar {
-	display: none;
+	padding-right: 4px;
 }
 
 .theme-library-detail-panel > * {
@@ -616,7 +614,7 @@
 
 .theme-library-group-row {
 	display: grid;
-	grid-template-columns: 154px minmax(0, 1fr);
+	grid-template-columns: 128px minmax(0, 1fr);
 	border-top: 1px solid var(--line-soft);
 }
 

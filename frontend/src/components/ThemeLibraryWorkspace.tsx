@@ -222,7 +222,7 @@ export function ThemeLibraryWorkspace({ config, refreshKey }: Props) {
 								<button type="button" className="theme-library-retry" onClick={() => void loadLibrary()}><RefreshCw size={14} aria-hidden="true" />重试</button>
 							</div>
 						) : null}
-						{state === 'ready' && !items.length ? (
+						{state === 'ready' && !items.length && library?.available !== false ? (
 							<div className="theme-library-state"><Search size={22} aria-hidden="true" /><strong>没有匹配的题材</strong><span>换个题材名、细分名或股票代码试试</span></div>
 						) : null}
 						{library && !library.available && state !== 'loading' ? (
@@ -231,7 +231,7 @@ export function ThemeLibraryWorkspace({ config, refreshKey }: Props) {
 					</div>
 				</aside>
 
-				<main className="theme-library-detail-panel" aria-label="题材详情">
+				<section className="theme-library-detail-panel" aria-label="题材详情">
 					{!selected ? (
 						<div className="theme-library-detail-empty market-margin-panel">
 							<BookMarked size={28} aria-hidden="true" />
@@ -325,7 +325,7 @@ export function ThemeLibraryWorkspace({ config, refreshKey }: Props) {
 													</div>
 													<div className="theme-library-group-stocks">
 														{stocks.map((stock, index) => (
-															<article className={`theme-library-stock-card ${stock.is_limit_up ? 'limit-up' : ''}`} key={`${stock.code}-${index}`} title={stockTitle(stock)}>
+															<article className={`theme-library-stock-card ${stock.is_limit_up ? 'limit-up' : ''}`} key={`${stock.code}-${index}`} title={stockTitle(stock)} data-stock-row="theme-library" data-symbol={formatThemeStockSymbol(stock.code)} data-name={stock.name}>
 																<strong>{stock.name}</strong>
 																<em className={toneClass(liveChange(stock))}>{formatPercent(liveChange(stock))}</em>
 																<small>{stock.code}</small>
@@ -343,10 +343,18 @@ export function ThemeLibraryWorkspace({ config, refreshKey }: Props) {
 							) : null}
 						</>
 					)}
-				</main>
+				</section>
 			</div>
 		</div>
 	);
+}
+
+function formatThemeStockSymbol(code: string) {
+	const clean = code.trim().toUpperCase();
+	if (clean.includes('.')) return clean;
+	if (/^(6|9)/.test(clean)) return `${clean}.SH`;
+	if (/^(4|8)/.test(clean)) return `${clean}.BJ`;
+	return `${clean}.SZ`;
 }
 
 function matchesStock(stock: ThemeLibraryStock, needle: string) {

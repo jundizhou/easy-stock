@@ -4,8 +4,8 @@ import { requestJSON, type BackendConfig, type NotificationSettings } from '../l
 import { fetchMonitorSettings, saveMonitorSettings, type MonitorPreferences } from '../lib/monitor';
 import { notificationSettingsChangedEvent } from '../lib/notifications';
 
-export function MonitorNotificationPanel({ config, refreshKey }: {
-	config: BackendConfig | null; refreshKey: number;
+export function MonitorNotificationPanel({ config, refreshKey, onOpenSettings }: {
+	config: BackendConfig | null; refreshKey: number; onOpenSettings?: () => void;
 }) {
 	const [preferences, setPreferences] = useState<MonitorPreferences | null>(null);
 	const [robots, setRobots] = useState<NotificationSettings | null>(null);
@@ -44,10 +44,13 @@ export function MonitorNotificationPanel({ config, refreshKey }: {
 	};
 	const title = error || (!config ? '连接后端后可设置通知' : !preferences ? '正在读取通知设置' : !ready ? '请在系统设置中配置并启用钉钉或飞书机器人' : '使用系统设置中已启用的机器人发送监控提醒');
 	return <div className="monitor-notification-control">
-		<button type="button" className="monitor-notification-toggle" role="switch" aria-label="钉钉/飞书机器人通知" aria-checked={Boolean(preferences?.notify_enabled)} title={title} disabled={!preferences || busy || (!preferences.notify_enabled && !ready)} onClick={() => void toggle()}>
-			<span>钉钉/飞书机器人通知</span>
-			<span className="monitor-notification-switch" aria-hidden="true"><span>{busy && <LoaderCircle size={12} className="spin" />}</span></span>
-		</button>
+		<div className="monitor-notification-row">
+			<button type="button" className="monitor-notification-toggle" role="switch" aria-label="钉钉/飞书机器人通知" aria-checked={Boolean(preferences?.notify_enabled)} title={title} disabled={!preferences || busy || (!preferences.notify_enabled && !ready)} onClick={() => void toggle()}>
+				<span>钉钉/飞书机器人通知</span>
+				<span className="monitor-notification-switch" aria-hidden="true"><span>{busy && <LoaderCircle size={12} className="spin" />}</span></span>
+			</button>
+			{preferences && !ready && onOpenSettings && <button type="button" className="monitor-link-button" onClick={onOpenSettings}>去配置</button>}
+		</div>
 		{error && <span role="alert">{error}</span>}
 	</div>;
 }

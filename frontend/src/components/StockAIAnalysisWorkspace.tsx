@@ -148,7 +148,12 @@ export function StockAIAnalysisWorkspace({ config, refreshKey, settingsVersion =
 	const [hotRanks, setHotRanks] = useState<HotStockRankData | null>(null);
 	const [hotRankState, setHotRankState] = useState<HotRankState>('idle');
 	const [hotRankError, setHotRankError] = useState('');
-	const [hotStockSidebarCollapsed, setHotStockSidebarCollapsed] = useState(() => readStoredValue(hotStockSidebarStorageKey) === '1');
+	const [hotStockSidebarCollapsed, setHotStockSidebarCollapsed] = useState(() => {
+		const stored = readStoredValue(hotStockSidebarStorageKey);
+		if (stored === '1') return true;
+		if (stored === '0') return false;
+		return typeof window !== 'undefined' && window.innerWidth < 1440;
+	});
 	const [llmProfiles, setLLMProfiles] = useState<LLMProfile[]>([]);
 	const [activeLLMProfileID, setActiveLLMProfileID] = useState('');
 	const [aiChoiceBusy, setAIChoiceBusy] = useState(false);
@@ -391,7 +396,7 @@ export function StockAIAnalysisWorkspace({ config, refreshKey, settingsVersion =
 					_document.documentElement.dataset.theme = 'light';
 					element.classList.add('is-exporting');
 					// html2canvas can paint descendants of native closed details.
-					element.querySelectorAll<HTMLDetailsElement>('.etf-analysis details:not([open])').forEach((details) => {
+					element.querySelectorAll<HTMLDetailsElement>('details:not([open])').forEach((details) => {
 						Array.from(details.children).filter((child) => child.tagName !== 'SUMMARY').forEach((child) => child.remove());
 					});
 				},
@@ -435,12 +440,12 @@ export function StockAIAnalysisWorkspace({ config, refreshKey, settingsVersion =
 					<ReasoningControl config={config} refreshKey={JSON.stringify([activeLLMProfileID, llmProfiles.find((profile) => profile.id === activeLLMProfileID), String(refreshKey), String(settingsVersion)])} disabled={aiChoiceBusy || state === 'loading' || state === 'refining'} label="完整分析思考等级" />
 				</div>
 			</div>
-			{levelDialogOpen && <StockResearchSetupDialog symbol={pendingAnalysisSymbol} isETF={isETFCandidate(pendingAnalysisSymbol)} initialOptions={{ purpose, horizon, cost, level: isETFCandidate(pendingAnalysisSymbol) ? 'standard' : 'deep' }} onCancel={() => setLevelDialogOpen(false)} onConfirm={confirmResearchLevel} />}
+			{levelDialogOpen && <StockResearchSetupDialog symbol={pendingAnalysisSymbol} isETF={isETFCandidate(pendingAnalysisSymbol)} initialOptions={{ purpose, horizon, cost, level: isETFCandidate(pendingAnalysisSymbol) ? 'standard' : researchLevel }} onCancel={() => setLevelDialogOpen(false)} onConfirm={confirmResearchLevel} />}
 			<div className={`stock-ai-shell ${hotStockSidebarCollapsed ? 'is-hot-collapsed' : ''}`.trim()}>
 					<HotStockSidebar data={hotRanks} state={hotRankState} error={hotRankError} activeSymbol={analysis?.symbol} collapsed={hotStockSidebarCollapsed} onToggle={toggleHotStockSidebar} onRefresh={() => void loadHotRanks(true)} onSelect={(symbol) => requestAnalysis(symbol)} />
 				<div className="stock-ai-main">
 					<StockResearchHistory items={research.history} activeID={research.selectedID} onOpen={(id) => { setAnalysis(null); setState('loading'); research.open(id); }} onRemove={(id) => { void research.remove(id).then((removed) => { if (removed && (analysis?.analysis_id === id || research.selectedID === id)) { setAnalysis(null); setState('idle'); setError(''); } }); }} />
-					<StockResearchProgress job={research.job} onCancel={() => void research.cancel()} onResume={() => void research.resume()} resuming={research.starting} />
+					{research.job && (research.job.status !== 'succeeded' || !analysis?.research_report) && <StockResearchProgress job={research.job} onCancel={() => void research.cancel()} onResume={() => void research.resume()} resuming={research.starting} />}
 					{research.error && <div className="stock-ai-error" role="alert"><CircleAlert size={18} /><span>{research.error}</span></div>}
 					{history.length > 0 && <AnalysisHistory items={history} activeSymbol={analysis?.symbol} onSelect={selectHistory} onRemove={removeHistory} />}
 
@@ -481,9 +486,9 @@ export function StockAIAnalysisWorkspace({ config, refreshKey, settingsVersion =
 								<AnalysisExportHeader analysis={analysis} mode={mode} />
 								{analysis.instrument_type === 'etf' ? <ETFAnalysisReport analysis={analysis} view={mode === 'analysis' ? 'research' : mode} copied={copied} exporting={exporting} onRefresh={() => requestAnalysis(analysis.symbol)} onExport={() => void exportLongImage()} onCopy={() => void copyPlan()} onAskAI={() => onAskAI(analysis)} verification={research.job?.id === analysis.analysis_id ? research.job?.verification : undefined} verifying={research.verifying} onVerify={research.job?.id === analysis.analysis_id ? () => void research.verify() : undefined} /> : <><AnalysisVerdict analysis={analysis} copied={copied} exporting={exporting} onRefresh={() => requestAnalysis(analysis.symbol)} onExport={() => void exportLongImage()} onCopy={() => void copyPlan()} onAskAI={() => onAskAI(analysis)} onOpenSettings={onOpenSettings} />
 									{analysis.research_report ? <>
-										{mode === 'analysis' && <details className="stock-research-quantitative" open><summary>量化基线与行情数据 · {analysis.scorecard.overall} 分</summary><FullAnalysisView analysis={analysis} /></details>}
-										{mode === 'analysis' && <StockResearchTradingLogic key={analysis.analysis_id || analysis.research_report.generated_at} report={analysis.research_report} />}
 										<StockResearchReportView analysis={analysis} view={mode === 'analysis' ? 'research' : mode} verification={research.job?.id === analysis.analysis_id ? research.job?.verification : undefined} verifying={research.verifying} onVerify={research.job?.id === analysis.analysis_id ? () => void research.verify() : undefined} deepening={research.starting} onDeepen={() => void research.start({ ...analysis.research_report!.request, symbol: analysis.symbol, analysis_level: 'deep' })} />
+										{mode === 'analysis' && <StockResearchTradingLogic key={analysis.analysis_id || analysis.research_report.generated_at} report={analysis.research_report} />}
+										{mode === 'analysis' && <details className="stock-research-quantitative"><summary>量化基线与行情数据 · {analysis.scorecard.overall} 分</summary><FullAnalysisView analysis={analysis} /></details>}
 										{mode === 'risk' && analysis.research_report.decision.price_plan && <PositionCalculator analysis={analysis} />}
 									</> : analysis.analysis_id ? <section className="stock-research-band"><h3>当前仅有量化快照</h3><p>{analysis.ai?.message || 'AI研究尚未完成'}</p><details className="stock-research-quantitative" open><summary>查看历史量价与资料</summary><FullAnalysisView analysis={analysis} /></details></section> : <>
 										{mode === 'analysis' && <FullAnalysisView analysis={analysis} />}
@@ -705,11 +710,13 @@ function AnalysisHistory({ items, activeSymbol, onSelect, onRemove }: {
 			<header><History size={15} /><strong>最近分析</strong><span>本机保存，可直接恢复结果</span></header>
 			<div>
 				{items.map((item) => (
-					<button type="button" className={item.symbol === activeSymbol ? 'active' : ''} onClick={() => onSelect(item)} key={item.symbol}>
-						<span><strong>{item.name}</strong><small>{item.symbol} · {item.profile}</small></span>
-						<em>{item.overall}<small>{item.direction}</small></em>
-						<i role="button" tabIndex={0} aria-label={`删除${item.name}历史`} onClick={(event) => { event.stopPropagation(); onRemove(item.symbol); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); onRemove(item.symbol); } }}><Trash2 size={12} /></i>
-					</button>
+					<div className={`stock-ai-history-item${item.symbol === activeSymbol ? ' active' : ''}`} key={item.symbol}>
+						<button type="button" className="stock-ai-history-select" aria-current={item.symbol === activeSymbol ? 'true' : undefined} onClick={() => onSelect(item)}>
+							<span><strong>{item.name}</strong><small>{item.symbol} · {item.profile}</small></span>
+							<em>{item.overall}<small>{item.direction}</small></em>
+						</button>
+						<button type="button" className="stock-ai-history-delete" aria-label={`删除${item.name}历史`} title={`删除${item.name}历史`} onClick={() => onRemove(item.symbol)}><Trash2 size={12} /></button>
+					</div>
 				))}
 			</div>
 		</section>
@@ -1387,12 +1394,12 @@ function TrendChart({ points, newListing = false }: { points: StockAITrendPoint[
 	return (
 		<div className="stock-ai-chart-wrap">
 			<svg viewBox="0 0 760 260" role="img" aria-label={newListing ? '个股上市期价格图' : '个股近120日趋势图'}>
-				{[0, 1, 2, 3].map((row) => <line x1="42" x2="744" y1={30 + row * 58} y2={30 + row * 58} key={row} />)}
+				{[0, 1, 2, 3].map((row) => <line x1="60" x2="744" y1={30 + row * 58} y2={30 + row * 58} key={row} />)}
 				{!newListing && <><polyline className="ma120" points={geometry.ma120} /><polyline className="ma60" points={geometry.ma60} /><polyline className="ma20" points={geometry.ma20} /></>}
 				<polyline className="close" points={geometry.close} />
 				{points.length === 1 && <circle className="close-point" cx={geometry.lastX} cy={geometry.lastY} r="4" />}
-				<text x="5" y="34">{geometry.max.toFixed(2)}</text>
-				<text x="5" y="208">{geometry.min.toFixed(2)}</text>
+				<text x="54" y="34" textAnchor="end">{geometry.max.toFixed(2)}</text>
+				<text x="54" y="208" textAnchor="end">{geometry.min.toFixed(2)}</text>
 			</svg>
 			<div className="stock-ai-chart-legend"><span className="close">收盘</span>{!newListing && <><span className="ma20">MA20</span><span className="ma60">MA60</span><span className="ma120">MA120</span></>}<em>{points[0]?.date} — {points.at(-1)?.date}</em></div>
 		</div>
@@ -1406,7 +1413,7 @@ function buildChartGeometry(points: StockAITrendPoint[]) {
 	const min = Math.min(...values);
 	const max = Math.max(...values);
 	const range = Math.max(max - min, max * 0.03, 1);
-	const x = (index: number) => 42 + (index / Math.max(points.length - 1, 1)) * 702;
+	const x = (index: number) => 60 + (index / Math.max(points.length - 1, 1)) * 684;
 	const y = (value: number) => 208 - ((value - min) / range) * 178;
 	const line = (getter: (point: StockAITrendPoint) => number | undefined) => points.map((point, index) => {
 		const value = getter(point);

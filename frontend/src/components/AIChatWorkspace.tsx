@@ -127,6 +127,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 	const abortRef = useRef<AbortController | null>(null);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const messageStageRef = useRef<HTMLDivElement | null>(null);
+	const followEndRef = useRef(true);
 	const modelMessageTimerRef = useRef<number | null>(null);
 
 	const activeConversation = useMemo(
@@ -157,10 +158,25 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		}
 	}, [conversations]);
 
+	const lastMessage = activeConversation?.messages[activeConversation.messages.length - 1];
+
 	useEffect(() => {
+		followEndRef.current = true;
 		const stage = messageStageRef.current;
-		stage?.scrollTo?.({ top: stage.scrollHeight, behavior: 'smooth' });
-	}, [activeConversation?.messages.length, sending]);
+		stage?.scrollTo?.({ top: stage.scrollHeight, behavior: 'auto' });
+	}, [activeID]);
+
+	useEffect(() => {
+		if (!followEndRef.current) return;
+		const stage = messageStageRef.current;
+		stage?.scrollTo?.({ top: stage.scrollHeight, behavior: 'auto' });
+	}, [activeConversation?.messages.length, lastMessage?.content, lastMessage?.reasoning, activityStatus]);
+
+	const handleStageScroll = () => {
+		const stage = messageStageRef.current;
+		if (!stage) return;
+		followEndRef.current = stage.scrollHeight - stage.scrollTop - stage.clientHeight <= 80;
+	};
 
 	useEffect(() => {
 		if (!sending || sendingStartedAt === null) {
@@ -191,7 +207,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		const textarea = textareaRef.current;
 		if (!textarea) return;
 		textarea.style.height = 'auto';
-		textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`;
+		textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
 	}, [draft]);
 
 	const loadModel = useCallback(async () => {
@@ -346,6 +362,11 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 	};
 
 	const newConversation = () => {
+		if (activeConversation && activeConversation.messages.length === 0 && !sending) {
+			setDraft('');
+			window.setTimeout(() => textareaRef.current?.focus(), 0);
+			return;
+		}
 		abortRef.current?.abort();
 		setSending(false);
 		setPendingMessageID('');
@@ -399,6 +420,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		};
 		upsertConversation(pendingConversation);
 		setActiveID(pendingConversation.id);
+		followEndRef.current = true;
 		setDraft('');
 		setSending(true);
 		setSendingStartedAt(Date.now());
@@ -584,11 +606,15 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 					</header>
 					<div className="ai-thread-list" role="region" aria-label="对话列表" tabIndex={0}>
 						{conversations.map((conversation) => (
-							<button type="button" className={conversation.id === activeID ? 'active' : ''} onClick={() => setActiveID(conversation.id)} key={conversation.id}>
-								<PanelLeft size={14} />
-								<span><strong>{conversation.title}</strong><small>{conversation.messages.length ? `${conversation.messages.length} 条消息` : '空白对话'} · {formatRelativeTime(conversation.updated_at)}</small></span>
-								<i role="button" tabIndex={0} aria-label="删除对话" onClick={(event) => { event.stopPropagation(); deleteConversation(conversation.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); deleteConversation(conversation.id); } }}><Trash2 size={13} /></i>
-							</button>
+							<div className={`ai-thread-row${conversation.id === activeID ? ' active' : ''}`} key={conversation.id}>
+								<button type="button" className="ai-thread-select" aria-current={conversation.id === activeID ? 'true' : undefined} onClick={() => setActiveID(conversation.id)}>
+									<PanelLeft size={14} />
+									<span><strong>{conversation.title}</strong><small>{conversation.messages.length ? `${conversation.messages.length} 条消息` : '空白对话'} · {formatRelativeTime(conversation.updated_at)}</small></span>
+								</button>
+								<button type="button" className="ai-thread-delete" aria-label="删除对话" title="删除对话" onClick={() => deleteConversation(conversation.id)}>
+									<Trash2 size={13} />
+								</button>
+							</div>
 						))}
 						{!conversations.length && <div className="ai-thread-empty"><Bot size={22} /><span>新对话会保存在本机</span></div>}
 					</div>
@@ -614,7 +640,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 					</div>
 				</header>
 
-				<div ref={messageStageRef} className={`ai-message-stage ${activeConversation?.messages.length ? 'has-messages' : ''}`} role="region" aria-label="对话内容" tabIndex={0}>
+				<div ref={messageStageRef} onScroll={handleStageScroll} className={`ai-message-stage ${activeConversation?.messages.length ? 'has-messages' : ''}`} role="region" aria-label="对话内容" tabIndex={0}>
 					{!activeConversation?.messages.length ? (
 						<div className="ai-welcome">
 							<div className="ai-welcome-mark"><Bot size={28} /></div>

@@ -301,35 +301,49 @@ function EmotionHistoryPanel({ data, state, error, intraday, intradayState, intr
 	data: MarketEmotionHistory | null; state: LoadState; error?: string;
 	intraday?: MarketEmotionIntraday; intradayState: LoadState; intradayError?: string; stale?: boolean; onRefresh: () => void;
 }) {
+	const [expanded, setExpanded] = useState(false);
 	const points = data?.points.slice(-30) || [];
 	const latest = data?.latest || points[points.length - 1];
 	return (
-		<section className="limit-panel emotion-history-panel">
+		<section className={`limit-panel emotion-history-panel${expanded ? ' is-expanded' : ' is-compact'}`}>
 			<div className="emotion-history-heading">
 				<div>
 					<span><LineChart size={15} />市场级日快照</span>
 					<h3>每日情绪时间轴</h3>
-					<p>历史时间轴先展示已有日快照，最新情绪随行情独立更新。</p>
 				</div>
-				<div className="emotion-cache-status">
-					<Database size={15} /><span>已缓存<strong>{data?.cache.cached_days ?? '—'}日</strong></span>
-					<small>历史同步 {formatTradeDate(data?.cache.last_external_sync || '')}{state === 'loading' ? ' · 更新中' : ''}</small>
+				<div className="emotion-compact-strip">
+					{intraday && <span className={`emotion-strip-pill risk-${intradayRiskTone(intraday.status)}`}><strong>{intraday.status}</strong> · 风险 {intraday.risk_score.toFixed(0)} · {intraday.breadth}</span>}
+					{latest && <span className="emotion-strip-metric">收盘情绪 <b>{latest.emotion_score.toFixed(0)}</b> · {latest.phase}</span>}
+					{latest && <span className="emotion-strip-metric">昨日涨停 <b>{formatSignedPercent(latest.raw.previous_limit_up_return)}</b></span>}
+					{latest && <span className="emotion-strip-metric">晋级率 <b>{formatRatio(latest.raw.advance_rate)}</b></span>}
+				</div>
+				<div className="emotion-history-controls">
+					<div className="emotion-cache-status">
+						<Database size={14} /><span><strong>{data?.cache.cached_days ?? '—'}日</strong></span>
+						<small>{formatTradeDate(data?.cache.last_external_sync || '')}{state === 'loading' ? ' · 更新中' : ''}</small>
+					</div>
+					<button type="button" className="emotion-expand-toggle" aria-expanded={expanded} onClick={() => setExpanded((current) => !current)}>
+						<span>{expanded ? '收起曲线' : '展开 30 日曲线'}</span>
+						<ChevronDown className={expanded ? 'expanded' : ''} size={15} aria-hidden="true" />
+					</button>
 				</div>
 			</div>
 			{error && <p className="short-term-status error" role="status">历史更新失败：{error}<button type="button" onClick={onRefresh}>重试</button></p>}
-			<div className="emotion-history-body">
-				<LatestEmotionCard data={intraday} error={intradayError} loading={intradayState === 'loading'} stale={stale} />
-				{points.length ? <EmotionLineChart points={points} /> : <div className="emotion-loading" role="status"><div><strong>{state === 'loading' || state === 'idle' ? '初始化市场情绪历史' : '情绪时间轴暂不可用'}</strong><span>{state === 'loading' || state === 'idle' ? '正在补充历史日快照，梯队和最新情绪可先查看。' : '等待首个日快照，可重试更新。'}</span></div></div>}
-				{latest && <div className="emotion-raw-grid">
-					<EmotionRawMetric label="最终炸板率" value={formatRatio(latest.raw.final_break_rate)} />
-					<EmotionRawMetric label="昨日涨停反馈" value={formatSignedPercent(latest.raw.previous_limit_up_return)} />
-					<EmotionRawMetric label="昨日连板反馈" value={formatSignedPercent(latest.raw.previous_board_return)} />
-					<EmotionRawMetric label="连板晋级率" value={formatRatio(latest.raw.advance_rate)} />
-					<EmotionRawMetric label="主线集中度" value={formatRatio(latest.raw.theme_focus)} />
-					<EmotionRawMetric label="收盘高位风险" value={`${latest.raw.high_risk_score.toFixed(0)} / 100`} />
-				</div>}
-			</div>
-			<p className="metric-disclaimer emotion-disclaimer">盘中结论重点观察昨日最高三个实际梯队的平均收益、下跌覆盖、重伤率、晋级失败和高度坍缩；严重负反馈会否决“高潮”。</p>
+			{expanded && <>
+				<div className="emotion-history-body">
+					<LatestEmotionCard data={intraday} error={intradayError} loading={intradayState === 'loading'} stale={stale} />
+					{points.length ? <EmotionLineChart points={points} /> : <div className="emotion-loading" role="status"><div><strong>{state === 'loading' || state === 'idle' ? '初始化市场情绪历史' : '情绪时间轴暂不可用'}</strong><span>{state === 'loading' || state === 'idle' ? '正在补充历史日快照，梯队和最新情绪可先查看。' : '等待首个日快照，可重试更新。'}</span></div></div>}
+					{latest && <div className="emotion-raw-grid">
+						<EmotionRawMetric label="最终炸板率" value={formatRatio(latest.raw.final_break_rate)} />
+						<EmotionRawMetric label="昨日涨停反馈" value={formatSignedPercent(latest.raw.previous_limit_up_return)} />
+						<EmotionRawMetric label="昨日连板反馈" value={formatSignedPercent(latest.raw.previous_board_return)} />
+						<EmotionRawMetric label="连板晋级率" value={formatRatio(latest.raw.advance_rate)} />
+						<EmotionRawMetric label="主线集中度" value={formatRatio(latest.raw.theme_focus)} />
+						<EmotionRawMetric label="收盘高位风险" value={`${latest.raw.high_risk_score.toFixed(0)} / 100`} />
+					</div>}
+				</div>
+				<p className="metric-disclaimer emotion-disclaimer">盘中结论重点观察昨日最高三个实际梯队的平均收益、下跌覆盖、重伤率、晋级失败和高度坍缩；严重负反馈会否决“高潮”。</p>
+			</>}
 		</section>
 	);
 }
@@ -407,6 +421,12 @@ function EmotionLineChart({ points }: { points: MarketEmotionPoint[] }) {
 				))}
 				{labels.map((index) => <text className="emotion-date-label" x={x(index)} y={height - 8} textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'} key={points[index].trade_date}>{shortTradeDate(points[index].trade_date)}</text>)}
 			</svg>
+			<div className="emotion-phase-legend" aria-label="情绪阶段图例">
+				<span className="phase-surge"><i></i>高潮 / 主升</span>
+				<span className="phase-repair"><i></i>启动 / 修复</span>
+				<span className="phase-diverge"><i></i>强分歧</span>
+				<span className="phase-weak"><i></i>退潮 / 冰点</span>
+			</div>
 		</div>
 	);
 }
@@ -520,8 +540,14 @@ function LadderStockChip({ tradeDate, ai, stock, compact, showCurrentChange, onS
 				)}
 				<span>{stock.limit_regime}</span>
 			</div>
+			{stock.primary_theme && (
+				<div className="limit-stock-theme">
+					<span>主炒</span>
+					<strong title={stock.primary_theme}>{stock.primary_theme}</strong>
+				</div>
+			)}
 			<div className="limit-stock-concepts">
-				<div className="limit-stock-concepts-heading">概念板块<small>（开启AI分析更准确）</small></div>
+				<div className="limit-stock-concepts-heading">概念板块</div>
 				<div className="limit-stock-concept-tags">
 					{visibleConcepts.length ? visibleConcepts.map(concept => <span key={concept}>{concept}</span>) : <small>暂无概念数据</small>}
 					{hiddenConceptCount > 0 && <button

@@ -194,7 +194,7 @@ export function KLineChart({ lines, symbol, state = 'ready', mode = 'daily', per
 				</>}
 				<rect className="kline-hover-layer" x={left} y={chartTop} width={plotWidth} height={volumeBottom - chartTop} onMouseMove={handleChartMove} onMouseLeave={() => setHoveredIndex(null)} aria-label="悬浮查看行情明细" />
 			</svg>
-			{hoveredLine && <div className={`kline-hover-card ${mode === 'intraday' ? 'right' : 'left'}`}>
+			{hoveredLine && <div className={`kline-hover-card ${hoveredIndex != null && hoveredIndex < sorted.length / 2 ? 'right' : 'left'}`}>
 				<strong>{mode === 'intraday' ? formatLongDate(hoveredLine.time, timeZone) : formatTime(hoveredLine.time, mode, periodLabel, timeZone)}</strong>
 				<div><span>开盘</span><b>{hoveredLine.open.toFixed(pricePrecision)}</b></div>
 				<div><span>收盘</span><b className={hoveredLine.close >= hoveredLine.open ? 'up' : 'down'}>{hoveredLine.close.toFixed(pricePrecision)}</b></div>
