@@ -125,6 +125,55 @@ describe('MessageContent research-viz integration', () => {
 		expect(screen.getByText(/扣非净利 \+2\.4 亿元/)).toBeTruthy();
 	});
 
+	it('keeps bar and line value labels vertically separated without overlap across dual-axis points', () => {
+		const md = [
+			'```research-viz',
+			JSON.stringify({
+				chart: {
+					title: '营收增长 vs 利润拐点（亿元）',
+					unit: '亿元',
+					barName: '营业收入',
+					lineName: '归母净利润',
+					points: [
+						{ label: '2024A', bar: 33.9, line: -6.9 },
+						{ label: '2025A', bar: 38.2, line: -3.9 },
+						{ label: '2026E', bar: 49.5, line: 4.6 },
+						{ label: '2027E', bar: 60.9, line: 8.0, highlight: true },
+					],
+				},
+			}),
+			'```',
+		].join('\n');
+		const { container } = render(<MessageContent content={md} markdown />);
+		const barTexts = Array.from(container.querySelectorAll('svg text.rviz-bar-val'));
+		const lineTexts = Array.from(container.querySelectorAll('svg text.rviz-line-val'));
+		expect(barTexts).toHaveLength(4);
+		expect(lineTexts).toHaveLength(4);
+		for (let i = 0; i < 4; i += 1) {
+			const by = Number(barTexts[i].getAttribute('y'));
+			const ly = Number(lineTexts[i].getAttribute('y'));
+			expect(Math.abs(by - ly)).toBeGreaterThanOrEqual(14);
+		}
+
+		// When a line dot lands directly on top of a tall bar, bar label moves inside the bar.
+		const tightMd = [
+			'```research-viz',
+			JSON.stringify({
+				chart: {
+					title: '同高重合测试',
+					unit: '亿元',
+					points: [
+						{ label: '2025A', bar: 30, line: 3 },
+						{ label: '2026E', bar: 78, line: 7.8, highlight: true },
+					],
+				},
+			}),
+			'```',
+		].join('\n');
+		const tight = render(<MessageContent content={tightMd} markdown />);
+		expect(tight.container.querySelectorAll('svg text.rviz-bar-val.inside').length).toBeGreaterThan(0);
+	});
+
 	it('renders streaming skeleton while research-viz block is incomplete and falls back cleanly after completion', () => {
 		const partial = '```research-viz\n{"title":"正在生成","kpis":[{"label":"市值"';
 		const { rerender } = render(<MessageContent content={partial} markdown pending />);

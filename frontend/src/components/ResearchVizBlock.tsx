@@ -32,8 +32,8 @@ function niceAxisBounds(values: number[]): { min: number; max: number; ticks: nu
 	if (Math.abs(maxVal - minVal) < 1e-6) {
 		maxVal = minVal + 10;
 	}
-	const padTop = (maxVal - minVal) * 0.14;
-	const padBottom = minVal < 0 ? (maxVal - minVal) * 0.14 : 0;
+	const padTop = (maxVal - minVal) * 0.22;
+	const padBottom = minVal < 0 ? (maxVal - minVal) * 0.18 : 0;
 	const rawMax = maxVal + padTop;
 	const rawMin = minVal < 0 ? minVal - padBottom : 0;
 	const rawRange = rawMax - rawMin;
@@ -125,8 +125,8 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 	const rightBounds = useSecondaryAxis ? niceAxisBounds(lineValues) : leftBounds;
 
 	const width = 440;
-	const height = 236;
-	const padTop = 26;
+	const height = 248;
+	const padTop = 34;
 	const padBottom = 34;
 	const padLeft = 42;
 	const padRight = useSecondaryAxis ? 46 : 18;
@@ -137,7 +137,7 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 	const rightY = (v: number) => padTop + ((rightBounds.max - v) / (rightBounds.max - rightBounds.min)) * plotHeight;
 	const zeroY = leftY(0);
 	const slotWidth = plotWidth / points.length;
-	const barWidth = Math.max(18, Math.min(44, slotWidth * 0.52));
+	const barWidth = Math.max(20, Math.min(46, slotWidth * 0.52));
 
 	const lineCoords = points
 		.map((p, idx) => {
@@ -151,6 +151,7 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 			};
 		})
 		.filter((item): item is NonNullable<typeof item> => item !== null);
+	const lineByIdx = new Map(lineCoords.map((pt) => [pt.idx, pt]));
 
 	const linePath = lineCoords.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
 	const activePoint = hoveredIdx !== null ? points[hoveredIdx] : null;
@@ -228,6 +229,20 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 						const isForecast = point.highlight || /E$/i.test(point.label);
 						const barFill = isForecast ? '#0d9488' : '#2563eb';
 						const barText = point.barLabel || (barVal !== undefined ? formatCompactNumber(barVal) : '');
+						const linePt = lineByIdx.get(idx);
+						const defaultBarLabelY = barVal !== undefined && barVal >= 0
+							? Math.max(14, rectY - 7)
+							: Math.min(height - padBottom - 4, rectY + rectH + 12);
+						// If the line point sits close to the bar top label and the bar is tall enough,
+						// place the bar value neatly inside the bar top in white to eliminate any overlap.
+						const barLabelInside = Boolean(
+							barVal !== undefined &&
+							barVal >= 0 &&
+							rectH >= 28 &&
+							linePt &&
+							Math.abs(linePt.y - defaultBarLabelY) < 22,
+						);
+						const barLabelY = barLabelInside ? rectY + 15 : defaultBarLabelY;
 
 						return (
 							<g key={`${point.label}-${idx}`} onMouseEnter={() => setHoveredIdx(idx)} className="rviz-chart-col">
@@ -252,9 +267,9 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 										/>
 										<text
 											x={cx}
-											y={barVal >= 0 ? Math.max(13, rectY - 6) : Math.min(height - padBottom - 4, rectY + rectH + 12)}
+											y={barLabelY}
 											textAnchor="middle"
-											className="rviz-bar-val"
+											className={barLabelInside ? 'rviz-bar-val inside' : 'rviz-bar-val'}
 										>
 											{barText}
 										</text>
@@ -275,10 +290,16 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 						const dotColor = positive ? '#0d9488' : '#e11d48';
 						const isLastOrHovered = hoveredIdx === pt.idx || pt.idx === lineCoords[lineCoords.length - 1].idx;
 						const barVal = points[pt.idx]?.bar;
-						let labelY = Math.max(14, pt.y - 9);
-						if (barVal !== undefined) {
-							const barTopY = barVal >= 0 ? Math.max(13, Math.min(zeroY, leftY(barVal)) - 6) : Math.min(height - padBottom - 4, Math.max(zeroY, leftY(barVal)) + 12);
-							if (Math.abs(labelY - barTopY) < 14) {
+						let labelY = Math.max(14, pt.y - 10);
+						if (barVal !== undefined && barVal >= 0) {
+							const rectY = Math.min(zeroY, leftY(barVal));
+							const rectH = Math.max(2, Math.abs(leftY(barVal) - zeroY));
+							const barTopLabelY = Math.max(14, rectY - 7);
+							const barLabelInside = rectH >= 28 && Math.abs(pt.y - barTopLabelY) < 22;
+							if (barLabelInside) {
+								// Bar label is safely inside the bar; keep line label cleanly above both dot and bar top.
+								labelY = Math.max(12, Math.min(pt.y - 9, rectY - 8));
+							} else if (Math.abs(labelY - barTopLabelY) < 15) {
 								labelY = Math.min(height - padBottom - 4, pt.y + 15);
 							}
 						}
@@ -351,11 +372,18 @@ export function ResearchVizDashboard({ spec }: { spec: ResearchVizSpec }) {
 		setExporting(true);
 		try {
 			const { default: html2canvas } = await import('html2canvas');
-			const surfaceBg = window.getComputedStyle(document.documentElement).getPropertyValue('--theme-surface-soft').trim() || '#f8fafc';
+			const surfaceBg = window.getComputedStyle(document.documentElement).getPropertyValue('--theme-surface').trim() || '#ffffff';
 			const canvas = await html2canvas(containerRef.current, {
 				scale: 2,
 				backgroundColor: surfaceBg,
 				useCORS: true,
+				onclone: (doc) => {
+					const cloned = doc.querySelector('[data-testid="research-viz-dashboard"]') as HTMLElement | null;
+					if (cloned) {
+						cloned.style.padding = '16px';
+						cloned.style.background = surfaceBg;
+					}
+				},
 			});
 			const link = document.createElement('a');
 			const baseName = (spec.title || 'easy-stock-research-dashboard').replace(/[\\/:*?"<>|\s]+/g, '-');
