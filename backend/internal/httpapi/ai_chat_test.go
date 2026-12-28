@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"easy-stock/backend/internal/agent"
+	"easy-stock/backend/internal/foundation"
 	"easy-stock/backend/internal/methodology"
 	"github.com/gorilla/websocket"
 )
@@ -155,5 +156,86 @@ func TestAIChatRejectsInvalidPermissionMode(t *testing.T) {
 	okResp := readFrame()
 	if okResp["id"] != "ok-perm" || okResp["error"] != nil {
 		t.Fatalf("expected valid session.create after rejected frame, got %+v", okResp)
+	}
+}
+
+type fakeChatStockDirectory struct {
+	entries []foundation.StockCatalogEntry
+}
+
+func (f fakeChatStockDirectory) StockCatalog(context.Context) ([]foundation.StockCatalogEntry, error) {
+	return f.entries, nil
+}
+
+type fakeChatRealtimeProvider struct {
+	quotes map[string]foundation.Quote
+}
+
+func (f fakeChatRealtimeProvider) Realtime(_ context.Context, symbols []string) ([]foundation.Quote, error) {
+	out := make([]foundation.Quote, 0, len(symbols))
+	for _, s := range symbols {
+		if q, ok := f.quotes[s]; ok {
+			out = append(out, q)
+		}
+	}
+	return out, nil
+}
+
+type fakeChatKLineProvider struct {
+	lines map[string][]foundation.KLine
+}
+
+func (f fakeChatKLineProvider) KLine(_ context.Context, symbol, _ string, _ int) ([]foundation.KLine, error) {
+	return f.lines[symbol], nil
+}
+
+func TestEnrichHermesPromptInjectsLocalStockSnapshotWithoutFalsePositives(t *testing.T) {
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, foundation.AStockLocation)
+	bars := make([]foundation.KLine, 25)
+	for i := range bars {
+		closePrice := 80.0 + float64(i)*0.5
+		bars[i] = foundation.KLine{
+			Symbol: "688220.SH",
+			Time:   now.AddDate(0, 0, -(len(bars) - 1 - i)),
+			Open:   closePrice - 0.5,
+			High:   closePrice + 1.0,
+			Low:    closePrice - 1.0,
+			Close:  closePrice,
+			Amount: 6e8,
+		}
+	}
+	server := &Server{
+		stockDirectory: fakeChatStockDirectory{entries: []foundation.StockCatalogEntry{
+			{BoardStock: foundation.BoardStock{Symbol: "688220.SH", Name: "翱捷科技"}},
+			{BoardStock: foundation.BoardStock{Symbol: "000001.SZ", Name: "平安银行"}},
+			{BoardStock: foundation.BoardStock{Symbol: "600000.SH", Name: "平安"}},
+		}},
+		stockDirectories: newStockDirectoryCache(time.Hour),
+		realtimeProvider: fakeChatRealtimeProvider{quotes: map[string]foundation.Quote{
+			"688220.SH": {Symbol: "688220.SH", Name: "翱捷科技", Price: 92.0, ChangePercent: 3.15, Amount: 8.5e8, TradeTime: now},
+		}},
+		kLinePrimary: fakeChatKLineProvider{lines: map[string][]foundation.KLine{
+			"688220.SH": bars,
+		}},
+	}
+
+	var statusMessages []string
+	payload := []byte(`{"jsonrpc":"2.0","id":"2","method":"prompt.submit","params":{"session_id":"s1","text":"帮我分析一下翱捷科技这只股票"}}`)
+	enriched := server.enrichHermesPromptWithStatus(context.Background(), payload, func(text string) {
+		statusMessages = append(statusMessages, text)
+	})
+	text := string(enriched)
+	if !strings.Contains(text, "本机实时个股事实快照") || !strings.Contains(text, "688220.SH") || !strings.Contains(text, "92") {
+		t.Fatalf("expected stock snapshot injected, got: %s", text)
+	}
+	if len(statusMessages) != 1 || !strings.Contains(statusMessages[0], "翱捷科技") {
+		t.Fatalf("expected status update for stock lookup, got: %+v", statusMessages)
+	}
+
+	// Casual sentence mentioning a 2-char name without stock intent must not trigger lookup.
+	casual := []byte(`{"jsonrpc":"2.0","id":"3","method":"prompt.submit","params":{"session_id":"s1","text":"祝你一路平安顺利"}}`)
+	casualOut := string(server.enrichHermesPromptWithStatus(context.Background(), casual, nil))
+	if strings.Contains(casualOut, "本机实时个股事实快照") {
+		t.Fatalf("unexpected false-positive stock snapshot on casual prompt: %s", casualOut)
 	}
 }

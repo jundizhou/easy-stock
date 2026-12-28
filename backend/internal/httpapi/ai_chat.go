@@ -17,7 +17,10 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const maxAgentGatewayFrameBytes = 4 << 20
+const (
+	maxAgentGatewayFrameBytes = 4 << 20
+	aiChatPingInterval        = 25 * time.Second
+)
 
 func (s *Server) newHermesWebSocketUpgrader() websocket.Upgrader {
 	return websocket.Upgrader{
@@ -74,6 +77,44 @@ func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer wsWriteMu.Unlock()
 		return connection.WriteMessage(websocket.TextMessage, data)
 	}
+	emitStatus := func(text string) {
+		if strings.TrimSpace(text) == "" {
+			return
+		}
+		frame, marshalErr := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "event",
+			"params": map[string]any{
+				"type":    "status.update",
+				"payload": map[string]string{"kind": "process", "text": strings.TrimSpace(text)},
+			},
+		})
+		if marshalErr == nil {
+			_ = writeText(frame)
+		}
+	}
+
+	pingStop := make(chan struct{})
+	defer close(pingStop)
+	go func() {
+		ticker := time.NewTicker(aiChatPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingStop:
+				return
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				wsWriteMu.Lock()
+				err := connection.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+				wsWriteMu.Unlock()
+				if err != nil {
+					return
+				}
+			}
+		}
+	}()
 
 	var stderrMu sync.Mutex
 	stderrTail := ""
@@ -116,7 +157,7 @@ func (s *Server) aiChatWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			payload = s.enrichHermesPrompt(r.Context(), payload)
+			payload = s.enrichHermesPromptWithStatus(r.Context(), payload, emitStatus)
 			payload = append(payload, '\n')
 			if _, writeErr := process.Input().Write(payload); writeErr != nil {
 				clientDone <- writeErr
@@ -206,6 +247,10 @@ func validateChatSessionPermissionFrame(payload []byte) []byte {
 }
 
 func (s *Server) enrichHermesPrompt(parent context.Context, payload []byte) []byte {
+	return s.enrichHermesPromptWithStatus(parent, payload, nil)
+}
+
+func (s *Server) enrichHermesPromptWithStatus(parent context.Context, payload []byte, emitStatus func(string)) []byte {
 	var frame map[string]any
 	if err := json.Unmarshal(payload, &frame); err != nil || rpcString(frame["method"]) != "prompt.submit" {
 		return payload
@@ -246,9 +291,39 @@ func (s *Server) enrichHermesPrompt(parent context.Context, payload []byte) []by
 			contexts = append(contexts, "[研究报告服务不可用，尚未读取绑定报告。不得凭记忆补齐。]")
 		}
 	}
-	if s.masteryLibrary != nil && !bound {
-		if knowledge, err := s.masteryLibrary.ContextForPrompt(ctx, prompt, 12_000); err == nil && strings.TrimSpace(knowledge) != "" {
-			contexts = append(contexts, "[本地游资心法知识库]\n"+knowledge)
+	if !bound {
+		var (
+			stockContext   string
+			masteryContext string
+			wg             sync.WaitGroup
+		)
+		if targets := s.extractChatStockTargets(ctx, prompt); len(targets) > 0 {
+			if emitStatus != nil {
+				emitStatus("正在读取本机行情与财务快照：" + fmtStockTargetNames(targets) + "…")
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				stockContext = s.chatStockFactsContext(ctx, targets)
+			}()
+		}
+		if s.masteryLibrary != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				masteryCtx, stopMastery := context.WithTimeout(ctx, 3*time.Second)
+				defer stopMastery()
+				if knowledge, err := s.masteryLibrary.ContextForPrompt(masteryCtx, prompt, 12_000); err == nil && strings.TrimSpace(knowledge) != "" {
+					masteryContext = "[本地游资心法知识库]\n" + knowledge
+				}
+			}()
+		}
+		wg.Wait()
+		if stockContext != "" {
+			contexts = append(contexts, stockContext)
+		}
+		if masteryContext != "" {
+			contexts = append(contexts, masteryContext)
 		}
 	}
 	if len(contexts) > 0 {
