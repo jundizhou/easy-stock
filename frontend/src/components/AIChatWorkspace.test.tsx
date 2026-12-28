@@ -177,4 +177,23 @@ describe('AIChatWorkspace tab persistence', () => {
 		resolveTurn({ content: '已完成分析', agentSessionID: 'codex:1' });
 		expect(await screen.findByText('已完成分析')).toBeTruthy();
 	});
+
+	it('toggles the conversation history rail to maximize reading focus and persists preference', () => {
+		const { container } = render(
+			<AIChatWorkspace config={null} refreshKey={0} onOpenSettings={() => {}} />,
+		);
+		const workspace = container.querySelector('section.ai-chat-workspace') as HTMLElement;
+		// Default jsdom viewport (1024px) collapses the history rail so main content stays wide.
+		expect(workspace.classList.contains('rail-collapsed')).toBe(true);
+		expect(container.querySelector('aside.ai-thread-rail')).toBeNull();
+
+		fireEvent.click(screen.getByLabelText('展开对话记录'));
+		expect(workspace.classList.contains('rail-collapsed')).toBe(false);
+		expect(container.querySelector('aside.ai-thread-rail')).not.toBeNull();
+		expect(window.localStorage.getItem('easy-stock.ai-rail-collapsed.v1')).toBe('0');
+
+		fireEvent.click(screen.getByLabelText('收起对话记录'));
+		expect(workspace.classList.contains('rail-collapsed')).toBe(true);
+		expect(window.localStorage.getItem('easy-stock.ai-rail-collapsed.v1')).toBe('1');
+	});
 });

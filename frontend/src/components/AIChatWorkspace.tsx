@@ -7,6 +7,8 @@ import {
 	LoaderCircle,
 	MessageSquarePlus,
 	PanelLeft,
+	PanelLeftClose,
+	PanelLeftOpen,
 	RefreshCw,
 	Send,
 	Settings,
@@ -15,7 +17,6 @@ import {
 	ShieldCheck,
 	Square,
 	Trash2,
-	UserRound,
 } from 'lucide-react';
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppSettings, BackendConfig, LLMModelOption, LLMModelsResult, LLMProfile, requestJSON } from '../lib/backend';
@@ -56,7 +57,19 @@ type ModelSwitchState = 'idle' | 'switching' | 'saved' | 'error';
 type ChatLLMConfig = Pick<AppSettings['llm'], 'provider' | 'base_url' | 'model' | 'api_mode'>;
 const STORAGE_KEY = 'easy-stock.ai-conversations.v1';
 const LEGACY_STORAGE_KEY = 'a-stock-ai.ai-conversations.v1';
+const RAIL_COLLAPSED_KEY = 'easy-stock.ai-rail-collapsed.v1';
 const manualModelOption = '__manual_model_input__';
+
+function loadInitialRailCollapsed(): boolean {
+	try {
+		const saved = window.localStorage.getItem(RAIL_COLLAPSED_KEY);
+		if (saved === '1') return true;
+		if (saved === '0') return false;
+	} catch {
+		// ignore storage errors
+	}
+	return typeof window !== 'undefined' && window.innerWidth < 1400;
+}
 
 function loadStoredConversations() {
 	const current = window.localStorage.getItem(STORAGE_KEY);
@@ -84,6 +97,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		}
 	});
 	const [activeID, setActiveID] = useState(() => conversations[0]?.id || '');
+	const [railCollapsed, setRailCollapsed] = useState<boolean>(() => loadInitialRailCollapsed());
 	const [draft, setDraft] = useState('');
 	const [sending, setSending] = useState(false);
 	const [modelState, setModelState] = useState<ModelState>('loading');
@@ -548,47 +562,102 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		window.setTimeout(() => setCopiedID((current) => current === message.id ? '' : current), 1500);
 	};
 
+	const toggleRail = () => {
+		setRailCollapsed((current) => {
+			const next = !current;
+			try {
+				window.localStorage.setItem(RAIL_COLLAPSED_KEY, next ? '1' : '0');
+			} catch {
+				// ignore storage errors
+			}
+			return next;
+		});
+	};
+
 	return (
-		<section className="ai-chat-workspace" hidden={hidden} style={hidden ? { display: 'none' } : undefined}>
-			<aside className="ai-thread-rail">
-				<header><div><span>AI WORKSPACE</span><strong>对话记录</strong></div><button type="button" onClick={newConversation} title="新建对话"><MessageSquarePlus size={17} /></button></header>
-				<div className="ai-thread-list" role="region" aria-label="对话列表" tabIndex={0}>
-					{conversations.map((conversation) => (
-						<button type="button" className={conversation.id === activeID ? 'active' : ''} onClick={() => setActiveID(conversation.id)} key={conversation.id}>
-							<PanelLeft size={14} />
-							<span><strong>{conversation.title}</strong><small>{conversation.messages.length ? `${conversation.messages.length} 条消息` : '空白对话'} · {formatRelativeTime(conversation.updated_at)}</small></span>
-							<i role="button" tabIndex={0} aria-label="删除对话" onClick={(event) => { event.stopPropagation(); deleteConversation(conversation.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); deleteConversation(conversation.id); } }}><Trash2 size={13} /></i>
-						</button>
-					))}
-					{!conversations.length && <div className="ai-thread-empty"><Bot size={22} /><span>新对话会保存在本机</span></div>}
-				</div>
-			</aside>
+		<section className={`ai-chat-workspace${railCollapsed ? ' rail-collapsed' : ''}`} hidden={hidden} style={hidden ? { display: 'none' } : undefined}>
+			{!railCollapsed && (
+				<aside className="ai-thread-rail" aria-label="对话记录侧栏">
+					<header>
+						<div><span>AI WORKSPACE</span><strong>对话记录</strong></div>
+						<button type="button" className="ai-rail-icon-btn" onClick={toggleRail} title="收起对话记录" aria-label="收起对话记录"><PanelLeftClose size={16} /></button>
+					</header>
+					<div className="ai-thread-list" role="region" aria-label="对话列表" tabIndex={0}>
+						{conversations.map((conversation) => (
+							<button type="button" className={conversation.id === activeID ? 'active' : ''} onClick={() => setActiveID(conversation.id)} key={conversation.id}>
+								<PanelLeft size={14} />
+								<span><strong>{conversation.title}</strong><small>{conversation.messages.length ? `${conversation.messages.length} 条消息` : '空白对话'} · {formatRelativeTime(conversation.updated_at)}</small></span>
+								<i role="button" tabIndex={0} aria-label="删除对话" onClick={(event) => { event.stopPropagation(); deleteConversation(conversation.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); deleteConversation(conversation.id); } }}><Trash2 size={13} /></i>
+							</button>
+						))}
+						{!conversations.length && <div className="ai-thread-empty"><Bot size={22} /><span>新对话会保存在本机</span></div>}
+					</div>
+				</aside>
+			)}
 
 			<div className="ai-conversation-panel">
+				<header className="ai-conversation-topbar">
+					<div className="ai-topbar-left">
+						{railCollapsed && (
+							<button type="button" className="ai-topbar-btn" onClick={toggleRail} title="展开对话记录" aria-label="展开对话记录">
+								<PanelLeftOpen size={15} />
+								<span>对话记录{conversations.length > 0 ? ` (${conversations.length})` : ''}</span>
+							</button>
+						)}
+						<strong className="ai-topbar-title">{activeConversation?.title || '新对话'}</strong>
+					</div>
+					<div className="ai-topbar-right">
+						<button type="button" className="ai-topbar-btn primary" onClick={newConversation} title="新建对话">
+							<MessageSquarePlus size={15} />
+							<span>新对话</span>
+						</button>
+					</div>
+				</header>
+
 				<div ref={messageStageRef} className={`ai-message-stage ${activeConversation?.messages.length ? 'has-messages' : ''}`} role="region" aria-label="对话内容" tabIndex={0}>
 					{!activeConversation?.messages.length ? (
 						<div className="ai-welcome">
 							<div className="ai-welcome-mark"><Bot size={28} /></div>
 							<span>AI RESEARCH COPILOT</span>
 							<h2>今天想一起研究什么？</h2>
-							<p>使用当前选择的运行引擎与共享模型，围绕目标持续对话、分析证据并形成研究结论。</p>
+							<p>使用当前选择的运行引擎与共享模型，围绕目标持续对话、分析证据并形成买方研究结论。</p>
 							<div className="ai-starter-grid">{starterPrompts.map((prompt) => <button type="button" key={prompt} onClick={() => { setDraft(prompt); textareaRef.current?.focus(); }}>{prompt}<Send size={14} /></button>)}</div>
 						</div>
 					) : (
 						<div className="ai-message-list">
 							{activeConversation.messages.map((message) => {
 								const pending = message.id === pendingMessageID;
+								if (message.role === 'user') {
+									return (
+										<article className="ai-message user" key={message.id}>
+											<div className="ai-user-bubble">
+												<MessageContent content={message.content} markdown={false} />
+											</div>
+											<div className="ai-user-meta">
+												<time>{formatMessageTime(message.created_at)}</time>
+												<button type="button" className="ai-copy-message" onClick={() => void copyMessage(message)} title="复制消息">{copiedID === message.id ? <Check size={12} /> : <Copy size={12} />}</button>
+											</div>
+										</article>
+									);
+								}
 								return (
-								<article className={`ai-message ${message.role} ${message.error ? 'error' : ''} ${pending ? 'pending' : ''}`} key={message.id}>
-									<div className="ai-message-avatar">{message.role === 'user' ? <UserRound size={16} /> : <Bot size={16} />}</div>
-									<div className="ai-message-body">
-										<header><strong>{message.role === 'user' ? '你' : 'AI 助手'}</strong><time>{formatMessageTime(message.created_at)}</time></header>
-										{message.role === 'assistant' && <AIThinkingPanel content={message.reasoning} pending={pending} />}
-										{message.content && <MessageContent content={message.content} markdown={message.role === 'assistant' && !message.error} />}
-										{pending && <div className="ai-answering" role="status" aria-live="polite"><span className="ai-answering-bars" aria-hidden="true"><i /><i /><i /><i /></span><strong>{clarifyRequest ? '等待你的选择' : approvalRequest ? '等待授权' : 'AI 正在回答'}{elapsedSeconds > 0 ? ` · ${formatElapsedDuration(elapsedSeconds)}` : ''}</strong><small>{approvalRequest ? (approvalQueue.length > 1 ? `还有 ${approvalQueue.length} 项操作等待确认` : '执行此操作需要你的确认') : activityStatus}</small>{activityTrail.length > 1 && !approvalRequest && !clarifyRequest && <span className="ai-answering-trail">{activityTrail.slice(0, -1).join(' → ')}</span>}</div>}
-										{!pending && message.content && <button type="button" className="ai-copy-message" onClick={() => void copyMessage(message)}>{copiedID === message.id ? <Check size={13} /> : <Copy size={13} />}{copiedID === message.id ? '已复制' : '复制'}</button>}
-									</div>
-								</article>
+									<article className={`ai-message assistant ${message.error ? 'error' : ''} ${pending ? 'pending' : ''}`} key={message.id}>
+										<div className="ai-message-body">
+											<header className="ai-assistant-meta">
+												<span className="ai-message-avatar"><Bot size={14} /></span>
+												<strong>AI 投研助手</strong>
+												<time>{formatMessageTime(message.created_at)}</time>
+											</header>
+											<AIThinkingPanel content={message.reasoning} pending={pending} />
+											{message.content && <MessageContent content={message.content} markdown={!message.error} pending={pending} />}
+											{pending && <div className="ai-answering" role="status" aria-live="polite"><span className="ai-answering-bars" aria-hidden="true"><i /><i /><i /><i /></span><strong>{clarifyRequest ? '等待你的选择' : approvalRequest ? '等待授权' : 'AI 正在回答'}{elapsedSeconds > 0 ? ` · ${formatElapsedDuration(elapsedSeconds)}` : ''}</strong><small>{approvalRequest ? (approvalQueue.length > 1 ? `还有 ${approvalQueue.length} 项操作等待确认` : '执行此操作需要你的确认') : activityStatus}</small>{activityTrail.length > 1 && !approvalRequest && !clarifyRequest && <span className="ai-answering-trail">{activityTrail.slice(0, -1).join(' → ')}</span>}</div>}
+											{!pending && message.content && (
+												<div className="ai-assistant-footer">
+													<button type="button" className="ai-copy-message" onClick={() => void copyMessage(message)}>{copiedID === message.id ? <Check size={13} /> : <Copy size={13} />}{copiedID === message.id ? '已复制' : '复制'}</button>
+												</div>
+											)}
+										</div>
+									</article>
 								);
 							})}
 						</div>
@@ -599,41 +668,43 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 					{sending && approvalRequest && <div className="ai-approval-card" role="alert"><strong>AI 请求执行外部操作{approvalQueue.length > 1 ? `（待确认 1 / ${approvalQueue.length}）` : ''}</strong><p>{approvalRequest.description || '该操作可能修改本机文件或运行命令。'}</p>{approvalRequest.command && <code>{approvalRequest.command}</code>}<div><button type="button" onClick={() => respondApproval('once')}>允许一次</button><button type="button" onClick={() => respondApproval('session')}>本次会话允许</button><button type="button" className="deny" onClick={() => respondApproval('deny')}>拒绝</button></div></div>}
 					{sending && clarifyRequest && <div className="ai-clarify-card" role="alert"><strong>AI 需要你的选择{clarifyQueue.length > 1 ? `（待回答 1 / ${clarifyQueue.length}）` : ''}</strong><p>{clarifyRequest.request.question}</p>{clarifyRequest.request.choices.length > 0 && <div className="ai-clarify-choices">{clarifyRequest.request.choices.map((choice) => <button type="button" key={choice} onClick={() => answerClarify(choice)}>{choice}</button>)}</div>}<div className="ai-clarify-custom"><input value={clarifyDraft} onChange={(event) => setClarifyDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); answerClarify(clarifyDraft); } }} placeholder={clarifyRequest.request.choices.length ? '其他想法，直接输入…' : '输入你的回答…'} autoFocus /><button type="button" disabled={!clarifyDraft.trim()} onClick={() => answerClarify(clarifyDraft)}>发送</button></div><small>不回复的话，AI 会在等待约 5 分钟后自行继续。</small></div>}
 					<div className={`ai-composer ${sending ? 'sending' : ''}`}>
-						<textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKeyDown} placeholder={modelState === 'missing' ? '请先配置 Agent 模型后开始对话' : modelState === 'error' ? 'Agent 运行时不可用，请检查安装或设置' : '向 Agent AI 描述任务，Enter 发送，Shift + Enter 换行'} disabled={!config || modelState !== 'ready'} rows={1} />
-						<div className="ai-composer-actions"><span>AI 可能会犯错，请核对关键事实与交易数据。</span>{sending ? <button type="button" className="stop" onClick={stop} title="停止生成"><Square size={14} />停止</button> : <button type="submit" disabled={!draft.trim() || !config || modelState !== 'ready'} title="发送消息"><Send size={15} />发送</button>}</div>
-					</div>
-					<div className="ai-conversation-tools">
-						<div className={`ai-chat-permission-picker mode-${effectivePermissionMode}`} title={activePermissionOption?.description || '选择当前对话的执行权限'}>
-							{effectivePermissionMode === 'full_access' ? <ShieldAlert size={14} /> : effectivePermissionMode === 'workspace_auto' ? <ShieldCheck size={14} /> : effectivePermissionMode === 'read_only' ? <Eye size={14} /> : <Shield size={14} />}
-							<span>权限</span>
-							<select aria-label="选择权限模式" value={effectivePermissionMode} onChange={(event) => updatePermissionMode(event.target.value)} disabled={sending}>
-								{permissionOptions.map((option) => <option value={option.value} key={option.value} title={option.description}>{option.label}</option>)}
-							</select>
-						</div>
-						<div className="ai-chat-reasoning-picker">
-							<ReasoningControl config={config} refreshKey={JSON.stringify([llmConfig, activeLLMProfileID, refreshKey, modelListState, modelSwitchState === 'switching'])} disabled={sending || modelSwitchState === 'switching'} onSaved={() => setConversations((current) => clearAgentSessionIDs(current))} />
-						</div>
-						<div className={`ai-chat-model-picker ${modelListState} ${manualModelEditing ? 'manual' : ''}`} title={modelListMessage || '选择当前 AI 对话使用的模型'}>
-							<span>模型</span>
-							{llmProfiles.length > 1 && <select aria-label="选择模型配置" className="ai-chat-profile-select" value={activeLLMProfileID} onChange={(event) => void switchProfile(event.target.value)} disabled={!config || sending || modelSwitchState === 'switching'}>{llmProfiles.map((profile) => <option value={profile.id} key={profile.id}>{profile.name}</option>)}</select>}
-							{manualModelEditing ? (
-								<>
-									<input aria-label="手动输入对话模型" autoFocus value={manualModelDraft} onChange={(event) => setManualModelDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyManualModel(); } else if (event.key === 'Escape') setManualModelEditing(false); }} placeholder="输入模型 ID" />
-									<button type="button" onClick={applyManualModel} disabled={!manualModelDraft.trim()} title="应用模型"><Check size={14} /></button>
-								</>
-							) : (
-								<>
-									<select aria-label="选择对话模型" value={llmConfig?.model || ''} onChange={(event) => chooseModel(event.target.value)} disabled={!config || !llmConfig || sending || modelSwitchState === 'switching' || modelListState === 'loading'}>
-										{!selectableModels.length && <option value="">{modelListState === 'loading' ? '读取模型中…' : '暂无可选模型'}</option>}
-										{selectableModels.map((option) => <option value={option.id} key={option.id}>{modelOptionLabel(option)}</option>)}
-										{llmConfig && <option value={manualModelOption}>手动输入其他模型…</option>}
+						<textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKeyDown} placeholder={modelState === 'missing' ? '请先配置 Agent 模型后开始对话' : modelState === 'error' ? 'Agent 运行时不可用，请检查安装或设置' : '向 Agent AI 描述任务，Enter 发送，Shift + Enter 换行（如：全面分析翱捷科技）'} disabled={!config || modelState !== 'ready'} rows={1} />
+						<div className="ai-composer-bar">
+							<div className="ai-conversation-tools">
+								<div className={`ai-chat-permission-picker mode-${effectivePermissionMode}`} title={activePermissionOption?.description || '选择当前对话的执行权限'}>
+									{effectivePermissionMode === 'full_access' ? <ShieldAlert size={13} /> : effectivePermissionMode === 'workspace_auto' ? <ShieldCheck size={13} /> : effectivePermissionMode === 'read_only' ? <Eye size={13} /> : <Shield size={13} />}
+									<select aria-label="选择权限模式" value={effectivePermissionMode} onChange={(event) => updatePermissionMode(event.target.value)} disabled={sending}>
+										{permissionOptions.map((option) => <option value={option.value} key={option.value} title={option.description}>{option.label}</option>)}
 									</select>
-									{modelSwitchState === 'switching' && <LoaderCircle className="spin" size={14} />}
-								</>
-							)}
+								</div>
+								<div className="ai-chat-reasoning-picker">
+									<ReasoningControl config={config} refreshKey={JSON.stringify([llmConfig, activeLLMProfileID, refreshKey, modelListState, modelSwitchState === 'switching'])} disabled={sending || modelSwitchState === 'switching'} onSaved={() => setConversations((current) => clearAgentSessionIDs(current))} />
+								</div>
+								<div className={`ai-chat-model-picker ${modelListState} ${manualModelEditing ? 'manual' : ''}`} title={modelListMessage || '选择当前 AI 对话使用的模型'}>
+									{llmProfiles.length > 1 && <select aria-label="选择模型配置" className="ai-chat-profile-select" value={activeLLMProfileID} onChange={(event) => void switchProfile(event.target.value)} disabled={!config || sending || modelSwitchState === 'switching'}>{llmProfiles.map((profile) => <option value={profile.id} key={profile.id}>{profile.name}</option>)}</select>}
+									{manualModelEditing ? (
+										<>
+											<input aria-label="手动输入对话模型" autoFocus value={manualModelDraft} onChange={(event) => setManualModelDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyManualModel(); } else if (event.key === 'Escape') setManualModelEditing(false); }} placeholder="输入模型 ID" />
+											<button type="button" onClick={applyManualModel} disabled={!manualModelDraft.trim()} title="应用模型"><Check size={13} /></button>
+										</>
+									) : (
+										<>
+											<select aria-label="选择对话模型" value={llmConfig?.model || ''} onChange={(event) => chooseModel(event.target.value)} disabled={!config || !llmConfig || sending || modelSwitchState === 'switching' || modelListState === 'loading'}>
+												{!selectableModels.length && <option value="">{modelListState === 'loading' ? '读取模型中…' : '暂无可选模型'}</option>}
+												{selectableModels.map((option) => <option value={option.id} key={option.id}>{modelOptionLabel(option)}</option>)}
+												{llmConfig && <option value={manualModelOption}>手动输入其他模型…</option>}
+											</select>
+											{modelSwitchState === 'switching' && <LoaderCircle className="spin" size={13} />}
+										</>
+									)}
+								</div>
+								<button type="button" className={`ai-chat-model-refresh ${modelListState}`} onClick={() => void refreshModels()} disabled={!config || !llmConfig || sending || modelSwitchState === 'switching' || modelListState === 'loading'} title={modelListState === 'error' ? `模型列表获取失败：${modelListMessage}` : '刷新模型列表'} aria-label="刷新模型列表">{modelListState === 'loading' ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}</button>
+								<button type="button" className="ai-chat-settings-button" onClick={onOpenSettings} title="Agent 设置" aria-label="Agent 设置"><Settings size={14} /></button>
+							</div>
+							<div className="ai-composer-submit">
+								{sending ? <button type="button" className="stop" onClick={stop} title="停止生成"><Square size={13} />停止</button> : <button type="submit" disabled={!draft.trim() || !config || modelState !== 'ready'} title="发送消息"><Send size={14} />发送</button>}
+							</div>
 						</div>
-						<button type="button" className={`ai-chat-model-refresh ${modelListState}`} onClick={() => void refreshModels()} disabled={!config || !llmConfig || sending || modelSwitchState === 'switching' || modelListState === 'loading'} title={modelListState === 'error' ? `模型列表获取失败：${modelListMessage}` : '刷新模型列表'}>{modelListState === 'loading' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}</button>
-						<button type="button" className="ai-chat-settings-button" onClick={onOpenSettings}><Settings size={15} />Agent 设置</button>
 					</div>
 					{modelSwitchMessage && <p className={`ai-model-switch-notice ${modelSwitchState}`} role="status">{modelSwitchMessage}</p>}
 					{modelState !== 'ready' && <button type="button" className="ai-configure-hint" onClick={onOpenSettings}><Settings size={14} />{modelState === 'error' ? 'Agent 运行时不可用，查看系统设置' : '尚未配置 Agent 模型，打开系统设置'}</button>}

@@ -235,7 +235,185 @@ func TestEnrichHermesPromptInjectsLocalStockSnapshotWithoutFalsePositives(t *tes
 	// Casual sentence mentioning a 2-char name without stock intent must not trigger lookup.
 	casual := []byte(`{"jsonrpc":"2.0","id":"3","method":"prompt.submit","params":{"session_id":"s1","text":"祝你一路平安顺利"}}`)
 	casualOut := string(server.enrichHermesPromptWithStatus(context.Background(), casual, nil))
-	if strings.Contains(casualOut, "本机实时个股事实快照") {
+	if strings.Contains(casualOut, "本机实时个股事实快照") || strings.Contains(casualOut, "本机买方个股研究事实快照") {
 		t.Fatalf("unexpected false-positive stock snapshot on casual prompt: %s", casualOut)
+	}
+}
+
+type fakeChatBuySideStockProvider struct {
+	valuation foundation.StockValuation
+	profile   foundation.StockBusinessProfile
+	history   []foundation.StockFundamentals
+	segments  []foundation.StockBusinessSegment
+}
+
+func (f fakeChatBuySideStockProvider) StockValuations(_ context.Context, _ []string) ([]foundation.StockValuation, error) {
+	return []foundation.StockValuation{f.valuation}, nil
+}
+func (f fakeChatBuySideStockProvider) StockBusinessProfile(_ context.Context, _ string) (foundation.StockBusinessProfile, error) {
+	return f.profile, nil
+}
+func (f fakeChatBuySideStockProvider) StockFundamentals(_ context.Context, _ string) (foundation.StockFundamentals, error) {
+	if len(f.history) == 0 {
+		return foundation.StockFundamentals{}, nil
+	}
+	return f.history[0], nil
+}
+func (f fakeChatBuySideStockProvider) StockFinancialHistory(_ context.Context, _ string, _ int) ([]foundation.StockFundamentals, error) {
+	return f.history, nil
+}
+func (f fakeChatBuySideStockProvider) StockBusinessSegments(_ context.Context, _ string) ([]foundation.StockBusinessSegment, error) {
+	return f.segments, nil
+}
+
+func TestEnrichHermesPromptBuildsBuySideSnapshotAndDeepResearchDirective(t *testing.T) {
+	now := time.Now().In(foundation.AStockLocation)
+	mcap := 385e8
+	pb := 6.1
+	gmHigh := 86.0
+	gmLow := 21.5
+	bars := make([]foundation.KLine, 120)
+	for i := range bars {
+		price := 120.0 - float64(i)*0.25
+		bars[i] = foundation.KLine{
+			Symbol: "688220.SH",
+			Time:   now.AddDate(0, 0, -(len(bars) - 1 - i)),
+			Open:   price,
+			High:   price + 2,
+			Low:    price - 2,
+			Close:  price,
+			Amount: 8e8,
+		}
+	}
+	provider := fakeChatBuySideStockProvider{
+		valuation: foundation.StockValuation{
+			Symbol:         "688220.SH",
+			PETTMNegative:  true,
+			PB:             &pb,
+			TotalMarketCap: &mcap,
+			TradeTime:      now,
+			Meta:           foundation.SourceMeta{Source: "test", FetchedAt: now},
+		},
+		profile: foundation.StockBusinessProfile{
+			Symbol:       "688220.SH",
+			Name:         "翱捷科技",
+			Industry:     "半导体",
+			MainBusiness: "无线通信芯片、蜂窝基带与定制 ASIC 芯片设计",
+		},
+		history: []foundation.StockFundamentals{
+			{
+				ReportName:                    "2026三季报",
+				ReportDate:                    "2026-09-30",
+				Revenue:                       38.0e8,
+				NetProfit:                     -1.2e8,
+				DeductedNetProfit:             -1.5e8,
+				DeductedNetProfitAvailable:    true,
+				GrossMargin:                   26.5,
+				ResearchExpense:               8.8e8,
+				OperatingCashFlow:             2.4e8,
+				MonetaryFunds:                 26.0e8,
+				InterestBearingDebt:           3.1e8,
+				ContractLiabilities:           4.2e8,
+				ContractLiabilitiesYearOverYear: 85.0,
+				Meta: foundation.SourceMeta{
+					AvailableFields: []string{"deducted_net_profit", "research_expense", "operating_cash_flow", "monetary_funds", "interest_bearing_debt", "contract_liabilities", "contract_liabilities_yoy"},
+				},
+			},
+			{
+				ReportName:                 "2026中报",
+				ReportDate:                 "2026-06-30",
+				Revenue:                    23.5e8,
+				NetProfit:                  -1.6e8,
+				DeductedNetProfit:          -1.8e8,
+				DeductedNetProfitAvailable: true,
+				GrossMargin:                25.0,
+				ResearchExpense:            5.9e8,
+				OperatingCashFlow:          0.6e8,
+				Meta: foundation.SourceMeta{
+					AvailableFields: []string{"deducted_net_profit", "research_expense", "operating_cash_flow"},
+				},
+			},
+			{
+				ReportName:                 "2025年报",
+				ReportDate:                 "2025-12-31",
+				Revenue:                    44.0e8,
+				NetProfit:                  -3.1e8,
+				DeductedNetProfit:          -3.6e8,
+				DeductedNetProfitAvailable: true,
+				GrossMargin:                24.0,
+				ResearchExpense:            11.2e8,
+				Meta:                       foundation.SourceMeta{AvailableFields: []string{"deducted_net_profit", "research_expense"}},
+			},
+			{
+				ReportName:                 "2025三季报",
+				ReportDate:                 "2025-09-30",
+				Revenue:                    31.0e8,
+				NetProfit:                  -2.8e8,
+				DeductedNetProfit:          -3.1e8,
+				DeductedNetProfitAvailable: true,
+				GrossMargin:                23.5,
+				ResearchExpense:            8.5e8,
+				Meta:                       foundation.SourceMeta{AvailableFields: []string{"deducted_net_profit", "research_expense"}},
+			},
+		},
+		segments: []foundation.StockBusinessSegment{
+			{Classification: "product", ReportDate: "2026-06-30", Name: "蜂窝基带芯片", Revenue: 16.0e8, RevenueRatio: 68.1, GrossMargin: &gmLow},
+			{Classification: "product", ReportDate: "2026-06-30", Name: "芯片定制与IP授权", Revenue: 7.5e8, RevenueRatio: 31.9, GrossMargin: &gmHigh},
+		},
+	}
+
+	server := &Server{
+		stockDirectory: fakeChatStockDirectory{entries: []foundation.StockCatalogEntry{
+			{BoardStock: foundation.BoardStock{Symbol: "688220.SH", Name: "翱捷科技"}},
+		}},
+		stockDirectories: newStockDirectoryCache(time.Hour),
+		realtimeProvider: fakeChatRealtimeProvider{quotes: map[string]foundation.Quote{
+			"688220.SH": {Symbol: "688220.SH", Name: "翱捷科技", Price: 90.25, ChangePercent: 2.1, Amount: 9.2e8, TradeTime: now},
+		}},
+		kLinePrimary:   fakeChatKLineProvider{lines: map[string][]foundation.KLine{"688220.SH": bars}},
+		stockValuation: provider,
+		stockBusiness:  provider,
+	}
+
+	deepPayload := []byte(`{"jsonrpc":"2.0","id":"d1","method":"prompt.submit","params":{"session_id":"s1","text":"全面分析翱捷科技"}}`)
+	deepRaw := server.enrichHermesPrompt(context.Background(), deepPayload)
+	var deepFrame struct {
+		Params struct {
+			Text string `json:"text"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(deepRaw, &deepFrame); err != nil {
+		t.Fatalf("unmarshal enriched deep frame: %v", err)
+	}
+	deepText := deepFrame.Params.Text
+	for _, want := range []string{
+		"本机买方个股研究事实快照与输出协议",
+		"research-viz",
+		"high_rd_growth",
+		`"ps_ttm":7.55`,
+		`"ev_sales_ttm":7.1`,
+		`"net_cash_yi":22.9`,
+		"芯片定制与IP授权",
+		"2026Q3",
+		`"drawdown_from_high_250d_pct":`,
+	} {
+		if !strings.Contains(deepText, want) {
+			t.Fatalf("deep prompt missing %q in: %s", want, deepText)
+		}
+	}
+
+	quickPayload := []byte(`{"jsonrpc":"2.0","id":"q1","method":"prompt.submit","params":{"session_id":"s1","text":"今天翱捷科技涨了多少"}}`)
+	quickRaw := server.enrichHermesPrompt(context.Background(), quickPayload)
+	var quickFrame struct {
+		Params struct {
+			Text string `json:"text"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(quickRaw, &quickFrame); err != nil {
+		t.Fatalf("unmarshal enriched quick frame: %v", err)
+	}
+	quickText := quickFrame.Params.Text
+	if !strings.Contains(quickText, "本机实时个股事实快照") || strings.Contains(quickText, "本机买方个股研究事实快照与输出协议") {
+		t.Fatalf("quick stock prompt should use concise directive, got: %s", quickText)
 	}
 }
