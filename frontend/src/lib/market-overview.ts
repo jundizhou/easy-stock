@@ -19,6 +19,7 @@ import { formatFuturesOpeningHands } from './futures-position';
 export type MarketOverviewView =
 	| 'pulse'
 	| 'core-indexes'
+	| 'intraday-resonance'
 	| 'sector-flow'
 	| 'national-team'
 	| 'industry-momentum'
@@ -53,6 +54,7 @@ export const marketOverviewGroups: MarketOverviewGroup[] = [
 		modules: [
 			{ id: 'pulse', name: '新闻快讯', description: '市场新闻、题材与数据源状态', status: 'ready' },
 			{ id: 'core-indexes', name: '市场核心指数', description: 'A/H/美核心指数走势与强弱', status: 'ready' },
+			{ id: 'intraday-resonance', name: '盘中共振对比', description: '当日分时四维跟随度与自动共振选股', status: 'ready' },
 		],
 	},
 	{

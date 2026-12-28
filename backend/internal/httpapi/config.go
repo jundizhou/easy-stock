@@ -13,6 +13,7 @@ import (
 	"easy-stock/backend/internal/methodology"
 	"easy-stock/backend/internal/monitor"
 	"easy-stock/backend/internal/portfolioinspection"
+	"easy-stock/backend/internal/resonance"
 	"easy-stock/backend/internal/review"
 	"easy-stock/backend/internal/sectorflowsample"
 	"easy-stock/backend/internal/stockanalysis"
@@ -222,6 +223,7 @@ type Config struct {
 	FuturesPosition          FuturesPositionProvider
 	MarketOverview           MarketOverviewProvider
 	ETFSubscriptions         ETFSubscriptionProvider
+	IntradayTrends           resonance.IntradayProvider
 	Inflection               InflectionEvaluator
 	ReviewDBPath             string
 	PortfolioDBPath          string

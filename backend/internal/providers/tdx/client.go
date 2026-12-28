@@ -22,26 +22,59 @@ type Client struct {
 	slots      chan struct{}
 	mu         sync.Mutex
 	next       int
+	failures   []int
 	retryAfter []time.Time
 }
 
 func NewClient() *Client {
 	hosts := gotdx.MACHostAddresses()
-	return &Client{hosts: hosts, slots: make(chan struct{}, 8), retryAfter: make([]time.Time, len(hosts))}
+	return &Client{
+		hosts:      hosts,
+		slots:      make(chan struct{}, 6),
+		failures:   make([]int, len(hosts)),
+		retryAfter: make([]time.Time, len(hosts)),
+	}
 }
 
 // The SDK's message constructors share a sequence counter. Serialize construction
 // only. Each exchange owns its socket and observes the caller's cancellation.
 var messageMu sync.Mutex
 
-func (c *Client) host() (int, bool) {
+// pickHost round-robins across healthy hosts so concurrent requests spread
+// evenly across all MAC endpoints instead of bursting a single IP. If every
+// untried host is temporarily cooling down, it still selects the one with the
+// earliest retryAfter as a recovery probe so a brief hiccup never causes a
+// 30-second total blackout.
+func (c *Client) pickHost(tried []bool) (int, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(c.hosts) == 0 {
+		return 0, false
+	}
+	now := time.Now()
 	for offset := range c.hosts {
 		i := (c.next + offset) % len(c.hosts)
-		if !time.Now().Before(c.retryAfter[i]) {
+		if tried[i] {
+			continue
+		}
+		if !now.Before(c.retryAfter[i]) {
+			c.next = (i + 1) % len(c.hosts)
 			return i, true
 		}
+	}
+	// Fallback probe: choose the untried host closest to exiting cooldown.
+	best := -1
+	for i := range c.hosts {
+		if tried[i] {
+			continue
+		}
+		if best < 0 || c.retryAfter[i].Before(c.retryAfter[best]) {
+			best = i
+		}
+	}
+	if best >= 0 {
+		c.next = (best + 1) % len(c.hosts)
+		return best, true
 	}
 	return 0, false
 }
@@ -52,34 +85,61 @@ type message interface {
 }
 
 func (c *Client) request(parent context.Context, method uint16, msg message) error {
-	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
-	defer cancel()
 	select {
 	case c.slots <- struct{}{}:
 		defer func() { <-c.slots }()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	i, ok := c.host()
-	if !ok {
-		return errors.New("通达信行情连接暂不可用")
+	case <-parent.Done():
+		return parent.Err()
 	}
 	body, err := msg.BuildRequest()
 	if err != nil {
 		return err
 	}
-	header, payload, err := exchange(ctx, c.hosts[i], body, method)
-	if parent.Err() != nil {
-		return parent.Err()
-	}
-	if err != nil {
+
+	maxAttempts := min(3, max(1, len(c.hosts)))
+	tried := make([]bool, len(c.hosts))
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		i, ok := c.pickHost(tried)
+		if !ok {
+			if lastErr != nil {
+				return lastErr
+			}
+			return errors.New("通达信行情连接暂不可用")
+		}
+		tried[i] = true
+		ctx, cancel := context.WithTimeout(parent, 3500*time.Millisecond)
+		header, payload, reqErr := exchange(ctx, c.hosts[i], body, method)
+		cancel()
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		if reqErr != nil {
+			c.mu.Lock()
+			if i < len(c.failures) {
+				c.failures[i]++
+				backoff := min(time.Duration(c.failures[i])*5*time.Second, 15*time.Second)
+				c.retryAfter[i] = time.Now().Add(backoff)
+			}
+			c.mu.Unlock()
+			lastErr = fmt.Errorf("通达信行情请求失败: %w", reqErr)
+			continue
+		}
 		c.mu.Lock()
-		c.next = (i + 1) % len(c.hosts)
-		c.retryAfter[i] = time.Now().Add(30 * time.Second)
+		if i < len(c.failures) {
+			c.failures[i] = 0
+			c.retryAfter[i] = time.Time{}
+		}
 		c.mu.Unlock()
-		return fmt.Errorf("通达信行情请求失败: %w", err)
+		return msg.ParseResponse(&header, payload)
 	}
-	return msg.ParseResponse(&header, payload)
+	if lastErr != nil {
+		return lastErr
+	}
+	return errors.New("通达信行情连接暂不可用")
 }
 
 func exchange(ctx context.Context, host string, request []byte, method uint16) (proto.RespHeader, []byte, error) {

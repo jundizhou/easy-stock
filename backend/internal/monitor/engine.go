@@ -74,6 +74,7 @@ type EngineConfig struct {
 	Settings           func() Settings
 	Notify             NotifyFunc
 	CanNotify          func(Event) bool
+	OnSnapshot         func(rows []foundation.MarketSnapshotRow, meta foundation.SourceMeta, fetchedAt time.Time)
 	Logger             *log.Logger
 }
 
@@ -113,6 +114,7 @@ type Engine struct {
 	settings           func() Settings
 	notify             NotifyFunc
 	canNotify          func(Event) bool
+	onSnapshot         func(rows []foundation.MarketSnapshotRow, meta foundation.SourceMeta, fetchedAt time.Time)
 	logger             *log.Logger
 	now                func() time.Time
 
@@ -216,6 +218,7 @@ func NewEngine(cfg EngineConfig) *Engine {
 		settings:           cfg.Settings,
 		notify:             cfg.Notify,
 		canNotify:          cfg.CanNotify,
+		onSnapshot:         cfg.OnSnapshot,
 		logger:             cfg.Logger,
 		now:                time.Now,
 
@@ -929,11 +932,17 @@ func (e *Engine) snapshotRowsWithTTL(ctx context.Context, ttl time.Duration) ([]
 	e.mu.Lock()
 	e.snapFetching = false
 	close(e.fetchDone)
+	var snapCallback func([]foundation.MarketSnapshotRow, foundation.SourceMeta, time.Time)
+	var snapRowsCopy []foundation.MarketSnapshotRow
+	var snapFetched time.Time
 	defer func() {
 		e.mu.Unlock()
 		if fetchErr == nil {
 			// 懒加载和后台刷新走同一出口；推送不等待慢速规则评估。
 			e.publishLiveTicks()
+			if snapCallback != nil && len(snapRowsCopy) > 0 {
+				snapCallback(snapRowsCopy, meta, snapFetched)
+			}
 		}
 	}()
 	switch {
@@ -955,6 +964,11 @@ func (e *Engine) snapshotRowsWithTTL(ctx context.Context, ttl time.Duration) ([]
 			e.snapBySymbol[row.Symbol] = row
 		}
 		e.snapFetchedAt = e.now()
+		if e.onSnapshot != nil {
+			snapCallback = e.onSnapshot
+			snapRowsCopy = rows
+			snapFetched = e.snapFetchedAt
+		}
 	}
 	e.status.LastSnapshotAt = e.snapFetchedAt.Format(time.RFC3339)
 	e.status.SnapshotCount = len(e.snapRows)
