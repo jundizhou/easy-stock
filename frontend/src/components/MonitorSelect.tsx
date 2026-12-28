@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import './MonitorSelect.css';
 
 export type MonitorSelectOption = { value: string; label: string };
 
@@ -61,7 +62,7 @@ export function MonitorSelect({
 	}, [options.length]);
 
 	const toggle = () => {
-		if (disabled) return;
+		if (disabled || options.length === 0) return;
 		if (!open) {
 			place();
 			setActive(selectedIndex >= 0 ? selectedIndex : 0);
@@ -85,6 +86,7 @@ export function MonitorSelect({
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === 'Escape') { setOpen(false); return; }
+			if (options.length === 0) return;
 			if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 				event.preventDefault();
 				const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -98,7 +100,11 @@ export function MonitorSelect({
 		};
 		const close = () => setOpen(false);
 		const onScroll = (event: Event) => {
-			if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+			const target = event.target;
+			if (target instanceof Node) {
+				if (menuRef.current?.contains(target)) return;
+				if (target !== document && triggerRef.current && !target.contains(triggerRef.current)) return;
+			}
 			close();
 		};
 		document.addEventListener('pointerdown', onPointerDown, true);

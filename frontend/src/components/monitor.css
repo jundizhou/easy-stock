@@ -518,6 +518,46 @@
 	display: grid;
 	gap: 4px;
 }
+.monitor-notification-row {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.monitor-abn-notice {
+	padding: 3px 9px;
+	border-radius: 6px;
+	background: var(--theme-blue-soft);
+	color: var(--theme-blue);
+	font-size: var(--fs-caption);
+	font-weight: 600;
+}
+.monitor-rules-empty-quickstart {
+	align-items: stretch;
+	text-align: center;
+	gap: 10px;
+}
+.monitor-rules-empty-quickstart > svg,
+.monitor-rules-empty-quickstart > strong,
+.monitor-rules-empty-quickstart > span {
+	align-self: center;
+}
+.monitor-rules-empty-quickstart .monitor-preset-grid {
+	width: 100%;
+	margin-top: 4px;
+	text-align: left;
+}
+.monitor-editor-channel {
+	padding: 10px 18px;
+	border-top: 1px solid var(--line-soft);
+}
+.monitor-editor-channel > label {
+	display: grid;
+	gap: 6px;
+}
+.monitor-editor-channel small {
+	color: var(--subtle);
+	font-size: var(--fs-caption);
+}
 .monitor-notification-control [role='alert'] { color: var(--up); font-size: var(--fs-caption); }
 .monitor-notification-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-body); white-space: nowrap; cursor: pointer; }
 .monitor-notification-toggle:disabled { opacity: .55; cursor: default; }
@@ -548,10 +588,10 @@
    状态列并进名称之后只剩四列，四列等宽（各 25%），窗口变宽同比放大。 */
 /* 四列统一均分：不给哪一列写宽度，由 table-layout: fixed 平分剩余空间。
    操作列的三个图标右对齐，宽一点也不会挤到边。 */
-.monitor-rules-table .col-rule { width: auto; }
-.monitor-rules-table .col-scope { width: auto; }
-.monitor-rules-table .col-trigger { width: auto; }
-.monitor-rules-table .col-actions { width: auto; }
+.monitor-rules-table .col-rule { width: 38%; }
+.monitor-rules-table .col-scope { width: 22%; }
+.monitor-rules-table .col-trigger { width: 18%; }
+.monitor-rules-table .col-actions { width: 22%; }
 
 
 .monitor-events-table td,
@@ -1994,15 +2034,15 @@
 }
 
 @media (max-width: 1400px) {
-	/* 保留上下排列，摘要限制在上部，主表使用剩余高度并独立滚动。 */
+	/* 保留上下排列，摘要按内容高度伸缩，避免卡片在 1366/1280 宽屏被硬裁。 */
 	.monitor-radar-body,
 	.monitor-watch-layout {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, min(32%, 240px)) minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
 		align-content: stretch;
 	}
 
-	/* 窄屏左栏改横排：四张卡并排，不再拉成一列长条。 */
+	/* 窄屏左栏改横排：卡片并排，不再拉成一列长条。 */
 	.monitor-rail {
 		position: static;
 		display: grid;
@@ -2693,7 +2733,7 @@
 	border-color: var(--line);
 	background: var(--theme-surface, var(--surface));
 	font-family: inherit;
-	line-height: var(--lh-normal);
+	line-height: var(--lh-snug);
 	resize: vertical;
 }
 
@@ -2763,8 +2803,7 @@
 }
 
 .monitor-workspace .monitor-primary:hover:not(:disabled) {
-	border-color: color-mix(in srgb, var(--theme-blue-solid, var(--blue)) 86%, #000000);
-	background: color-mix(in srgb, var(--theme-blue-solid, var(--blue)) 86%, #000000);
+	filter: brightness(1.06);
 }
 
 .monitor-workspace .monitor-small-button:disabled,
@@ -2833,15 +2872,10 @@
 	padding-right: 8px;
 }
 
-/* 触发记录 / 规则所在的两栏比右侧宽表窄：表格收进栏宽，宁可压缩也不横向裁切。 */
+/* 触发记录 / 规则所在的两栏收进栏宽，避免强制横向滚动条。 */
 .monitor-events-table,
 .monitor-rules-table {
 	min-width: 0;
-}
-
-/* 窄栏保留时间和通知的横向读法，余量交给表格容器滚动。 */
-.monitor-events-table {
-	min-width: 600px;
 }
 
 .monitor-events-table td:first-child,
@@ -2865,129 +2899,7 @@
 	list-style: none;
 }
 
-/* ---------------------------------------------------------------- 自绘下拉
-   原生 <select> 的展开层由系统绘制（白底、系统蓝选中条、直角），在监控页里
-   和周边卡片完全不是一套。这里用按钮 + portal 菜单替代；菜单挂在 body 上，
-   面板的 overflow:hidden 裁不到它。 */
-
-.monitor-selectbox {
-	position: relative;
-	display: inline-flex;
-	min-width: 0;
-}
-
-.monitor-selectbox.is-block {
-	display: flex;
-	width: 100%;
-}
-
-.monitor-select-trigger {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	width: 100%;
-	min-height: 32px;
-	padding: 0 8px 0 10px;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--theme-surface, var(--surface));
-	color: var(--text);
-	font-family: inherit;
-	font-size: var(--fs-body);
-	font-weight: 500;
-	line-height: 1;
-	white-space: nowrap;
-	cursor: pointer;
-	transition: border-color .15s ease, box-shadow .15s ease;
-}
-
-.monitor-select-trigger > span {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.monitor-select-trigger > span.is-placeholder {
-	color: var(--subtle);
-}
-
-.monitor-select-trigger > svg {
-	flex: none;
-	color: var(--muted);
-}
-
-.monitor-select-trigger:hover:not(:disabled) {
-	border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
-}
-
-.monitor-select-trigger:focus-visible,
-.monitor-select-trigger[aria-expanded='true'] {
-	border-color: var(--blue);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
-	outline: none;
-}
-
-.monitor-select-trigger:disabled {
-	opacity: .55;
-	cursor: not-allowed;
-}
-
-.monitor-select-menu {
-	position: fixed;
-	z-index: 1200;
-	display: flex;
-	flex-direction: column;
-	gap: 1px;
-	max-height: 288px;
-	max-width: calc(100vw - 16px);
-	padding: 4px;
-	overflow-y: auto;
-	border: 1px solid var(--line);
-	border-radius: 12px;
-	background: var(--theme-surface, var(--surface));
-	box-shadow: 0 12px 32px var(--theme-shadow, rgba(15, 23, 42, .18));
-	scrollbar-width: thin;
-}
-
-.monitor-select-option {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-	width: 100%;
-	min-height: 30px;
-	padding: 0 8px;
-	border: 0;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--text);
-	font-family: inherit;
-	font-size: var(--fs-body);
-	text-align: left;
-	white-space: nowrap;
-	cursor: pointer;
-}
-
-.monitor-select-option.is-active {
-	background: var(--theme-blue-soft);
-}
-
-.monitor-select-option.is-selected {
-	color: var(--blue);
-	font-weight: 600;
-}
-
-.monitor-select-option > svg {
-	flex: none;
-	color: var(--blue);
-}
-
-.monitor-select-option > span {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
+/* 自绘下拉样式已抽离至 MonitorSelect.css（由 MonitorSelect.tsx 直接引入）。 */
 
 /* 焦点可见：交易台同款蓝色描边，键盘导航可用性的底线。 */
 .monitor-workspace button:focus-visible,
@@ -3951,13 +3863,25 @@
    1080 一带的窗口是本项目的常见宽度：宽屏排版（左栏 340px 并排 + 12 列主表）
    在那里会把主表压到 440px 左右，触发表格自身的 min-width 横向滚动，
    单元格里的 +123.76% 被裁、列看着忽宽忽窄。这里按宽度分三处收口。 */
+.trading-table-wrap .monitor-watch-table th:first-child,
+.trading-table-wrap .monitor-watch-table td:first-child {
+	text-align: left;
+}
+.trading-table-wrap .monitor-watch-table th:not(:first-child):not(:last-child),
+.trading-table-wrap .monitor-watch-table td:not(:first-child):not(:last-child) {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+.trading-table-wrap .monitor-watch-table th:last-child,
+.trading-table-wrap .monitor-watch-table td:last-child {
+	text-align: center;
+}
+
 @media (max-width: 1400px) {
-	/* 1) 异动页左栏横排到主表上方。原先的 .monitor-radar-body.is-abnormal
-	   比媒体查询里的 .monitor-radar-body 多一个类，权重更高，窄屏一直没堆叠，
-	   主表只剩 446px。这里同名补一条，让 12 列拿到整行宽度。 */
+	/* 1) 异动页左栏横排到主表上方，按内容伸缩，避免硬裁。 */
 	.monitor-radar-body.is-abnormal {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, min(32%, 240px)) minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
 		align-content: stretch;
 	}
 

@@ -60,7 +60,10 @@ export function ETFSubscriptionView({ config, refreshKey, onAskAI }: Props) {
  const windowNet = data ? subscriptionWindowNet(data) : null;
  const points = useMemo(() => data ? subscriptionChartPoints(data, code, cumulative) : [], [data, code, cumulative]);
  const checks = data?.checks.filter((item) => item.date === date) || [];
- const rows = useMemo(() => (data?.series || []).map((item) => ({ item, point: item.points.find((p) => p.date === date) })).filter(({ item }) => `${item.name}${item.code}${item.index}`.includes(query.trim())).sort((a, b) => Math.abs(b.point?.estimated_net ?? 0) - Math.abs(a.point?.estimated_net ?? 0)), [data, date, query]);
+ const rows = useMemo(() => {
+  const needle = query.trim().toLowerCase();
+  return (data?.series || []).map((item) => ({ item, point: item.points.find((p) => p.date === date) })).filter(({ item }) => !needle || `${item.name}${item.code}${item.index}`.toLowerCase().includes(needle)).sort((a, b) => Math.abs(b.point?.estimated_net ?? 0) - Math.abs(a.point?.estimated_net ?? 0));
+ }, [data, date, query]);
  const exportCSV = () => {
   if (!data) return;
   const records: unknown[][] = [['ETF代码', 'ETF', '份额所属日期', '比较基准日期', '份额（份）', '份额差（份）', '测算收盘价', '价格日期', '估算净申购（元）', '核验', '最新价格', '最新行情时间', '是否缓存']];

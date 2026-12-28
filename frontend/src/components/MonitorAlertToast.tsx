@@ -23,15 +23,15 @@ function emphasiseNumbers(text: string) {
 		.map((part, index) => (/^\d/.test(part) ? <b key={index}>{part}</b> : part));
 }
 
-export function MonitorAlertToast({ config }: {
+export function MonitorAlertToast({ config, onOpenMonitor }: {
 	config: BackendConfig | null;
 	onOpenMonitor: () => void;
 }) {
 	const contextKey = JSON.stringify([config?.backendUrl.replace(/\/$/, '') ?? '', config?.token ?? '']);
-	return <MonitorAlertQueue key={contextKey} config={config} />;
+	return <MonitorAlertQueue key={contextKey} config={config} onOpenMonitor={onOpenMonitor} />;
 }
 
-function MonitorAlertQueue({ config }: { config: BackendConfig | null }) {
+function MonitorAlertQueue({ config, onOpenMonitor }: { config: BackendConfig | null; onOpenMonitor: () => void }) {
 	const [queue, setQueue] = useState<MonitorEvent[]>([]);
 	const [leaving, setLeaving] = useState(false);
 	const [paused, setPaused] = useState(false);
@@ -130,6 +130,9 @@ function MonitorAlertQueue({ config }: { config: BackendConfig | null }) {
 				<span>{emphasiseNumbers(message)}</span>
 			</div>
 			<div className="monitor-alert-actions">
+				<button type="button" className="monitor-alert-action" onClick={() => { onOpenMonitor(); dismiss(); }}>
+					查看
+				</button>
 				<button type="button" className="monitor-alert-close" onClick={dismiss} aria-label="关闭提醒">
 					<X size={14} aria-hidden="true" />
 				</button>

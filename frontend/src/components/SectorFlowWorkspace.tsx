@@ -429,7 +429,7 @@ export function SectorFlowWorkspace({ config, refreshKey, onAskAI }: Props) {
 					<header>
 						<div>
 							<h3>{chartMode === 'fund' ? '资金曲线' : '板块价格分时'}</h3>
-							<small>{chartMode === 'fund' ? '资金流向趋势研判' : '板块价格趋势研判'}</small>
+							<small>{chartMode === 'fund' ? '资金流向趋势研判' : '板块价格趋势研判'}{tradeDate ? ` · ${tradeDate}` : ''}</small>
 						</div>
 						<div className="sector-flow-chart-head">
 							<button type="button" className="sector-flow-button" onClick={() => setSelection([])} disabled={!selection.length}><X size={16} aria-hidden="true" />清空曲线</button>

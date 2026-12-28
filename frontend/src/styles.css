@@ -1033,11 +1033,14 @@ a:focus-visible {
 
 .trading-layout {
 	display: grid;
-	grid-template-columns: 220px minmax(0, 1fr) 350px;
+	grid-template-columns: 204px minmax(0, 1fr) 332px;
 	gap: 12px;
 	align-items: start;
 	max-width: 1840px;
 	margin: 0 auto;
+}
+@media (max-width: 1440px) {
+	.trading-layout { grid-template-columns: 192px minmax(0, 1fr) 310px; }
 }
 
 .theme-rail,
@@ -1052,8 +1055,18 @@ a:focus-visible {
 }
 
 .theme-rail {
+	position: sticky;
+	top: 12px;
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100vh - 28px);
 	min-width: 0;
 	overflow: hidden;
+}
+.theme-rail > .theme-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
 }
 
 .rail-heading {
@@ -1584,15 +1597,13 @@ a:focus-visible {
 
 .stock-table th,
 .stock-table td {
-	height: 46px;
-	padding: 8px 12px;
+	height: 44px;
+	padding: 7px 8px;
 	border-bottom: 1px solid var(--line-soft);
 	overflow: hidden;
-	/* 表头与列内容统一居中；各列按同一比例分宽，避免同类列一宽一窄显得偏 */
 	text-align: center;
 	vertical-align: middle;
 	white-space: nowrap;
-	width: 12.5%;
 }
 
 .stock-table th {
@@ -7679,7 +7690,7 @@ a:focus-visible {
 /* 行情总览：独立信息架构，统一展示真实行情、资金、榜单与研究证据。 */
 .market-overview-workspace {
 	display: grid;
-	grid-template-columns: 226px minmax(0, 1fr);
+	grid-template-columns: 184px minmax(0, 1fr);
 	min-height: calc(100vh - 154px);
 	max-width: 1840px;
 	margin: 0 auto;
@@ -7694,7 +7705,9 @@ a:focus-visible {
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
-	padding: 12px 12px;
+	max-height: calc(100vh - 120px);
+	overflow-y: auto;
+	padding: 10px 10px;
 	border-right: 1px solid var(--line);
 	background: linear-gradient(180deg, var(--theme-surface-soft, #f8fafc), var(--theme-surface-soft, #f2f6fa));
 }
@@ -7703,8 +7716,8 @@ a:focus-visible {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	min-height: 48px;
-	padding: 0 8px 12px;
+	min-height: 40px;
+	padding: 0 6px 10px;
 	border-bottom: 1px solid var(--line-soft);
 	color: var(--theme-blue, #2476d2);
 }
@@ -7712,18 +7725,18 @@ a:focus-visible {
 .market-overview-nav > header > div { display: grid; gap: 6px; }
 .market-overview-nav > header span { color: var(--theme-muted, #718096); font-size: var(--fs-caption); font-weight: 700; letter-spacing: var(--tracking-eyebrow); }
 .market-overview-nav > header strong { color: var(--theme-text, #26384e); font-size: var(--fs-body); }
-.market-overview-nav > section { margin-top: 12px; }
-.market-overview-nav h2 { margin: 0 8px 6px; color: var(--theme-muted, #718096); font-size: var(--fs-caption); font-weight: 700; letter-spacing: 0.01em; }
-.market-overview-nav > section > div { display: grid; gap: 3px; }
+.market-overview-nav > section { margin-top: 10px; }
+.market-overview-nav h2 { margin: 0 8px 5px; color: var(--theme-muted, #718096); font-size: var(--fs-caption); font-weight: 700; letter-spacing: 0.01em; }
+.market-overview-nav > section > div { display: grid; gap: 2px; }
 
 .market-overview-nav button {
 	display: grid;
-	grid-template-columns: 22px minmax(0, 1fr) auto;
+	grid-template-columns: 18px minmax(0, 1fr) auto;
 	align-items: center;
 	gap: 8px;
 	width: 100%;
-	min-height: 45px;
-	padding: 8px 8px;
+	min-height: 36px;
+	padding: 6px 8px;
 	border: 1px solid transparent;
 	border-radius: 8px;
 	background: transparent;
@@ -7735,13 +7748,13 @@ a:focus-visible {
 .market-overview-nav button:hover { background: var(--theme-surface, #ffffff); color: var(--theme-muted, #3f5f80); }
 .market-overview-nav button.active { border-color: var(--theme-blue-line, #bfd3e8); background: var(--theme-surface, #ffffff); color: var(--theme-blue, #2476d2); box-shadow: 0 5px 14px var(--theme-shadow, rgba(39, 89, 139, .08)); }
 .market-overview-nav button > span { display: grid; gap: 2px; min-width: 0; }
-.market-overview-nav button strong { color: var(--theme-text, #34465b); font-size: var(--fs-body); }
-.market-overview-nav button small { color: var(--theme-subtle, #8a96a5); font-size: var(--fs-desc); line-height: var(--lh-snug); overflow-wrap: anywhere; white-space: normal; }
+.market-overview-nav button strong { color: var(--theme-text, #34465b); font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.market-overview-nav button small { display: none; }
 .market-overview-nav button em { padding: 2px 4px; border-radius: 999px; background: var(--theme-surface-soft, #edf1f5); color: var(--theme-subtle, #8a96a5); font-size: var(--fs-desc); font-style: normal; white-space: nowrap; }
 .market-overview-nav button.active em { background: var(--theme-blue-soft, #e9f3ff); color: var(--theme-blue, #4f7da9); }
 
 .market-overview-main { font-size: var(--fs-body); min-width: 0; padding: 16px; background: var(--theme-surface-soft, #f7f9fc); }
-.market-overview-hero { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 68px; padding: 0 4px 12px; }
+.market-overview-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; min-height: 60px; padding: 0 4px 12px; }
 .market-overview-hero > div:first-child { display: grid; gap: 4px; }
 .market-overview-hero > div:first-child > span { margin-bottom: 2px; }
 .market-overview-hero > div:first-child > span { color: var(--theme-blue, #2476d2); font-size: var(--fs-caption); font-weight: 700; letter-spacing: var(--tracking-eyebrow); }
@@ -7862,7 +7875,7 @@ a:focus-visible {
 .market-margin-legend .lending { color: var(--theme-green, #269b76); }
 .market-margin-chart-wrap { position: relative; min-height: 380px; padding: 8px 12px 0; }
 .market-margin-chart { display: block; width: 100%; height: 380px; overflow: visible; }
-.market-margin-grid { stroke: var(--theme-subtle, #e8edf3); stroke-width: 1; }
+.market-margin-grid { stroke: var(--theme-line-soft, #e8edf3); stroke-width: 1; }
 .market-margin-axis { fill: var(--theme-muted, #8290a0); font-family: var(--font-num); font-size: var(--fs-desc); }
 .market-margin-area { fill: url(#marginBalanceArea); }
 .market-margin-line { fill: none; stroke-width: 2.1; vector-effect: non-scaling-stroke; }
@@ -8013,6 +8026,10 @@ a:focus-visible {
 }
 .market-data-table > header,
 .market-data-table > article { display: grid; align-items: center; gap: 8px; min-width: 900px; padding: 8px 12px; }
+.market-data-table > header > :first-child,
+.market-data-table > article > :first-child { text-align: left; }
+.market-data-table > header > :not(:first-child),
+.market-data-table > article > :not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .market-data-table > header { min-height: 35px; background: var(--theme-surface-soft, #f7f9fc); color: var(--theme-muted, #8390a0); font-size: var(--fs-desc); }
 .market-data-table > article { min-height: 52px; border-top: 1px solid var(--line-soft); color: var(--theme-muted, #68798d); font-family: var(--font-num); font-size: var(--fs-body); }
 /* 行情总览的列表行此前没有任何悬停反馈：鼠标扫过去毫无动静，
@@ -8513,9 +8530,11 @@ a:focus-visible {
 	font-size: var(--fs-caption);
 	font-weight: 500;
 	line-height: 1.35;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
 	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	white-space: normal;
 }
 .monitor-alert-toast.critical .monitor-alert-body span { border-color: var(--theme-red-line, #edc7ca); background: var(--theme-red-soft, #fff0f1); color: var(--theme-red, #c4313b); }
 /* 数值再重一档：扫一眼就能拿到「涨了多少、阈值多少」。 */
