@@ -22,7 +22,7 @@
 .portfolio-optimization-timeline li.done { color:var(--theme-blue, #2476d2); }
 .portfolio-optimization-timeline li.skipped { color:var(--muted); }
 .portfolio-optimization-timeline li.skipped small { display:block; font-size: var(--fs-desc); font-weight: 400; }
-.portfolio-optimization-timeline li.done .portfolio-optimization-node { color:#fff; border-color:var(--theme-blue, #2476d2); background:var(--theme-blue, #2476d2); }
+.portfolio-optimization-timeline li.done .portfolio-optimization-node { color:var(--theme-on-emphasis, #fff); border-color:var(--theme-blue-solid, #2476d2); background:var(--theme-blue-solid, #2476d2); }
 .portfolio-optimization-timeline li.active { color:var(--theme-blue, #2476d2); font-weight: 700; }
 .portfolio-optimization-timeline li.active .portfolio-optimization-node { border-color:var(--theme-blue, #2476d2); box-shadow:0 0 0 4px var(--theme-blue-soft, #eaf3ff); }
 .portfolio-optimization-timeline li.paused { color:var(--theme-amber, #a76b0b); font-weight: 600; }
@@ -74,7 +74,7 @@
 .portfolio-optimization-scores caption { text-align:left; margin:16px 0 8px; }
 .portfolio-optimization-apply { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
 .portfolio-optimization-apply small { flex:1; min-width:200px; color:var(--muted); font-size: var(--fs-desc); line-height: var(--lh-reading); }
-.portfolio-optimization-apply > button { padding:8px 12px; border:1px solid var(--theme-blue, #2476d2); border-radius:8px; background:var(--theme-blue, #2476d2); color:#fff; font-size: var(--fs-body); cursor:pointer; }
+.portfolio-optimization-apply > button { padding:8px 12px; border:1px solid var(--theme-blue-solid, #2476d2); border-radius:8px; background:var(--theme-blue-solid, #2476d2); color:var(--theme-on-emphasis, #fff); font-size: var(--fs-body); cursor:pointer; }
 .portfolio-optimization-apply > button:disabled { opacity:.6; cursor:default; }
 .portfolio-optimization-apply > button:not(.primary) { background:var(--theme-surface, #fff); color:var(--theme-blue, #2476d2); }
 @container portfolio-report (max-width:600px) {

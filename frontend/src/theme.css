@@ -24,6 +24,7 @@
 	--theme-on-emphasis: #ffffff;
 	--theme-surface: var(--surface);
 	--theme-surface-soft: var(--surface-2);
+	--theme-surface-3: var(--surface-3);
 	--theme-surface-muted: var(--surface-3);
 	--theme-surface-strong: #30363c;
 	--theme-line: var(--line);

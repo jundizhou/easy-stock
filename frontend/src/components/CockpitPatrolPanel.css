@@ -1106,7 +1106,7 @@
 }
 
 .emotion-tick {
-	stroke: var(--line-strong);
+	stroke: var(--theme-line, var(--line));
 	stroke-width: 1.4;
 }
 
@@ -1188,7 +1188,7 @@
 	bottom: 0;
 	left: 50%;
 	width: 1px;
-	background: var(--line-strong);
+	background: var(--theme-line, var(--line));
 	content: '';
 }
 

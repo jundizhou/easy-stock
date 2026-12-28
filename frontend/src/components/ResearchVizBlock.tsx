@@ -79,8 +79,9 @@ export function ResearchSotpCard({ data, className = '' }: { data: ResearchVizSo
 			</header>
 			<div className="rviz-sotp-list">
 				{data.items.map((item, idx) => {
-					const pct = item.share !== undefined ? Math.max(4, Math.min(100, (item.share / Math.max(maxShare, 100)) * 100)) : Math.max(12, 100 - idx * 18);
-					const barWidth = item.share !== undefined ? Math.max(5, Math.min(100, item.share)) : pct;
+					const barWidth = item.share !== undefined
+						? Math.max(5, Math.min(100, (item.share / Math.max(maxShare, 100)) * 100))
+						: Math.max(12, 100 - idx * 18);
 					const fill = BAR_PALETTE[item.color || 'teal'] || BAR_PALETTE.teal;
 					return (
 						<div key={`${item.name}-${idx}`} className="rviz-sotp-row">
@@ -283,11 +284,11 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 					})}
 
 					{hasLine && lineCoords.length >= 2 && (
-						<path d={linePath} fill="none" stroke="#e11d48" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+						<path d={linePath} fill="none" stroke="var(--up, #e11d48)" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
 					)}
 					{lineCoords.map((pt) => {
 						const positive = pt.value > 0;
-						const dotColor = positive ? '#0d9488' : '#e11d48';
+						const dotColor = positive ? 'var(--up, #e11d48)' : 'var(--down, #14865f)';
 						const isLastOrHovered = hoveredIdx === pt.idx || pt.idx === lineCoords[lineCoords.length - 1].idx;
 						const barVal = points[pt.idx]?.bar;
 						let labelY = Math.max(14, pt.y - 10);
@@ -305,7 +306,7 @@ export function ResearchComboChart({ data, className = '' }: { data: ResearchViz
 						}
 						return (
 							<g key={`lp-${pt.idx}`} pointerEvents="none">
-								<circle cx={pt.x} cy={pt.y} r={isLastOrHovered ? 4.5 : 3.5} fill="#ffffff" stroke={dotColor} strokeWidth={2.2} />
+								<circle cx={pt.x} cy={pt.y} r={isLastOrHovered ? 4.5 : 3.5} fill="var(--theme-surface, #ffffff)" stroke={dotColor} strokeWidth={2.2} />
 								{(isLastOrHovered || lineCoords.length <= 5) && (
 									<text
 										x={pt.x}
@@ -370,15 +371,17 @@ export function ResearchVizDashboard({ spec }: { spec: ResearchVizSpec }) {
 	const exportImage = async () => {
 		if (!containerRef.current || exporting) return;
 		setExporting(true);
+		const targetEl = containerRef.current;
+		targetEl.setAttribute('data-rviz-exporting', '1');
 		try {
 			const { default: html2canvas } = await import('html2canvas');
 			const surfaceBg = window.getComputedStyle(document.documentElement).getPropertyValue('--theme-surface').trim() || '#ffffff';
-			const canvas = await html2canvas(containerRef.current, {
+			const canvas = await html2canvas(targetEl, {
 				scale: 2,
 				backgroundColor: surfaceBg,
 				useCORS: true,
 				onclone: (doc) => {
-					const cloned = doc.querySelector('[data-testid="research-viz-dashboard"]') as HTMLElement | null;
+					const cloned = doc.querySelector('[data-rviz-exporting="1"]') as HTMLElement | null;
 					if (cloned) {
 						cloned.style.padding = '16px';
 						cloned.style.background = surfaceBg;
@@ -393,31 +396,30 @@ export function ResearchVizDashboard({ spec }: { spec: ResearchVizSpec }) {
 		} catch {
 			// Export is a convenience action; never crash the chat message.
 		} finally {
+			targetEl.removeAttribute('data-rviz-exporting');
 			setExporting(false);
 		}
 	};
 
 	return (
 		<div ref={containerRef} className="rviz-dashboard" data-testid="research-viz-dashboard">
-			{(spec.title || spec.subtitle) && (
-				<header className="rviz-dashboard-head">
-					<div>
-						{spec.title && <h3>{spec.title}</h3>}
-						{spec.subtitle && <p>{spec.subtitle}</p>}
-					</div>
-					<button
-						type="button"
-						className="rviz-export-btn"
-						data-html2canvas-ignore="true"
-						disabled={exporting}
-						onClick={() => void exportImage()}
-						title="导出研报看板为 PNG 图片"
-					>
-						{exporting ? <LoaderCircle size={13} className="spin" /> : <Download size={13} />}
-						<span>{exporting ? '导出中…' : '导出卡片'}</span>
-					</button>
-				</header>
-			)}
+			<header className="rviz-dashboard-head">
+				<div>
+					{spec.title && <h3>{spec.title}</h3>}
+					{spec.subtitle && <p>{spec.subtitle}</p>}
+				</div>
+				<button
+					type="button"
+					className="rviz-export-btn"
+					data-html2canvas-ignore="true"
+					disabled={exporting}
+					onClick={() => void exportImage()}
+					title="导出研报看板为 PNG 图片"
+				>
+					{exporting ? <LoaderCircle size={13} className="spin" /> : <Download size={13} />}
+					<span>{exporting ? '导出中…' : '导出卡片'}</span>
+				</button>
+			</header>
 			{spec.kpis && <ResearchKpiGrid items={spec.kpis} />}
 			{hasPair ? (
 				<div className="rviz-bento-pair">

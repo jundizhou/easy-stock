@@ -86,6 +86,7 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 	const [secrets, setSecrets] = useState<Record<SecretKey, string>>(emptySecrets);
 	const [clearSecrets, setClearSecrets] = useState<Set<SecretKey>>(new Set());
 	const [state, setState] = useState<'idle' | 'loading' | 'saving' | 'saved' | 'error'>('idle');
+	const [reloadNonce, setReloadNonce] = useState(0);
 	const [message, setMessage] = useState('');
 	const [testState, setTestState] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
 	const [testResult, setTestResult] = useState<LLMConnectionTestResult | null>(null);
@@ -187,7 +188,7 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 			cancelled = true;
 			modelFetchSequence.current += 1;
 		};
-	}, [config, open]);
+	}, [config, open, reloadNonce]);
 
 	useEffect(() => {
 		if (!open || !window.aStock?.getRuntimeLogStatus) {
@@ -581,6 +582,16 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 				{state === 'loading' && <div className="settings-loading"><LoaderCircle className="spin" size={22} /><span>读取本机设置</span></div>}
 				{state !== 'loading' && (
 					<form ref={formRef} className="settings-form" onSubmit={save}>
+						{state === 'error' && !settings && (
+							<div className="settings-load-error" role="alert">
+								<CircleAlert size={18} />
+								<span>{message || '读取本机设置失败'}</span>
+								<button type="button" onClick={() => setReloadNonce((current) => current + 1)}>
+									<RefreshCw size={14} />
+									重试读取
+								</button>
+							</div>
+						)}
 						<fieldset className="settings-form-fields" disabled={saving}>
 						<AgentSettingsPanel config={config} open={open} agent={agent} disabled={saving} />
 
@@ -632,7 +643,7 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 						</div>
 
 						<SettingsSection title="大V复盘自动化" description="按平台管理多套采集配置，每个大V订阅可以绑定其中一套。" icon={<Clock3 size={18} />}>
-							<div className="review-profile-tabs">{reviewPlatformIDs.map((source) => <button type="button" className={reviewSource === source ? 'active' : ''} onClick={() => setReviewSource(source)} key={source}>{reviewSourceLabel(source)}<em>{reviewProfiles.filter((profile) => profile.source === source).length}</em></button>)}</div>
+							<div className="review-profile-tabs" role="tablist" aria-label="复盘平台">{reviewPlatformIDs.map((source) => <button type="button" role="tab" aria-selected={reviewSource === source} className={reviewSource === source ? 'active' : ''} onClick={() => setReviewSource(source)} key={source}>{reviewSourceLabel(source)}<em>{reviewProfiles.filter((profile) => profile.source === source).length}</em></button>)}</div>
 							<div className="review-profile-list">
 								{reviewProfiles.filter((profile) => profile.source === reviewSource).map((profile) => <ReviewProfileCard config={config} zsxqStatus={profile.source === 'zsxq' ? zsxqSource : undefined} onZsxqAuthorized={() => void refreshZsxqSource()} profile={profile} browserAuthStatus={browserAuthStatuses[profile.id]} openingBrowser={openingBrowserProfile === profile.id} onOpenBrowserLogin={() => void openReviewSourceLogin(profile)} onChange={(patch) => updateReviewProfile(profile.id, patch)} onRemove={() => removeReviewProfile(profile.id)} canRemove key={profile.id} />)}
 								{!reviewProfiles.some((profile) => profile.source === reviewSource) && <div className="review-profile-empty"><strong>还没有{reviewSourceLabel(reviewSource)}配置</strong><span>可以添加多套配置，并让不同大V订阅使用不同登录态或同步时段。</span></div>}
@@ -664,16 +675,16 @@ export function SettingsDrawer({ config, open, initialSection, onClose, onSaved 
 						</SettingsSection>
 
 						<footer className="settings-footer">
-							<div className={`settings-message ${state}`} role={state === 'error' ? 'alert' : 'status'}>{state === 'saved' && <CheckCircle2 size={15} />}{state === 'error' && <CircleAlert size={15} />}<span>{message || '留空的模型密钥会保留已保存的值。'}</span></div>
+							<div className={`settings-message ${state}`} role={state === 'error' ? 'alert' : 'status'}>{state === 'saved' && <CheckCircle2 size={15} />}{state === 'error' && <CircleAlert size={15} />}<span>{state === 'error' && !settings ? '设置尚未加载，请先重试读取。' : (message || '留空的模型密钥会保留已保存的值。')}</span></div>
 							<button type="button" onClick={closeSettings} disabled={saving}>取消</button>
-							{!agent.ready && !agent.loading && !agent.dirty && <button type="button" onClick={() => void saveWithoutAgent()} disabled={!config || !notifications || saving}>{state === 'saving' ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}仅保存模型与引擎设置</button>}
-							<button type="submit" className="settings-save" data-llm-setup-target="save" disabled={!config || !notifications || !agent.ready || agent.loading || saving}>{state === 'saving' ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}保存设置</button>
+							{!agent.ready && !agent.loading && !agent.dirty && <button type="button" data-llm-setup-target="save" onClick={() => void saveWithoutAgent()} disabled={!config || !notifications || saving}>{state === 'saving' ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}仅保存模型与引擎设置</button>}
+							<button type="submit" className="settings-save" data-llm-setup-target={!agent.ready && !agent.loading && !agent.dirty ? undefined : 'save'} disabled={!config || !notifications || !agent.ready || agent.loading || saving}>{state === 'saving' ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}保存设置</button>
 						</footer>
 						</fieldset>
 					</form>
 				)}
 			</aside>
-			{llmSetupTourOpen && <LLMSetupTour formRef={formRef} canContinue={[Boolean(provider && baseURL.trim()), provider === 'custom' || Boolean((profileKeyValues[activeLLMProfileID] || '').trim()) || Boolean(selectedLLMProfile?.api_key.configured && !clearProfileKeys.has(activeLLMProfileID)), Boolean(model.trim()), Boolean(config && notifications && agent.ready && !agent.loading)]} busy={saving} error={state === 'error' ? message : undefined} onDismiss={() => setLLMSetupTourDismissed(true)} onSave={() => formRef.current?.requestSubmit()} />}
+			{llmSetupTourOpen && <LLMSetupTour formRef={formRef} canContinue={[Boolean(provider && baseURL.trim()), provider === 'custom' || Boolean((profileKeyValues[activeLLMProfileID] || '').trim()) || Boolean(selectedLLMProfile?.api_key.configured && !clearProfileKeys.has(activeLLMProfileID)), Boolean(model.trim()), Boolean(config && notifications && (agent.ready || (!agent.loading && !agent.dirty)))]} busy={saving} error={state === 'error' ? message : (!agent.ready && agent.loadError ? agent.loadError : undefined)} onDismiss={() => setLLMSetupTourDismissed(true)} onSave={() => { if (!agent.ready && !agent.dirty) void saveWithoutAgent(); else formRef.current?.requestSubmit(); }} />}
 		</div>
 	);
 }
