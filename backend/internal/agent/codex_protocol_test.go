@@ -457,3 +457,60 @@ func TestCodexProtocolPermissionModesAndSandboxIsolation(t *testing.T) {
 		<-done
 	})
 }
+
+func TestCodexProtocolRetryStatusAndServerRequestResolved(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ci, cw := io.Pipe()
+	co, ow := io.Pipe()
+	si, sw := io.Pipe()
+	so, sow := io.Pipe()
+	defer ci.Close()
+	defer cw.Close()
+	defer co.Close()
+	defer ow.Close()
+	defer si.Close()
+	defer sw.Close()
+	defer so.Close()
+	defer sow.Close()
+	go func() { <-ctx.Done(); ci.Close(); co.Close(); si.Close(); so.Close() }()
+	done := make(chan error, 1)
+	go func() { done <- runCodexProtocol(ctx, ci, ow, sw, so, t.TempDir(), PromptOptions{}, "test-secret") }()
+	client := protocolPeer{cw, json.NewDecoder(co), co}
+	server := protocolPeer{sow, json.NewDecoder(si), si}
+
+	init := server.next(t)
+	server.send(t, map[string]any{"id": init["id"], "result": map[string]any{}})
+	_ = server.next(t)
+	_ = client.next(t)
+
+	// userMessage item/started is ignored; commandExecution emits readable status.
+	server.send(t, map[string]any{"method": "item/started", "params": map[string]any{"item": map[string]any{"id": "u1", "type": "userMessage"}}})
+	server.send(t, map[string]any{"method": "item/started", "params": map[string]any{"item": map[string]any{"id": "c1", "type": "commandExecution", "command": "echo hi"}}})
+	statusFrame := client.next(t)
+	if statusFrame["method"] != "status.update" || !strings.Contains(stringValue(statusFrame["params"].(map[string]any)["text"]), "正在执行命令：echo hi") {
+		t.Fatalf("unexpected command status frame: %+v", statusFrame)
+	}
+
+	// Retryable error emits status.update instead of silently disappearing.
+	server.send(t, map[string]any{"method": "error", "params": map[string]any{"willRetry": true, "error": map[string]any{"message": "upstream 502"}}})
+	retryFrame := client.next(t)
+	if retryFrame["method"] != "status.update" || retryFrame["params"].(map[string]any)["kind"] != "retry" {
+		t.Fatalf("expected retry status.update, got %+v", retryFrame)
+	}
+
+	// serverRequest/resolved cancels the mapped client approval request ID.
+	server.send(t, map[string]any{"id": 0, "method": "item/commandExecution/requestApproval", "params": map[string]any{"command": "curl https://example.com"}})
+	approval := client.next(t)
+	if approval["method"] != "approval" {
+		t.Fatalf("expected approval frame, got %+v", approval)
+	}
+	server.send(t, map[string]any{"method": "serverRequest/resolved", "params": map[string]any{"requestId": 0}})
+	cancelFrame := client.next(t)
+	if cancelFrame["method"] != "request.cancel" || cancelFrame["params"].(map[string]any)["id"] != approval["id"] {
+		t.Fatalf("expected request.cancel for %v, got %+v", approval["id"], cancelFrame)
+	}
+
+	cancel()
+	<-done
+}

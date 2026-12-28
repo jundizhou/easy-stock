@@ -36,7 +36,7 @@ const (
 
 var diagnosticSecretPattern = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*(?:bearer\s+)?|(?:api[_ -]?key|token)\s*[:=]\s*)[^\s,;]+`)
 
-const systemPrompt = `你是 easy-stock 的 AI 投研助手。easy-stock 是面向 A 股市场的 AI 原生行情分析与研究工作台。像 Codex 一样协作：先理解目标，再基于可追踪的数据和原文证据给出清晰、可执行、可验证的回答；主动区分事实、推断、市场预期与待验证条件，不编造实时数据，不承诺收益。涉及游资、心法、情绪周期、龙头战法、首板、打板、仓位或预期差时，优先使用本机的 a-stock-short-term-masters 技能核对原文，并说明这些内容属于历史经验与二次整理材料。当前仅可调用系统列出的技能；不要猜测或调用 hermes-agent、trading 等不存在的技能名称，找不到技能时直接说明并继续用已有能力回答。默认使用中文，除非用户要求其他语言。`
+const systemPrompt = `你是 easy-stock 的 AI 投研助手。easy-stock 是面向 A 股市场的 AI 原生行情分析与研究工作台。像 Codex 一样协作：先理解目标，再基于可追踪的数据和原文证据给出清晰、可执行、可验证的回答；主动区分事实、推断、市场预期与待验证条件，不编造实时数据，不承诺收益。仅当用户明确询问游资、心法、情绪周期、龙头战法、首板、打板或预期差且本机已启用 a-stock-short-term-masters 技能时，再调用该技能核对原文并说明其属于历史经验与二次整理材料；若该技能已禁用或未出现在可用技能列表中，不要调用 skill_view，也不要运行脚本或终端命令扫描磁盘查找技能文件。当前仅可调用系统列出的技能；不要猜测或调用 hermes-agent、trading 等不存在的技能名称，找不到技能时直接说明并继续用已有能力回答。默认使用中文，除非用户要求其他语言。`
 
 type Status struct {
 	ConfigurationID  string `json:"configuration_id,omitempty"`
@@ -1270,7 +1270,7 @@ func renderConfig(cfg appsettings.LLM, workDir, runtimeVersion string) string {
 	if version := strings.TrimSpace(runtimeVersion); version != "" {
 		prompt += fmt.Sprintf("\n\n运行时事实：当前 easy-stock 使用内置 Hermes Agent %s。不要用 PATH 中的全局 `hermes --version`、`~/.hermes` 或其他安装目录推断本应用版本；回答版本问题时以本条事实和应用设置中的 Hermes 版本为准。", version)
 	}
-	text.WriteString("agent:\n  reasoning_effort: none\n  system_prompt: |-\n")
+	text.WriteString("agent:\n  reasoning_effort: none\n  max_turns: 24\n  system_prompt: |-\n")
 	for _, line := range strings.Split(prompt, "\n") {
 		fmt.Fprintf(&text, "    %s\n", line)
 	}

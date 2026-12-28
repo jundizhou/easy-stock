@@ -256,4 +256,78 @@ describe('Agent TUI gateway client', () => {
 		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'message.complete', payload: { content: '完成' } } });
 		await expect(promise).resolves.toEqual({ content: '完成', agentSessionID: 'stored-full' });
 	});
+
+	it('rejects unsupported server requests with -32601, handles id=0 approvals, and propagates request.cancel', async () => {
+		vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+		const cancelled: string[] = [];
+		const approvals: Array<{ id: string; respond: (choice: 'once' | 'session' | 'deny') => void }> = [];
+		const statuses: string[] = [];
+		const promise = streamAgentPrompt({
+			config: { backendUrl: 'http://127.0.0.1:20001', token: '' },
+			prompt: '分析个股',
+			onStatus: (s) => { if (s.text) statuses.push(s.text); },
+			onApproval: (req, respond) => { approvals.push({ id: req.requestID, respond }); },
+			onRequestCancel: (id) => { cancelled.push(id); },
+		});
+		const socket = FakeWebSocket.instances[0]; socket.open();
+		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } });
+		const setup = JSON.parse(socket.sent[0]);
+		socket.receive({ jsonrpc: '2.0', id: setup.id, result: { session_id: 'live-10' } });
+
+		// Unsupported Hermes 1.0.8 server request (e.g. secret prompt) must fail fast with -32601.
+		socket.receive({ jsonrpc: '2.0', id: 'srq-secret-1', method: 'secret', params: { session_id: 'live-10', env_var: 'EXA_API_KEY' } });
+		expect(JSON.parse(socket.sent[2])).toEqual({
+			jsonrpc: '2.0',
+			id: 'srq-secret-1',
+			error: { code: -32601, message: '当前对话界面不支持此交互请求' },
+		});
+
+		// Numeric id 0 approval must not be skipped, and request.cancel must notify UI.
+		socket.receive({ jsonrpc: '2.0', id: 0, method: 'approval', params: { kind: 'network', host: 'hq.sinajs.cn' } });
+		expect(approvals).toHaveLength(1);
+		expect(approvals[0].id).toBe('0');
+		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'request.cancel', payload: { id: '0', reason: 'timeout' } } });
+		expect(cancelled).toEqual(['0']);
+
+		// Hermes kaomoji spinner is normalized to readable Chinese; tool.start includes context.
+		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'thinking.delta', payload: { text: 'ಠ_ಠ musing...' } } });
+		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'tool.start', payload: { name: 'web_search', context: '翱捷科技 财报' } } });
+		expect(statuses).toContain('模型正在深度思考…');
+		expect(statuses).toContain('正在联网检索：翱捷科技 财报');
+
+		socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'message.complete', payload: { content: '分析完毕' } } });
+		await expect(promise).resolves.toMatchObject({ content: '分析完毕' });
+	});
+
+	it('pauses the idle watchdog while waiting for user approval and aborts if stalled afterward', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+			let approve: ((choice: 'once' | 'session' | 'deny') => void) | undefined;
+			const promise = streamAgentPrompt({
+				config: { backendUrl: 'http://127.0.0.1:20001', token: '' },
+				prompt: '慢速任务',
+				idleTimeoutMs: 500,
+				onApproval: (_req, respond) => { approve = respond; },
+			});
+			const socket = FakeWebSocket.instances[0]; socket.open();
+			socket.receive({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } });
+			const setup = JSON.parse(socket.sent[0]);
+			socket.receive({ jsonrpc: '2.0', id: setup.id, result: { session_id: 'live-wd' } });
+
+			// Approval arrives -> watchdog pauses even well past 500ms.
+			socket.receive({ jsonrpc: '2.0', id: 'srq-a1', method: 'approval', params: { command: 'echo 1' } });
+			vi.advanceTimersByTime(2000);
+			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+
+			// User answers -> watchdog resumes and aborts if runtime goes silent for 500ms.
+			approve?.('once');
+			const rejection = expect(promise).rejects.toThrow(/长时间无响应/);
+			vi.advanceTimersByTime(600);
+			await rejection;
+			expect(socket.sent.some((frame) => JSON.parse(frame).method === 'session.interrupt')).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

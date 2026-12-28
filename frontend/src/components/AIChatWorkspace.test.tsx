@@ -57,11 +57,11 @@ describe('AIChatWorkspace tab persistence', () => {
 		expect(sameSection?.style.display).toBe('none');
 	});
 
-	it('renders Codex permission presets, shows Full Access warning, forwards permissionMode, and resets new chats to default', async () => {
+	it('renders Codex permission presets without warning banner, forwards permissionMode, and resets new chats to default', async () => {
 		vi.stubGlobal('fetch', stubSettingsResponse('codex'));
 		mockStreamAgentPrompt.mockResolvedValue({ content: '已完成', agentSessionID: 'codex:1' });
 
-		render(
+		const { container } = render(
 			<AIChatWorkspace
 				config={{ backendUrl: 'http://127.0.0.1:20001', token: 'tok' }}
 				refreshKey={0}
@@ -74,11 +74,13 @@ describe('AIChatWorkspace tab persistence', () => {
 			expect(Array.from(select.options).map((o) => o.value)).toEqual(['default', 'workspace_auto', 'full_access', 'read_only']);
 		});
 		expect(select.value).toBe('default');
-		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
 
 		fireEvent.change(select, { target: { value: 'full_access' } });
 		expect(select.value).toBe('full_access');
-		expect(screen.getByText(/Codex 将免审批并放开沙箱限制/)).toBeTruthy();
+		expect(container.querySelector('.ai-chat-permission-picker.mode-full_access')).not.toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
+		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
 
 		const textarea = screen.getByPlaceholderText(/向 Agent AI 描述任务/);
 		fireEvent.change(textarea, { target: { value: '检查项目状态' } });
@@ -97,13 +99,13 @@ describe('AIChatWorkspace tab persistence', () => {
 		await waitFor(() => {
 			expect(select.value).toBe('default');
 		});
-		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
 	});
 
-	it('renders only Hermes-supported permission presets without exposing fake sandbox modes', async () => {
+	it('renders only Hermes-supported permission presets without exposing fake sandbox modes or warning banner', async () => {
 		vi.stubGlobal('fetch', stubSettingsResponse('hermes'));
 
-		render(
+		const { container } = render(
 			<AIChatWorkspace
 				config={{ backendUrl: 'http://127.0.0.1:20001', token: 'tok' }}
 				refreshKey={0}
@@ -116,6 +118,63 @@ describe('AIChatWorkspace tab persistence', () => {
 			expect(Array.from(select.options).map((o) => o.value)).toEqual(['default', 'full_access']);
 		});
 		fireEvent.change(select, { target: { value: 'full_access' } });
-		expect(screen.getByText(/Hermes 将免审批执行命令与工具/)).toBeTruthy();
+		expect(select.value).toBe('full_access');
+		expect(container.querySelector('.ai-chat-permission-picker.mode-full_access')).not.toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
+		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
+	});
+
+	it('queues parallel approvals without overwriting earlier requests and removes cancelled cards', async () => {
+		vi.stubGlobal('fetch', stubSettingsResponse('codex'));
+		const responses: Array<{ id: string; choice: string }> = [];
+		let resolveTurn!: (value: { content: string; agentSessionID: string }) => void;
+		let capturedCallbacks: {
+			onApproval?: (req: { requestID: string; description?: string; command?: string }, respond: (c: 'once' | 'session' | 'deny') => void) => void;
+			onRequestCancel?: (id: string) => void;
+		} = {};
+		mockStreamAgentPrompt.mockImplementation((req: typeof capturedCallbacks) => {
+			capturedCallbacks = req;
+			return new Promise((resolve) => { resolveTurn = resolve; });
+		});
+
+		render(
+			<AIChatWorkspace
+				config={{ backendUrl: 'http://127.0.0.1:20001', token: 'tok' }}
+				refreshKey={0}
+				onOpenSettings={() => {}}
+			/>,
+		);
+
+		const textarea = await screen.findByPlaceholderText(/向 Agent AI 描述任务/);
+		await waitFor(() => expect((textarea as HTMLTextAreaElement).disabled).toBe(false));
+		fireEvent.change(textarea, { target: { value: '分析 688220' } });
+		fireEvent.click(screen.getByTitle('发送消息'));
+		await waitFor(() => expect(mockStreamAgentPrompt).toHaveBeenCalledTimes(1));
+
+		// Trigger 3 concurrent approval requests.
+		capturedCallbacks.onApproval?.({ requestID: 'req-1', description: '查询行情', command: 'curl quote' }, (choice) => responses.push({ id: 'req-1', choice }));
+		capturedCallbacks.onApproval?.({ requestID: 'req-2', description: '查询财报', command: 'curl f10' }, (choice) => responses.push({ id: 'req-2', choice }));
+		capturedCallbacks.onApproval?.({ requestID: 'req-3', description: '查询公告', command: 'curl notice' }, (choice) => responses.push({ id: 'req-3', choice }));
+
+		expect(await screen.findByText(/待确认 1 \/ 3/)).toBeTruthy();
+		expect(screen.getByText('查询行情')).toBeTruthy();
+
+		// Cancel req-2 in the background; queue shrinks cleanly.
+		capturedCallbacks.onRequestCancel?.('req-2');
+		expect(await screen.findByText(/待确认 1 \/ 2/)).toBeTruthy();
+
+		// Approve req-1 -> req-3 immediately surfaces without being lost.
+		fireEvent.click(screen.getByText('允许一次'));
+		expect(responses).toEqual([{ id: 'req-1', choice: 'once' }]);
+		expect(await screen.findByText('查询公告')).toBeTruthy();
+
+		fireEvent.click(screen.getByText('拒绝'));
+		expect(responses).toEqual([
+			{ id: 'req-1', choice: 'once' },
+			{ id: 'req-3', choice: 'deny' },
+		]);
+
+		resolveTurn({ content: '已完成分析', agentSessionID: 'codex:1' });
+		expect(await screen.findByText('已完成分析')).toBeTruthy();
 	});
 });

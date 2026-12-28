@@ -100,11 +100,16 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 	const [copiedID, setCopiedID] = useState('');
 	const [pendingMessageID, setPendingMessageID] = useState('');
 	const [activityStatus, setActivityStatus] = useState('正在理解问题并组织答案…');
-	const [approvalRequest, setApprovalRequest] = useState<{ description?: string; command?: string; respond: (choice: 'once' | 'session' | 'deny') => void } | null>(null);
+	const [activityTrail, setActivityTrail] = useState<string[]>([]);
+	const [sendingStartedAt, setSendingStartedAt] = useState<number | null>(null);
+	const [elapsedSeconds, setElapsedSeconds] = useState(0);
+	const [approvalQueue, setApprovalQueue] = useState<Array<{ id: string; description?: string; command?: string; respond: (choice: 'once' | 'session' | 'deny') => void }>>([]);
 	const [agentRuntime, setAgentRuntime] = useState('hermes');
 	const [draftPermissionMode, setDraftPermissionMode] = useState<ChatPermissionMode>('default');
-	const [clarifyRequest, setClarifyRequest] = useState<{ request: AgentClarifyRequest; respond: (answer: string) => void } | null>(null);
+	const [clarifyQueue, setClarifyQueue] = useState<Array<{ id: string; request: AgentClarifyRequest; respond: (answer: string) => void }>>([]);
 	const [clarifyDraft, setClarifyDraft] = useState('');
+	const approvalRequest = approvalQueue[0] || null;
+	const clarifyRequest = clarifyQueue[0] || null;
 	const abortRef = useRef<AbortController | null>(null);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const messageStageRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +147,18 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		const stage = messageStageRef.current;
 		stage?.scrollTo?.({ top: stage.scrollHeight, behavior: 'smooth' });
 	}, [activeConversation?.messages.length, sending]);
+
+	useEffect(() => {
+		if (!sending || sendingStartedAt === null) {
+			setElapsedSeconds(0);
+			return;
+		}
+		setElapsedSeconds(Math.max(0, Math.floor((Date.now() - sendingStartedAt) / 1000)));
+		const timer = window.setInterval(() => {
+			setElapsedSeconds(Math.max(0, Math.floor((Date.now() - sendingStartedAt) / 1000)));
+		}, 1000);
+		return () => window.clearInterval(timer);
+	}, [sending, sendingStartedAt]);
 
 	useEffect(() => {
 		const prompt = initialPrompt?.trim();
@@ -370,6 +387,8 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 		setActiveID(pendingConversation.id);
 		setDraft('');
 		setSending(true);
+		setSendingStartedAt(Date.now());
+		setActivityTrail([]);
 		const assistantID = createChatID('message');
 		const assistantMessage: ChatMessage = {
 			id: assistantID,
@@ -395,6 +414,8 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
             modelKey = chatModelKey(latest.llm, latest.active_llm_profile_id, runtime);
             const agentSessionID = resumableAgentSessionID(current, modelKey);
 			const permissionMode = effectiveChatPermissionMode(pendingConversation.permission_mode, runtime);
+			const responseTimeoutSec = latest.llm.response_timeout_seconds || 180;
+			const idleTimeoutMs = Math.min(Math.max(responseTimeoutSec * 1000, 120_000), 360_000);
 			const seedMessages = current.messages
 				.filter((message) => !message.error)
 				.slice(-40)
@@ -406,19 +427,39 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 				analysisID: current.analysis_id,
 				agentSessionID,
 				permissionMode,
+				idleTimeoutMs,
 				seedMessages,
 				signal: controller.signal,
 				module: 'ai-chat',
 				onUsage: (usage) => { void requestJSON(config, '/api/v1/settings/token-usage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ module: 'ai-chat', ...usage, runtime }) }); },
-				onStatus: (status) => setActivityStatus(status.text || (status.kind === 'process' ? '正在执行操作…' : '正在处理…')),
+				onStatus: (status) => {
+					const text = status.text || (status.kind === 'process' ? '正在执行操作…' : '正在处理…');
+					setActivityStatus(text);
+					if (status.kind === 'process' || status.kind === 'tool' || status.kind === 'retry') {
+						setActivityTrail((prev) => (prev[prev.length - 1] === text ? prev : [...prev.slice(-3), text]));
+					}
+				},
 				onApproval: (approval, respond) => {
-					setApprovalRequest({ description: approval.description, command: approval.command, respond });
+					setApprovalQueue((queue) => [...queue.filter((item) => item.id !== approval.requestID), {
+						id: approval.requestID,
+						description: approval.description,
+						command: approval.command,
+						respond,
+					}]);
 					setActivityStatus('等待你的授权后继续');
 				},
 				onClarify: (request, respond) => {
-					setClarifyRequest({ request, respond });
+					setClarifyQueue((queue) => [...queue.filter((item) => item.id !== request.requestID), {
+						id: request.requestID,
+						request,
+						respond,
+					}]);
 					setClarifyDraft('');
 					setActivityStatus('等待你选择后继续');
+				},
+				onRequestCancel: (requestID) => {
+					setApprovalQueue((queue) => queue.filter((item) => item.id !== requestID));
+					setClarifyQueue((queue) => queue.filter((item) => item.id !== requestID && !item.id.startsWith(`${requestID}:`)));
 				},
 				onSession: (agentSessionID) => setConversations((items) => items.map((conversation) => conversation.id === pendingConversation.id
 					? { ...conversation, agent_session_id: agentSessionID, agent_model_key: modelKey }
@@ -447,20 +488,37 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 					: conversation));
 			}
 		} finally {
-			setApprovalRequest(null);
-			setClarifyRequest(null);
+			setApprovalQueue([]);
+			setClarifyQueue([]);
 			setClarifyDraft('');
 			setActivityStatus('正在理解问题并组织答案…');
+			setActivityTrail([]);
+			setSendingStartedAt(null);
 			if (abortRef.current === controller) abortRef.current = null;
 			setSending(false);
 			setPendingMessageID('');
 		}
 	};
 
+	const respondApproval = (choice: 'once' | 'session' | 'deny') => {
+		const currentApproval = approvalQueue[0];
+		if (!currentApproval) return;
+		currentApproval.respond(choice);
+		setApprovalQueue((queue) => queue.filter((item) => item.id !== currentApproval.id));
+		setActivityStatus(
+			choice === 'deny'
+				? '已拒绝操作，等待 AI 返回说明…'
+				: choice === 'session'
+					? '本次会话已授权，继续执行…'
+					: '正在继续执行…',
+		);
+	};
+
 	const answerClarify = (answer: string) => {
-		if (!clarifyRequest || !answer.trim()) return;
-		clarifyRequest.respond(answer.trim());
-		setClarifyRequest(null);
+		const currentClarify = clarifyQueue[0];
+		if (!currentClarify || !answer.trim()) return;
+		currentClarify.respond(answer.trim());
+		setClarifyQueue((queue) => queue.filter((item) => item.id !== currentClarify.id));
 		setClarifyDraft('');
 		setActivityStatus('已收到你的选择，继续执行…');
 	};
@@ -468,9 +526,11 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 	const stop = () => {
 		abortRef.current?.abort();
 		abortRef.current = null;
-		setApprovalRequest(null);
-		setClarifyRequest(null);
+		setApprovalQueue([]);
+		setClarifyQueue([]);
 		setClarifyDraft('');
+		setActivityTrail([]);
+		setSendingStartedAt(null);
 		setSending(false);
 		setPendingMessageID('');
 	};
@@ -525,7 +585,7 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 										<header><strong>{message.role === 'user' ? '你' : 'AI 助手'}</strong><time>{formatMessageTime(message.created_at)}</time></header>
 										{message.role === 'assistant' && <AIThinkingPanel content={message.reasoning} pending={pending} />}
 										{message.content && <MessageContent content={message.content} markdown={message.role === 'assistant' && !message.error} />}
-										{pending && <div className="ai-answering" role="status" aria-live="polite"><span className="ai-answering-bars" aria-hidden="true"><i /><i /><i /><i /></span><strong>{clarifyRequest ? '等待你的选择' : approvalRequest ? '等待授权' : 'AI 正在回答'}</strong><small>{approvalRequest ? '执行此操作需要你的确认' : activityStatus}</small></div>}
+										{pending && <div className="ai-answering" role="status" aria-live="polite"><span className="ai-answering-bars" aria-hidden="true"><i /><i /><i /><i /></span><strong>{clarifyRequest ? '等待你的选择' : approvalRequest ? '等待授权' : 'AI 正在回答'}{elapsedSeconds > 0 ? ` · ${formatElapsedDuration(elapsedSeconds)}` : ''}</strong><small>{approvalRequest ? (approvalQueue.length > 1 ? `还有 ${approvalQueue.length} 项操作等待确认` : '执行此操作需要你的确认') : activityStatus}</small>{activityTrail.length > 1 && !approvalRequest && !clarifyRequest && <span className="ai-answering-trail">{activityTrail.slice(0, -1).join(' → ')}</span>}</div>}
 										{!pending && message.content && <button type="button" className="ai-copy-message" onClick={() => void copyMessage(message)}>{copiedID === message.id ? <Check size={13} /> : <Copy size={13} />}{copiedID === message.id ? '已复制' : '复制'}</button>}
 									</div>
 								</article>
@@ -536,8 +596,8 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 				</div>
 
 				<form className="ai-composer-wrap" onSubmit={(event) => void sendMessage(event)}>
-					{sending && approvalRequest && <div className="ai-approval-card" role="alert"><strong>AI 请求执行外部操作</strong><p>{approvalRequest.description || '该操作可能修改本机文件或运行命令。'}</p>{approvalRequest.command && <code>{approvalRequest.command}</code>}<div><button type="button" onClick={() => { approvalRequest.respond('once'); setApprovalRequest(null); setActivityStatus('正在继续执行…'); }}>允许一次</button><button type="button" onClick={() => { approvalRequest.respond('session'); setApprovalRequest(null); setActivityStatus('本次会话已授权，继续执行…'); }}>本次会话允许</button><button type="button" className="deny" onClick={() => { approvalRequest.respond('deny'); setApprovalRequest(null); setActivityStatus('已拒绝操作，等待 AI 返回说明…'); }}>拒绝</button></div></div>}
-					{sending && clarifyRequest && <div className="ai-clarify-card" role="alert"><strong>AI 需要你的选择</strong><p>{clarifyRequest.request.question}</p>{clarifyRequest.request.choices.length > 0 && <div className="ai-clarify-choices">{clarifyRequest.request.choices.map((choice) => <button type="button" key={choice} onClick={() => answerClarify(choice)}>{choice}</button>)}</div>}<div className="ai-clarify-custom"><input value={clarifyDraft} onChange={(event) => setClarifyDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); answerClarify(clarifyDraft); } }} placeholder={clarifyRequest.request.choices.length ? '其他想法，直接输入…' : '输入你的回答…'} autoFocus /><button type="button" disabled={!clarifyDraft.trim()} onClick={() => answerClarify(clarifyDraft)}>发送</button></div><small>不回复的话，AI 会在等待约 5 分钟后自行继续。</small></div>}
+					{sending && approvalRequest && <div className="ai-approval-card" role="alert"><strong>AI 请求执行外部操作{approvalQueue.length > 1 ? `（待确认 1 / ${approvalQueue.length}）` : ''}</strong><p>{approvalRequest.description || '该操作可能修改本机文件或运行命令。'}</p>{approvalRequest.command && <code>{approvalRequest.command}</code>}<div><button type="button" onClick={() => respondApproval('once')}>允许一次</button><button type="button" onClick={() => respondApproval('session')}>本次会话允许</button><button type="button" className="deny" onClick={() => respondApproval('deny')}>拒绝</button></div></div>}
+					{sending && clarifyRequest && <div className="ai-clarify-card" role="alert"><strong>AI 需要你的选择{clarifyQueue.length > 1 ? `（待回答 1 / ${clarifyQueue.length}）` : ''}</strong><p>{clarifyRequest.request.question}</p>{clarifyRequest.request.choices.length > 0 && <div className="ai-clarify-choices">{clarifyRequest.request.choices.map((choice) => <button type="button" key={choice} onClick={() => answerClarify(choice)}>{choice}</button>)}</div>}<div className="ai-clarify-custom"><input value={clarifyDraft} onChange={(event) => setClarifyDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); answerClarify(clarifyDraft); } }} placeholder={clarifyRequest.request.choices.length ? '其他想法，直接输入…' : '输入你的回答…'} autoFocus /><button type="button" disabled={!clarifyDraft.trim()} onClick={() => answerClarify(clarifyDraft)}>发送</button></div><small>不回复的话，AI 会在等待约 5 分钟后自行继续。</small></div>}
 					<div className={`ai-composer ${sending ? 'sending' : ''}`}>
 						<textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKeyDown} placeholder={modelState === 'missing' ? '请先配置 Agent 模型后开始对话' : modelState === 'error' ? 'Agent 运行时不可用，请检查安装或设置' : '向 Agent AI 描述任务，Enter 发送，Shift + Enter 换行'} disabled={!config || modelState !== 'ready'} rows={1} />
 						<div className="ai-composer-actions"><span>AI 可能会犯错，请核对关键事实与交易数据。</span>{sending ? <button type="button" className="stop" onClick={stop} title="停止生成"><Square size={14} />停止</button> : <button type="submit" disabled={!draft.trim() || !config || modelState !== 'ready'} title="发送消息"><Send size={15} />发送</button>}</div>
@@ -575,7 +635,6 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 						<button type="button" className={`ai-chat-model-refresh ${modelListState}`} onClick={() => void refreshModels()} disabled={!config || !llmConfig || sending || modelSwitchState === 'switching' || modelListState === 'loading'} title={modelListState === 'error' ? `模型列表获取失败：${modelListMessage}` : '刷新模型列表'}>{modelListState === 'loading' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}</button>
 						<button type="button" className="ai-chat-settings-button" onClick={onOpenSettings}><Settings size={15} />Agent 设置</button>
 					</div>
-					{effectivePermissionMode === 'full_access' && <p className="ai-permission-warning" role="status"><ShieldAlert size={14} />{agentRuntime === 'codex' ? '当前对话已启用「完全允许」：Codex 将免审批并放开沙箱限制（仍屏蔽敏感密钥环境变量），新建对话自动恢复默认审批。' : '当前对话已启用「完全允许」：Hermes 将免审批执行命令与工具（仍保留内置高危底线），新建对话自动恢复默认审批。'}</p>}
 					{modelSwitchMessage && <p className={`ai-model-switch-notice ${modelSwitchState}`} role="status">{modelSwitchMessage}</p>}
 					{modelState !== 'ready' && <button type="button" className="ai-configure-hint" onClick={onOpenSettings}><Settings size={14} />{modelState === 'error' ? 'Agent 运行时不可用，查看系统设置' : '尚未配置 Agent 模型，打开系统设置'}</button>}
 				</form>
@@ -596,6 +655,13 @@ async function requestChatModels(config: BackendConfig, llm: ChatLLMConfig, prof
 function modelOptionLabel(option: LLMModelOption) {
 	if (option.display_name && option.display_name !== option.id) return `${option.display_name} · ${option.id}`;
 	return option.id;
+}
+
+function formatElapsedDuration(seconds: number) {
+	if (seconds < 60) return `${seconds}s`;
+	const minutes = Math.floor(seconds / 60);
+	const rem = seconds % 60;
+	return `${minutes}m ${String(rem).padStart(2, '0')}s`;
 }
 
 function formatRelativeTime(value: string) {

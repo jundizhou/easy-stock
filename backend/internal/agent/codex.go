@@ -703,6 +703,7 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 	upstream, client := scanCodexFrames(ctx, serverOut), scanCodexFrames(ctx, clientIn)
 	pending := map[string]string{}
 	interactions := map[string]codexFrame{}
+	serverToClientID := map[string]string{}
 	threadID, turnID, history := "", "", ""
 	agentMessages := map[string]string{}
 	messageOrder := []string{}
@@ -734,6 +735,7 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 					continue
 				}
 				delete(interactions, clientID)
+				delete(serverToClientID, canonicalRPCID(original.ID))
 				result := map[string]any{}
 				switch original.Method {
 				case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
@@ -913,6 +915,7 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 				sequence++
 				clientID := fmt.Sprintf("codex-request-%d", sequence)
 				interactions[clientID] = f
+				serverToClientID[canonicalRPCID(f.ID)] = clientID
 				if f.Method == "item/tool/requestUserInput" || f.Method == "tool/requestUserInput" {
 					questions := []any{}
 					list, _ := f.Params["questions"].([]any)
@@ -951,6 +954,7 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 							return err
 						}
 						delete(interactions, clientID)
+						delete(serverToClientID, canonicalRPCID(f.ID))
 						continue
 					}
 					if err := write(clientOut, map[string]any{"id": clientID, "method": "clarify", "params": map[string]any{"questions": questions}}); err != nil {
@@ -962,6 +966,7 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 					}
 				} else {
 					delete(interactions, clientID)
+					delete(serverToClientID, canonicalRPCID(f.ID))
 					response := map[string]any{"id": f.ID, "error": map[string]any{"code": -32601, "message": "当前应用不支持此交互，请在 MCP 服务端完成认证后重试"}}
 					if f.Method == "mcpServer/elicitation/request" {
 						response = map[string]any{"id": f.ID, "result": map[string]any{"action": "decline"}}
@@ -973,6 +978,17 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 				continue
 			}
 			switch f.Method {
+			case "serverRequest/resolved":
+				if reqID, marshalErr := json.Marshal(f.Params["requestId"]); marshalErr == nil {
+					key := canonicalRPCID(reqID)
+					if cid, ok := serverToClientID[key]; ok {
+						delete(serverToClientID, key)
+						delete(interactions, cid)
+						if err := notify("request.cancel", map[string]any{"id": cid, "reason": "resolved"}); err != nil {
+							return err
+						}
+					}
+				}
 			case "item/agentMessage/delta":
 				itemID := stringValue(f.Params["itemId"])
 				if _, exists := agentMessages[itemID]; !exists {
@@ -999,10 +1015,14 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 						agentMessages[itemID] = text
 					}
 					finalMessages[itemID] = stringValue(item["phase"]) == "final_answer"
-				} else if kind != "agentMessage" {
-					if err := notify("status.update", map[string]any{"kind": "tool", "text": firstNonEmpty(stringValue(item["tool"]), stringValue(item["command"]), kind)}); err != nil {
+				} else if statusKind, statusText := codexItemStatus(f.Method, kind, item); statusText != "" {
+					if err := notify("status.update", map[string]any{"kind": statusKind, "text": statusText}); err != nil {
 						return err
 					}
+				}
+			case "item/commandExecution/terminalInteraction":
+				if err := notify("status.update", map[string]any{"kind": "tool", "text": "命令仍在运行中…"}); err != nil {
+					return err
 				}
 			case "thread/tokenUsage/updated":
 				tokenUsage, _ := stringMap(f.Params["tokenUsage"])
@@ -1034,17 +1054,95 @@ func runCodexProtocol(ctx context.Context, clientIn io.Reader, clientOut io.Writ
 					return err
 				}
 			case "error":
+				e, _ := stringMap(f.Params["error"])
+				msg := sanitizeHermesDiagnostic(firstNonEmpty(stringValue(e["message"]), "Codex 执行失败"), secret)
 				if retrying, ok := f.Params["willRetry"].(bool); !ok || !retrying {
-					e, _ := stringMap(f.Params["error"])
-					return errors.New(firstNonEmpty(stringValue(e["message"]), "Codex 执行失败"))
+					return errors.New(msg)
+				}
+				if err := notify("status.update", map[string]any{"kind": "retry", "text": "模型请求波动，正在自动重试：" + compactText(msg, 72)}); err != nil {
+					return err
 				}
 			}
 		}
 	}
 }
 
+func codexItemStatus(method, kind string, item map[string]any) (string, string) {
+	switch kind {
+	case "", "agentMessage", "userMessage":
+		return "", ""
+	case "reasoning":
+		if method == "item/started" {
+			return "reasoning", "正在深度思考…"
+		}
+		return "", ""
+	case "commandExecution":
+		if method == "item/completed" {
+			return "tool", "命令执行完成，继续分析…"
+		}
+		cmd := compactText(stringValue(item["command"]), 72)
+		if cmd != "" {
+			return "tool", "正在执行命令：" + cmd
+		}
+		return "tool", "正在执行命令…"
+	case "mcpToolCall":
+		tool := firstNonEmpty(stringValue(item["tool"]), stringValue(item["name"]))
+		if method == "item/completed" {
+			if tool != "" {
+				return "tool", "工具 " + tool + " 执行完成，继续处理…"
+			}
+			return "tool", "工具调用完成，继续处理…"
+		}
+		if tool != "" {
+			return "tool", "正在调用工具：" + tool
+		}
+		return "tool", "正在调用工具…"
+	case "webSearch":
+		if method == "item/completed" {
+			return "tool", "联网搜索完成，继续分析…"
+		}
+		query := compactText(stringValue(item["query"]), 60)
+		if query != "" {
+			return "tool", "正在联网搜索：" + query
+		}
+		return "tool", "正在联网搜索…"
+	case "fileChange":
+		if method == "item/completed" {
+			return "tool", "文件修改完成，继续处理…"
+		}
+		return "tool", "正在修改文件…"
+	default:
+		label := compactText(firstNonEmpty(stringValue(item["tool"]), stringValue(item["command"]), kind), 60)
+		if label == "" {
+			return "", ""
+		}
+		if method == "item/completed" {
+			return "tool", label + " 完成，继续处理…"
+		}
+		return "tool", "正在处理：" + label
+	}
+}
+
+func compactText(value string, maxRunes int) string {
+	trimmed := strings.Join(strings.Fields(strings.TrimSpace(value)), " ")
+	runes := []rune(trimmed)
+	if maxRunes <= 0 || len(runes) <= maxRunes {
+		return trimmed
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
 func approvalDescription(frame codexFrame) string {
-	detail := firstNonEmpty(stringValue(frame.Params["reason"]), frame.Method)
+	fallback := frame.Method
+	switch frame.Method {
+	case "item/commandExecution/requestApproval":
+		fallback = "请求执行终端命令"
+	case "item/fileChange/requestApproval":
+		fallback = "请求修改工作区文件"
+	case "item/permissions/requestApproval":
+		fallback = "请求额外执行权限"
+	}
+	detail := firstNonEmpty(stringValue(frame.Params["reason"]), fallback)
 	if permissions, ok := frame.Params["permissions"]; ok {
 		data, _ := json.Marshal(permissions)
 		detail += "\n请求权限：" + string(data)
