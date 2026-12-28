@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackendConfig } from '../../lib/backend';
 import { IntradayResonanceView } from './IntradayResonanceView';
@@ -161,8 +161,32 @@ const scanPayload = {
 		total_ms: 1850,
 		items: [
 			{
+				symbol: '000688.SH',
+				name: '科创50',
+				instrument_type: 'index',
+				latest_price: 1212.07,
+				change_percent: -1.83,
+				amount: 892_000_000,
+				cum_volume_ratio: 1.35,
+				recent_5m_vr: 1.5,
+				session_score: 89,
+				recent_30m_score: 92,
+				regime_delta: 3,
+				signed_corr: 0.91,
+				coarse_score: 0,
+				refined: true,
+				role: '同步共振',
+				role_key: 'sync',
+				lag_minutes: 0,
+				asymmetry_label: '同涨同跌',
+				volume_status: '量价同步放大',
+				dimensions: { price_sync: 92, elasticity_asymmetry: 86, lead_lag_score: 90, volume_ratio_sync: 86 },
+				tags: ['强共振跟随', '同步共振'],
+			},
+			{
 				symbol: '000858.SZ',
 				name: '五粮液',
+				instrument_type: 'stock',
 				industry: '白酒',
 				shared_themes: ['白酒'],
 				latest_price: 133,
@@ -258,6 +282,12 @@ describe('IntradayResonanceView', () => {
 			expect(screen.getByText('贵州茅台 vs 五粮液')).toBeTruthy();
 		});
 
+		// Switching role filter to index displays only major indices in the ranking.
+		fireEvent.click(screen.getByText('指数 1'));
+		const rankPanel = screen.getByLabelText('自动共振选股榜');
+		expect(within(rankPanel).queryByText('五粮液')).toBeNull();
+		expect(within(rankPanel).getByText('科创50')).toBeTruthy();
+
 		// Switching role filter to seesaw displays the negative-divergence candidate.
 		fireEvent.click(screen.getByText('跷跷板 1'));
 		expect(screen.getByText('泸州老窖')).toBeTruthy();
@@ -268,7 +298,8 @@ describe('IntradayResonanceView', () => {
 		const prompt = onAskAI.mock.calls[0][0] as string;
 		expect(prompt).toContain('当日盘中共振对比');
 		expect(prompt).toContain('四维拆解');
-		expect(prompt).toContain('自动共振选股');
+		expect(prompt).toContain('自动共振榜');
+		expect(prompt).toContain('[指数] 科创50');
 		expect(fetchMock).toHaveBeenCalled();
 	});
 });

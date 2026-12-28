@@ -146,6 +146,7 @@ export type ResonanceCompareResult = {
 export type ResonanceCandidate = {
 	symbol: string;
 	name: string;
+	instrument_type?: ResonanceInstrumentType;
 	industry?: string;
 	shared_themes?: string[];
 	latest_price: number;
@@ -210,6 +211,8 @@ export const RESONANCE_BENCHMARK_PRESETS: BenchmarkPreset[] = [
 	{ symbol: '000001.SH', name: '上证指数', kind: 'index' },
 	{ symbol: '399006.SZ', name: '创业板指', kind: 'index' },
 	{ symbol: '000688.SH', name: '科创50', kind: 'index' },
+	{ symbol: '000698.SH', name: '科创100', kind: 'index' },
+	{ symbol: '000905.SH', name: '中证500', kind: 'index' },
 	{ symbol: '000852.SH', name: '中证1000', kind: 'index' },
 	{ symbol: '510300.SH', name: '沪深300ETF', kind: 'etf' },
 	{ symbol: '512480.SH', name: '半导体ETF', kind: 'etf' },
@@ -327,9 +330,9 @@ export function buildResonancePrompt(
 	if (scan && scan.items.length > 0) {
 		lines.push(
 			'',
-			`【自动共振选股 Top ${scan.items.length}（目标 ${scan.target.name} ${scan.target.symbol}，范围 ${scan.scope === 'sector' ? '同行业/题材' : '全市场'}，模式 ${scan.scan_mode}）】`,
-			...scan.items.slice(0, 10).map((item, idx) =>
-				`${idx + 1}. ${item.name}（${item.symbol}${item.industry ? ` · ${item.industry}` : ''}）：全天 ${item.session_score} 分 / 近30m ${item.recent_30m_score} 分，${item.role}，${item.asymmetry_label}，${item.volume_status}，当日 ${formatSignedPct(item.change_percent)}，量比 ${formatVR(item.cum_volume_ratio)}${item.shared_themes?.length ? `，共性题材：${item.shared_themes.join('/')}` : ''}`,
+			`【自动共振榜 Top ${Math.min(12, scan.items.length)}（目标 ${scan.target.name} ${scan.target.symbol}，含主要指数统一排序，范围 ${scan.scope === 'sector' ? '同行业/题材' : '全市场'}）】`,
+			...scan.items.slice(0, 12).map((item, idx) =>
+				`${idx + 1}. ${item.instrument_type === 'index' ? '[指数] ' : ''}${item.name}（${item.symbol}${item.industry ? ` · ${item.industry}` : ''}）：全天 ${item.session_score} 分 / 近30m ${item.recent_30m_score} 分，${item.role}，${item.asymmetry_label}，${item.volume_status}，当日 ${formatSignedPct(item.change_percent)}，量比 ${formatVR(item.cum_volume_ratio)}${item.shared_themes?.length ? `，共性题材：${item.shared_themes.join('/')}` : ''}`,
 			),
 		);
 		if (scan.seesaw_items.length > 0) {

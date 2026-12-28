@@ -194,6 +194,16 @@ func TestMarketResonanceCompareAndScanEndpoints(t *testing.T) {
 	if len(scanPayload.Data.Items) == 0 || scanPayload.Data.Items[0].Symbol != "000858.SZ" {
 		t.Fatalf("expected 000858.SZ ranked #1 resonant stock, got %+v", scanPayload.Data.Items)
 	}
+	foundIndex := false
+	for _, item := range scanPayload.Data.Items {
+		if item.Symbol == "000300.SH" && item.InstrumentType == "index" {
+			foundIndex = true
+			break
+		}
+	}
+	if !foundIndex {
+		t.Fatalf("expected major index 000300.SH included in unified scan ranking, got %+v", scanPayload.Data.Items)
+	}
 	if len(scanPayload.Data.SeesawItems) == 0 || scanPayload.Data.SeesawItems[0].Symbol != "000568.SZ" {
 		t.Fatalf("expected 000568.SZ in seesaw_items, got %+v", scanPayload.Data.SeesawItems)
 	}

@@ -19,6 +19,25 @@ const (
 	maxScanLimit               = 20
 )
 
+// majorResonanceIndices lists the core A-share broad and board indices that are
+// evaluated alongside resonant stocks in the unified auto-resonance ranking.
+var majorResonanceIndices = []struct {
+	Symbol string
+	Name   string
+}{
+	{Symbol: "000688.SH", Name: "科创50"},
+	{Symbol: "000698.SH", Name: "科创100"},
+	{Symbol: "000680.SH", Name: "科创综指"},
+	{Symbol: "399006.SZ", Name: "创业板指"},
+	{Symbol: "000001.SH", Name: "上证指数"},
+	{Symbol: "399001.SZ", Name: "深证成指"},
+	{Symbol: "000300.SH", Name: "沪深300"},
+	{Symbol: "000016.SH", Name: "上证50"},
+	{Symbol: "000905.SH", Name: "中证500"},
+	{Symbol: "000852.SH", Name: "中证1000"},
+	{Symbol: "399303.SZ", Name: "国证2000"},
+}
+
 // IntradayProvider fetches 1..5 days of 1-minute intraday bars for a security.
 type IntradayProvider interface {
 	IntradayTrends(ctx context.Context, symbol string, days int) (foundation.IntradaySeries, error)
@@ -381,13 +400,15 @@ func (s *Service) ScanResonant(ctx context.Context, req ScanRequest) (ScanResult
 		targetVR = row.VolumeRatio
 	}
 
-	// Merge positive and seesaw candidates for single bounded-concurrency refinement pass.
+	// Merge positive stocks, seesaw stocks, and major A-share indices for a single
+	// bounded-concurrency 4D refinement pass so indices participate in the unified ranking.
 	type refineJob struct {
 		cand     CoarseCandidate
 		isSeesaw bool
+		isIndex  bool
 	}
-	jobs := make([]refineJob, 0, len(positiveCands)+len(seesawCands))
-	seenJob := make(map[string]bool, len(positiveCands)+len(seesawCands))
+	jobs := make([]refineJob, 0, len(positiveCands)+len(seesawCands)+len(majorResonanceIndices))
+	seenJob := make(map[string]bool, len(positiveCands)+len(seesawCands)+len(majorResonanceIndices))
 	for _, c := range positiveCands {
 		if !seenJob[c.Symbol] {
 			seenJob[c.Symbol] = true
@@ -400,10 +421,21 @@ func (s *Service) ScanResonant(ctx context.Context, req ScanRequest) (ScanResult
 			jobs = append(jobs, refineJob{cand: c, isSeesaw: true})
 		}
 	}
+	for _, idxDef := range majorResonanceIndices {
+		if idxDef.Symbol == targetSym.Canonical || seenJob[idxDef.Symbol] {
+			continue
+		}
+		seenJob[idxDef.Symbol] = true
+		jobs = append(jobs, refineJob{
+			cand:    CoarseCandidate{Symbol: idxDef.Symbol, Name: idxDef.Name},
+			isIndex: true,
+		})
+	}
 
 	type refineOut struct {
 		candidate ResonanceCandidate
 		isSeesaw  bool
+		isIndex   bool
 		ok        bool
 	}
 	results := make([]refineOut, len(jobs))
@@ -420,7 +452,13 @@ func (s *Service) ScanResonant(ctx context.Context, req ScanRequest) (ScanResult
 			case <-ctx.Done():
 				return
 			}
-			candSeries, err := s.intraday.IntradayTrends(ctx, j.cand.Symbol, 3)
+			var candSeries foundation.IntradaySeries
+			var err error
+			if j.cand.Symbol == defaultMarketControlSymbol && marketPtr != nil {
+				candSeries = *marketPtr
+			} else {
+				candSeries, err = s.intraday.IntradayTrends(ctx, j.cand.Symbol, 3)
+			}
 			if err != nil {
 				return
 			}
@@ -440,7 +478,12 @@ func (s *Service) ScanResonant(ctx context.Context, req ScanRequest) (ScanResult
 			if err != nil {
 				return
 			}
-			cat, _ := s.lookupCatalog(ctx, j.cand.Symbol)
+			industry := ""
+			if !j.isIndex {
+				if cat, ok := s.lookupCatalog(ctx, j.cand.Symbol); ok {
+					industry = cat.Industry
+				}
+			}
 			excessCorr := 0.0
 			if cmp.MarketControl != nil {
 				excessCorr = cmp.MarketControl.ExcessPriceCorr
@@ -448,7 +491,8 @@ func (s *Service) ScanResonant(ctx context.Context, req ScanRequest) (ScanResult
 			rc := ResonanceCandidate{
 				Symbol:          cmp.Benchmark.Symbol,
 				Name:            cmp.Benchmark.Name,
-				Industry:        cat.Industry,
+				InstrumentType:  cmp.Benchmark.InstrumentType,
+				Industry:        industry,
 				SharedThemes:    relatedThemes[cmp.Benchmark.Symbol],
 				LatestPrice:     cmp.Benchmark.LatestPrice,
 				ChangePercent:   cmp.Benchmark.ChangePercent,
@@ -471,12 +515,13 @@ func (s *Service) ScanResonant(ctx context.Context, req ScanRequest) (ScanResult
 				Dimensions:      cmp.Dimensions,
 				Tags:            cmp.Tags,
 			}
-			results[i] = refineOut{candidate: rc, isSeesaw: j.isSeesaw || cmp.SignedCorr <= -0.25, ok: true}
+			results[i] = refineOut{candidate: rc, isSeesaw: j.isSeesaw || cmp.SignedCorr <= -0.25, isIndex: j.isIndex, ok: true}
 		}(idx, job)
 	}
 	wg.Wait()
 
-	refinedPos := make([]ResonanceCandidate, 0, len(jobs))
+	refinedStocks := make([]ResonanceCandidate, 0, len(jobs))
+	refinedIndices := make([]ResonanceCandidate, 0, len(majorResonanceIndices))
 	refinedSeesaw := make([]ResonanceCandidate, 0, 6)
 	refinedCount := 0
 	for _, r := range results {
@@ -486,30 +531,45 @@ func (s *Service) ScanResonant(ctx context.Context, req ScanRequest) (ScanResult
 		refinedCount++
 		if r.candidate.SignedCorr <= -0.22 {
 			refinedSeesaw = append(refinedSeesaw, r.candidate)
+		} else if r.isIndex {
+			refinedIndices = append(refinedIndices, r.candidate)
 		} else if !r.isSeesaw {
-			refinedPos = append(refinedPos, r.candidate)
+			refinedStocks = append(refinedStocks, r.candidate)
 		}
 	}
 
-	// Rank positive candidates by refined 4D resonance score (with subtle excess-correlation tiebreaker
-	// when market-orthogonal is enabled so true idiosyncratic resonance rises above plain market-beta).
-	sort.Slice(refinedPos, func(i, j int) bool {
-		si := rankScore(refinedPos[i], req.OrthogonalMarket)
-		sj := rankScore(refinedPos[j], req.OrthogonalMarket)
+	// Keep top `limit` resonant stocks and all major indices, then sort together in
+	// one unified ranking so major indices compete directly alongside resonant stocks
+	// without crowding out the stock picks.
+	sort.Slice(refinedStocks, func(i, j int) bool {
+		si := rankScore(refinedStocks[i], req.OrthogonalMarket)
+		sj := rankScore(refinedStocks[j], req.OrthogonalMarket)
 		if si != sj {
 			return si > sj
 		}
-		return refinedPos[i].Recent30mScore > refinedPos[j].Recent30mScore
+		return refinedStocks[i].Recent30mScore > refinedStocks[j].Recent30mScore
 	})
-	if len(refinedPos) > limit {
-		refinedPos = refinedPos[:limit]
+	if len(refinedStocks) > limit {
+		refinedStocks = refinedStocks[:limit]
 	}
+
+	refinedPos := make([]ResonanceCandidate, 0, len(refinedStocks)+len(refinedIndices))
+	refinedPos = append(refinedPos, refinedStocks...)
+	refinedPos = append(refinedPos, refinedIndices...)
+	sort.Slice(refinedPos, func(i, j int) bool {
+		si := unifiedDisplayScore(refinedPos[i])
+		sj := unifiedDisplayScore(refinedPos[j])
+		if si != sj {
+			return si > sj
+		}
+		return refinedPos[i].SessionScore > refinedPos[j].SessionScore
+	})
 
 	sort.Slice(refinedSeesaw, func(i, j int) bool {
 		return refinedSeesaw[i].SignedCorr < refinedSeesaw[j].SignedCorr
 	})
-	if len(refinedSeesaw) > 3 {
-		refinedSeesaw = refinedSeesaw[:3]
+	if len(refinedSeesaw) > 4 {
+		refinedSeesaw = refinedSeesaw[:4]
 	}
 
 	// Build target headline summary from targetSeries.
@@ -562,6 +622,11 @@ func rankScore(c ResonanceCandidate, orthogonal bool) float64 {
 	return base
 }
 
+func unifiedDisplayScore(c ResonanceCandidate) float64 {
+	// Fair unified score for sorting stocks and major indices side by side.
+	return 0.72*float64(c.SessionScore) + 0.28*float64(c.Recent30mScore)
+}
+
 func (s *Service) coarseToCandidate(ctx context.Context, c CoarseCandidate, related map[string][]string, seesaw bool) ResonanceCandidate {
 	cat, _ := s.lookupCatalog(ctx, c.Symbol)
 	score := clampInt(int(math.Round(mapCorrToScore(math.Max(0, c.CoarseScore)))), 0, 100)
@@ -579,6 +644,7 @@ func (s *Service) coarseToCandidate(ctx context.Context, c CoarseCandidate, rela
 	return ResonanceCandidate{
 		Symbol:         c.Symbol,
 		Name:           c.Name,
+		InstrumentType: foundation.ClassifyMainlandInstrument(c.Symbol),
 		Industry:       cat.Industry,
 		SharedThemes:   related[c.Symbol],
 		LatestPrice:    round4(c.LatestPrice),

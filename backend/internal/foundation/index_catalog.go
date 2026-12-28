@@ -62,6 +62,10 @@ var benchmarkIndexAliases = map[string]MarketIndexDefinition{
 	"szse_a":       mainlandIndex("szse_a", "399107.SZ", "深证A股指数", false),
 	"chinext_comp": mainlandIndex("chinext_comp", "399102.SZ", "创业板综指", false),
 	"bse50":        mainlandIndex("bse50", "899050.BJ", "北证50", false),
+	"star100":      mainlandIndex("star100", "000698.SH", "科创100", false),
+	"star_comp":    mainlandIndex("star_comp", "000680.SH", "科创综指", false),
+	"csi500":       mainlandIndex("csi500", "000905.SH", "中证500", false),
+	"cni2000":      mainlandIndex("cni2000", "399303.SZ", "国证2000", false),
 }
 
 func MarketIndexDefinitions(scope string) []MarketIndexDefinition {

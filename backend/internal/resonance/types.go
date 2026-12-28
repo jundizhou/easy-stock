@@ -164,10 +164,11 @@ type CompareResult struct {
 	Meta             foundation.SourceMeta `json:"meta"`
 }
 
-// ResonanceCandidate represents one ranked stock returned by auto-resonance discovery.
+// ResonanceCandidate represents one ranked stock or index returned by auto-resonance discovery.
 type ResonanceCandidate struct {
 	Symbol           string          `json:"symbol"`
 	Name             string          `json:"name"`
+	InstrumentType   string          `json:"instrument_type,omitempty"` // "stock" | "index" | "etf"
 	Industry         string          `json:"industry,omitempty"`
 	SharedThemes     []string        `json:"shared_themes,omitempty"`
 	LatestPrice      float64         `json:"latest_price"`

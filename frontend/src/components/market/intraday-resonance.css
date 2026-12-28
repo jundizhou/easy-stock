@@ -346,6 +346,13 @@
 	min-width: 0;
 }
 
+.resonance-rank-name-wrap {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
 .resonance-rank-head strong {
 	font-size: 14px;
 	font-weight: 700;
@@ -450,6 +457,13 @@
 	border-color: var(--theme-green-line, #a8d8c4);
 	background: var(--theme-green-soft, #ecfaf3);
 	color: var(--down, #169c65);
+}
+
+.resonance-tag.index {
+	border-color: var(--theme-purple-line, #c7b4e8);
+	background: var(--theme-purple-soft, #f4effd);
+	color: var(--theme-purple, #6d4bc3);
+	font-weight: 600;
 }
 
 .resonance-score-pill {

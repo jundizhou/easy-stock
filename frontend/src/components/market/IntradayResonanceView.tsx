@@ -50,7 +50,7 @@ type PickedSecurity = {
 	name: string;
 };
 
-type RoleFilter = 'all' | 'lead' | 'sync' | 'lag' | 'seesaw';
+type RoleFilter = 'all' | 'index' | 'lead' | 'sync' | 'lag' | 'seesaw';
 
 const STORAGE_KEY = 'easy-stock:intraday-resonance:selection';
 
@@ -236,6 +236,7 @@ export function IntradayResonanceView({ config, refreshKey, onAskAI }: Props) {
 	const visibleCandidates = useMemo(() => {
 		if (!scanResult) return [];
 		if (roleFilter === 'seesaw') return scanResult.seesaw_items;
+		if (roleFilter === 'index') return scanResult.items.filter((item) => item.instrument_type === 'index');
 		if (roleFilter === 'all') return scanResult.items;
 		return scanResult.items.filter((item) => item.role_key === roleFilter);
 	}, [scanResult, roleFilter]);
@@ -244,6 +245,7 @@ export function IntradayResonanceView({ config, refreshKey, onAskAI }: Props) {
 		const items = scanResult?.items || [];
 		return {
 			all: items.length,
+			index: items.filter((item) => item.instrument_type === 'index').length,
 			lead: items.filter((item) => item.role_key === 'lead').length,
 			sync: items.filter((item) => item.role_key === 'sync').length,
 			lag: items.filter((item) => item.role_key === 'lag').length,
@@ -354,7 +356,7 @@ export function IntradayResonanceView({ config, refreshKey, onAskAI }: Props) {
 						<div>
 							<h3>自动共振榜</h3>
 							<small>
-								围绕 {target.name}（{target.symbol}）自动发现当日最共振个股
+								围绕 {target.name}（{target.symbol}）自动发现当日最共振个股与主要指数
 							</small>
 						</div>
 						<div className="resonance-segmented" role="group" aria-label="共振扫描范围">
@@ -379,6 +381,7 @@ export function IntradayResonanceView({ config, refreshKey, onAskAI }: Props) {
 						{(
 							[
 								['all', `全部 ${roleCounts.all}`],
+								['index', `指数 ${roleCounts.index}`],
 								['lead', `先手 ${roleCounts.lead}`],
 								['sync', `同步 ${roleCounts.sync}`],
 								['lag', `跟风 ${roleCounts.lag}`],
@@ -705,13 +708,17 @@ function ResonanceRow({
 }) {
 	const grade = resonanceScoreGrade(item.session_score, item.signed_corr);
 	const chgTone = item.change_percent > 0 ? 'up' : item.change_percent < 0 ? 'down' : 'flat';
-	const subText = item.industry ? `${item.symbol} · ${item.industry}` : item.symbol;
+	const isIndex = item.instrument_type === 'index';
+	const subText = isIndex ? `${item.symbol} · 主要指数` : item.industry ? `${item.symbol} · ${item.industry}` : item.symbol;
 	return (
 		<button type="button" className={`resonance-rank-item ${active ? 'active' : ''}`} onClick={onSelect}>
 			<span className="resonance-rank-num">{String(rank).padStart(2, '0')}</span>
 			<div className="resonance-rank-main">
 				<div className="resonance-rank-head">
-					<strong title={item.name}>{item.name}</strong>
+					<span className="resonance-rank-name-wrap">
+						<strong title={item.name}>{item.name}</strong>
+						{isIndex && <span className="resonance-tag index">指数</span>}
+					</span>
 					<span className={`resonance-score-pill ${grade.tone}`}>
 						{item.role_key === 'seesaw' ? item.signed_corr.toFixed(2) : `${item.session_score}分`}
 					</span>
