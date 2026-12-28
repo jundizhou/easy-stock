@@ -42,7 +42,7 @@
   </a>
 </p>
 
-> **Language & Baseline:** The desktop UI is primarily Chinese because it targets China's market microstructure and localized data sources; the codebase, architecture, quick start, and sample report are English-friendly. Documented against public release **[v2.0.2](https://github.com/jundizhou/easy-stock/releases/tag/v2.0.2)** (verified December 28, 2026).
+> **Language & Baseline:** The desktop UI is primarily Chinese because it targets China's market microstructure and localized data sources; the codebase, architecture, quick start, and sample report are English-friendly. Documented against public release **[v2.0.3](https://github.com/jundizhou/easy-stock/releases/tag/v2.0.3)** (verified December 28, 2026).
 
 ---
 
