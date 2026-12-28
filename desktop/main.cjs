@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const {
   BACKEND_HEALTH_TIMEOUT_MS,
@@ -158,10 +158,19 @@ async function bootBackend() {
 
 async function createWindow() {
 	const windowIcon = path.join(__dirname, 'assets', 'easy-stock.png');
+	const workArea = (() => {
+		try {
+			return screen.getPrimaryDisplay()?.workAreaSize || null;
+		} catch {
+			return null;
+		}
+	})();
+	const defaultWidth = workArea ? Math.min(1360, Math.max(980, workArea.width - 40)) : 1360;
+	const defaultHeight = workArea ? Math.min(880, Math.max(680, workArea.height - 40)) : 860;
 
   const window = new BrowserWindow({
-    width: 1280,
-    height: 860,
+    width: defaultWidth,
+    height: defaultHeight,
     minWidth: 980,
     minHeight: 680,
 		title: 'easy-stock · AI A股投研工作台 · 仅限个人非商业使用',

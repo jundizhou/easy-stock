@@ -599,26 +599,35 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 	return (
 		<section className={`ai-chat-workspace${railCollapsed ? ' rail-collapsed' : ''}`} hidden={hidden} style={hidden ? { display: 'none' } : undefined}>
 			{!railCollapsed && (
-				<aside className="ai-thread-rail" aria-label="对话记录侧栏">
-					<header>
-						<div><span>AI WORKSPACE</span><strong>对话记录</strong></div>
-						<button type="button" className="ai-rail-icon-btn" onClick={toggleRail} title="收起对话记录" aria-label="收起对话记录"><PanelLeftClose size={16} /></button>
-					</header>
-					<div className="ai-thread-list" role="region" aria-label="对话列表" tabIndex={0}>
-						{conversations.map((conversation) => (
-							<div className={`ai-thread-row${conversation.id === activeID ? ' active' : ''}`} key={conversation.id}>
-								<button type="button" className="ai-thread-select" aria-current={conversation.id === activeID ? 'true' : undefined} onClick={() => setActiveID(conversation.id)}>
-									<PanelLeft size={14} />
-									<span><strong>{conversation.title}</strong><small>{conversation.messages.length ? `${conversation.messages.length} 条消息` : '空白对话'} · {formatRelativeTime(conversation.updated_at)}</small></span>
-								</button>
-								<button type="button" className="ai-thread-delete" aria-label="删除对话" title="删除对话" onClick={() => deleteConversation(conversation.id)}>
-									<Trash2 size={13} />
-								</button>
-							</div>
-						))}
-						{!conversations.length && <div className="ai-thread-empty"><Bot size={22} /><span>新对话会保存在本机</span></div>}
-					</div>
-				</aside>
+				<>
+					<button
+						type="button"
+						className="ai-rail-backdrop"
+						aria-hidden="true"
+						tabIndex={-1}
+						onClick={toggleRail}
+					/>
+					<aside className="ai-thread-rail" aria-label="对话记录侧栏">
+						<header>
+							<div><span>AI WORKSPACE</span><strong>对话记录</strong></div>
+							<button type="button" className="ai-rail-icon-btn" onClick={toggleRail} title="收起对话记录" aria-label="收起对话记录"><PanelLeftClose size={16} /></button>
+						</header>
+						<div className="ai-thread-list" role="region" aria-label="对话列表" tabIndex={0}>
+							{conversations.map((conversation) => (
+								<div className={`ai-thread-row${conversation.id === activeID ? ' active' : ''}`} key={conversation.id}>
+									<button type="button" className="ai-thread-select" aria-current={conversation.id === activeID ? 'true' : undefined} onClick={() => setActiveID(conversation.id)}>
+										<PanelLeft size={14} />
+										<span><strong>{conversation.title}</strong><small>{conversation.messages.length ? `${conversation.messages.length} 条消息` : '空白对话'} · {formatRelativeTime(conversation.updated_at)}</small></span>
+									</button>
+									<button type="button" className="ai-thread-delete" aria-label="删除对话" title="删除对话" onClick={() => deleteConversation(conversation.id)}>
+										<Trash2 size={13} />
+									</button>
+								</div>
+							))}
+							{!conversations.length && <div className="ai-thread-empty"><Bot size={22} /><span>新对话会保存在本机</span></div>}
+						</div>
+					</aside>
+				</>
 			)}
 
 			<div className="ai-conversation-panel">

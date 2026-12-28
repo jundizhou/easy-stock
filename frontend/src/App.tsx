@@ -121,7 +121,7 @@ function loadInitialSidebarExpanded(): boolean {
 	} catch {
 		// ignore storage errors
 	}
-	return typeof window === 'undefined' || window.innerWidth >= 1366;
+	return typeof window === 'undefined' || window.innerWidth >= 1024;
 }
 
 export function App() {
@@ -142,9 +142,33 @@ export function App() {
 		return 'cockpit';
 	});
 	const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(() => loadInitialSidebarExpanded());
-	const toggleSidebar = () => {
+	const [sidebarPeeked, setSidebarPeeked] = useState(false);
+	const peekOpenTimerRef = useRef<number | null>(null);
+	const peekCloseTimerRef = useRef<number | null>(null);
+	const suppressPeekUntilLeaveRef = useRef(false);
+
+	const clearPeekTimers = useCallback(() => {
+		if (peekOpenTimerRef.current !== null) {
+			window.clearTimeout(peekOpenTimerRef.current);
+			peekOpenTimerRef.current = null;
+		}
+		if (peekCloseTimerRef.current !== null) {
+			window.clearTimeout(peekCloseTimerRef.current);
+			peekCloseTimerRef.current = null;
+		}
+	}, []);
+
+	const dismissSidebarPeek = useCallback((suppressUntilLeave = true) => {
+		clearPeekTimers();
+		if (suppressUntilLeave) suppressPeekUntilLeaveRef.current = true;
+		setSidebarPeeked(false);
+	}, [clearPeekTimers]);
+
+	const toggleSidebar = useCallback(() => {
+		clearPeekTimers();
 		setSidebarExpanded((value) => {
 			const next = !value;
+			if (!next) suppressPeekUntilLeaveRef.current = true;
 			try {
 				window.localStorage.setItem(SIDEBAR_EXPANDED_KEY, next ? '1' : '0');
 			} catch {
@@ -152,7 +176,48 @@ export function App() {
 			}
 			return next;
 		});
-	};
+		setSidebarPeeked(false);
+	}, [clearPeekTimers]);
+
+	const handleSidebarMouseEnter = useCallback(() => {
+		clearPeekTimers();
+		if (sidebarExpanded || suppressPeekUntilLeaveRef.current) return;
+		peekOpenTimerRef.current = window.setTimeout(() => {
+			peekOpenTimerRef.current = null;
+			setSidebarPeeked(true);
+		}, 110);
+	}, [clearPeekTimers, sidebarExpanded]);
+
+	const handleSidebarMouseLeave = useCallback(() => {
+		clearPeekTimers();
+		suppressPeekUntilLeaveRef.current = false;
+		if (!sidebarPeeked) return;
+		peekCloseTimerRef.current = window.setTimeout(() => {
+			peekCloseTimerRef.current = null;
+			setSidebarPeeked(false);
+		}, 160);
+	}, [clearPeekTimers, sidebarPeeked]);
+
+	useEffect(() => () => clearPeekTimers(), [clearPeekTimers]);
+
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape' && sidebarPeeked) {
+				dismissSidebarPeek(true);
+				return;
+			}
+			if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') {
+				const target = event.target as HTMLElement | null;
+				if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+					return;
+				}
+				event.preventDefault();
+				toggleSidebar();
+			}
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [dismissSidebarPeek, sidebarPeeked, toggleSidebar]);
 	const [masteryOpen, setMasteryOpen] = useState(() => window.location.hash === '#mastery');
 	// 顶部栏全局默认收起，只在需要看标题、数据源与刷新入口时手动展开。
 	const [topbarExpanded, setTopbarExpanded] = useState(false);
@@ -391,6 +456,7 @@ export function App() {
 
 	// subView 仅 market 工作区使用：跳到行情总览的某个模块（如 core-indexes / industry-flow）。
 	const switchWorkspace = (mode: WorkspaceTarget, subView?: string) => {
+		if (sidebarPeeked) dismissSidebarPeek(true);
 		if (mode === 'mastery') {
 			setWorkspaceMode('limit-up');
 			setMasteryOpen(true);
@@ -519,11 +585,18 @@ export function App() {
 	const topbarDescription = workspaceMode === 'cockpit' ? '今天要处理什么、盯什么、系统替你做了什么' : workspaceMode === 'themes' ? '炒作主线、趋势强度、个股梯队与日 K 联动工作台' : workspaceMode === 'limit-up' ? '连板高度、炒作概念与晋级结构工作台' : workspaceMode === 'reviews' ? '多平台复盘内容、作者观点与原文归档工作台' : workspaceMode === 'stock-ai' ? '股票与场内 ETF 研究、证据对照与条件核验工作台' : workspaceMode === 'portfolio-inspection' ? '逐股研判、集中度识别与组合风险巡检工作台' : workspaceMode === 'monitor' ? '规则触发、盘中异动与持仓止盈止损的统一监控台' : workspaceMode === 'market' ? '从盘面快讯到资金与研究信号的统一行情工作台' : workspaceMode === 'token-usage' ? '按日、按月和功能模块查看模型 Token 消耗' : '';
 	const topbarMark = workspaceTopbarMarks[workspaceMode];
 
+	const sidebarOpen = sidebarExpanded || sidebarPeeked;
+
 	return (
-		<main className={`workspace-frame ${sidebarExpanded ? 'sidebar-expanded' : 'sidebar-collapsed'} ${workspaceMode === 'ai' ? 'workspace-ai' : ''} ${workspaceMode === 'cockpit' ? 'workspace-cockpit' : ''} ${workspaceMode === 'monitor' ? 'workspace-monitor' : ''}`}>
+		<main className={`workspace-frame ${sidebarExpanded ? 'sidebar-expanded' : 'sidebar-collapsed'}${sidebarPeeked && !sidebarExpanded ? ' sidebar-peeked' : ''} ${workspaceMode === 'ai' ? 'workspace-ai' : ''} ${workspaceMode === 'cockpit' ? 'workspace-cockpit' : ''} ${workspaceMode === 'monitor' ? 'workspace-monitor' : ''}`}>
 			<div className="desktop-titlebar" aria-hidden="true" />
-			<aside className="app-sidebar" aria-label="功能导航">
-				<div className="sidebar-brand"><div className="sidebar-logo"><img src={`${import.meta.env.BASE_URL}easy-stock-mark.svg`} alt="easy-stock" /></div>{sidebarExpanded && <div className="sidebar-brand-name"><strong>easy-stock</strong><span>AI STOCK LAB</span></div>}<SidebarUpdateNotice onOpenUpdates={() => { setSettingsInitialSection('updates'); setSettingsOpen(true); }} /></div>
+			<aside
+				className="app-sidebar"
+				aria-label="功能导航"
+				onMouseEnter={handleSidebarMouseEnter}
+				onMouseLeave={handleSidebarMouseLeave}
+			>
+				<div className="sidebar-brand"><div className="sidebar-logo"><img src={`${import.meta.env.BASE_URL}easy-stock-mark.svg`} alt="easy-stock" /></div>{sidebarOpen && <div className="sidebar-brand-name"><strong>easy-stock</strong><span>AI STOCK LAB</span></div>}<SidebarUpdateNotice onOpenUpdates={() => { if (sidebarPeeked) dismissSidebarPeek(true); setSettingsInitialSection('updates'); setSettingsOpen(true); }} /></div>
 				<nav>
 					<button type="button" className={workspaceMode === 'cockpit' ? 'active' : ''} aria-current={workspaceMode === 'cockpit' ? 'page' : undefined} onClick={() => switchWorkspace('cockpit')} title="AI总控台"><Target size={18} /><span>AI总控台</span></button>
 					<button type="button" className={workspaceMode === 'reviews' ? 'active' : ''} aria-current={workspaceMode === 'reviews' ? 'page' : undefined} onClick={() => switchWorkspace('reviews')} title="大V复盘日记"><BookOpen size={18} /><span>大V复盘日记</span></button>
@@ -536,10 +609,10 @@ export function App() {
 					<button type="button" className={workspaceMode === 'ai' ? 'active' : ''} aria-current={workspaceMode === 'ai' ? 'page' : undefined} onClick={() => switchWorkspace('ai')} title="AI 对话"><Bot size={18} /><span>AI 对话</span></button>
 				</nav>
 				<div className="sidebar-bottom-actions">
-					<button type="button" className={`sidebar-settings ${workspaceMode === 'token-usage' ? 'active' : ''}`} aria-current={workspaceMode === 'token-usage' ? 'page' : undefined} onClick={() => switchWorkspace('token-usage')} aria-label="打开Token统计" title="Token统计"><Gauge size={17} />{sidebarExpanded && <span>Token统计</span>}</button>
-					<button type="button" className="sidebar-settings" onClick={toggleTheme} aria-label={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} title={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} aria-pressed={theme === 'dark'}>{theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}{sidebarExpanded && <span>{theme === 'light' ? '深色模式' : '浅色模式'}</span>}</button>
-					<button type="button" className="sidebar-settings" onClick={() => setSettingsOpen(true)} aria-label="打开系统设置" title="系统设置"><Settings size={17} />{sidebarExpanded && <span>系统设置</span>}</button>
-					<button type="button" className="sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarExpanded ? '收起侧边栏' : '展开侧边栏'} title={sidebarExpanded ? '收起侧栏' : '展开侧栏'}>{sidebarExpanded ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />} {sidebarExpanded && <span>收起侧栏</span>}</button>
+					<button type="button" className={`sidebar-settings ${workspaceMode === 'token-usage' ? 'active' : ''}`} aria-current={workspaceMode === 'token-usage' ? 'page' : undefined} onClick={() => switchWorkspace('token-usage')} aria-label="打开Token统计" title="Token统计"><Gauge size={17} />{sidebarOpen && <span>Token统计</span>}</button>
+					<button type="button" className="sidebar-settings" onClick={toggleTheme} aria-label={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} title={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} aria-pressed={theme === 'dark'}>{theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}{sidebarOpen && <span>{theme === 'light' ? '深色模式' : '浅色模式'}</span>}</button>
+					<button type="button" className="sidebar-settings" onClick={() => { if (sidebarPeeked) dismissSidebarPeek(true); setSettingsOpen(true); }} aria-label="打开系统设置" title="系统设置"><Settings size={17} />{sidebarOpen && <span>系统设置</span>}</button>
+					<button type="button" className="sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarExpanded ? '收起侧边栏' : '展开侧边栏'} title={sidebarExpanded ? '收起侧栏 (⌘B / Ctrl+B)' : '固定展开侧栏 (⌘B / Ctrl+B)'}>{sidebarExpanded ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />} {sidebarOpen && <span>{sidebarExpanded ? '收起侧栏' : '固定侧栏'}</span>}</button>
 				</div>
 			</aside>
 			<div className="app-shell">
