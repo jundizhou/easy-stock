@@ -33,6 +33,7 @@ import (
 	"easy-stock/backend/internal/providers/sina"
 	"easy-stock/backend/internal/providers/tdx"
 	"easy-stock/backend/internal/providers/tencent"
+	"easy-stock/backend/internal/resonance"
 	"easy-stock/backend/internal/review"
 	"easy-stock/backend/internal/runtimelog"
 	"easy-stock/backend/internal/sector"
@@ -84,6 +85,8 @@ type Server struct {
 	futuresPosition          FuturesPositionProvider
 	marketOverview           MarketOverviewProvider
 	etfSubscriptions         ETFSubscriptionProvider
+	resonanceMatrix          *resonance.IntradayMatrix
+	resonance                *resonance.Service
 	// sectorFlowSamples 是板块资金流本地采样库：上游分时接口不可用时，曲线由它拼接。
 	sectorFlowSamples        *sectorflowsample.Store
 	sectorFlowSampleInterval time.Duration
@@ -242,6 +245,11 @@ func NewServer(config any) *Server {
 	}
 	if cfg.ETFSubscriptions == nil {
 		cfg.ETFSubscriptions = eastMoneyClient
+	}
+	if cfg.IntradayTrends == nil {
+		// Use a dedicated TDX client for intraday resonance so bulk daily K-line
+		// scans (such as theme-index refreshes) cannot starve or cool down intraday slots.
+		cfg.IntradayTrends = newIntradayTrendsChain(tdx.NewClient(), eastMoneyClient)
 	}
 	if cfg.MarketOverview == nil {
 		cfg.MarketOverview = marketoverviewprovider.New(eastMoneyClient, tencentClient, tencentClient, sinaClient,
@@ -544,6 +552,7 @@ func NewServer(config any) *Server {
 	if flow, ok := s.marketOverview.(SectorFlowProvider); ok {
 		sectorRank = flow
 	}
+	s.resonanceMatrix = resonance.NewIntradayMatrix()
 	s.monitor = monitor.NewEngine(monitor.EngineConfig{
 		Store:    monitorStore,
 		Realtime: cfg.Realtime,
@@ -564,9 +573,18 @@ func NewServer(config any) *Server {
 			}
 			return s.monitorPreferences.Snapshot().Settings
 		},
-		Notify:    notifier,
-		CanNotify: s.monitorCanNotify,
-		Logger:    cfg.Logger,
+		Notify:     notifier,
+		CanNotify:  s.monitorCanNotify,
+		OnSnapshot: s.resonanceMatrix.RecordSnapshot,
+		Logger:     cfg.Logger,
+	})
+	s.resonance = resonance.NewService(resonance.ServiceConfig{
+		Intraday: cfg.IntradayTrends,
+		Quotes:   cfg.Realtime,
+		Matrix:   s.resonanceMatrix,
+		Snapshot: s.monitor,
+		Catalog:  cfg.StockDirectory,
+		Themes:   resonanceThemeSource{store: s.themeLibrary},
 	})
 	s.startupError = errors.Join(startupErrors...)
 	s.stockResearch = stockanalysis.NewResearchServiceWithPreparation(cfg.StockResearchStore, s.runStockResearch, s.prepareStockResearch, s.notifyStockResearch)
@@ -799,6 +817,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/market/sector-flows", s.marketSectorFlowsHandler)
 	s.mux.HandleFunc("GET /api/v1/market/sector-flow-intraday", s.marketSectorFlowIntradayHandler)
 	s.mux.HandleFunc("GET /api/v1/market/sector-price-intraday", s.marketSectorPriceIntradayHandler)
+	s.mux.HandleFunc("GET /api/v1/market/resonance/compare", s.marketResonanceCompareHandler)
+	s.mux.HandleFunc("GET /api/v1/market/resonance/scan", s.marketResonanceScanHandler)
+	s.mux.HandleFunc("GET /api/v1/market/resonance/status", s.marketResonanceStatusHandler)
 	s.mux.HandleFunc("GET /api/v1/market/theme-library", s.themeLibraryListHandler)
 	s.mux.HandleFunc("GET /api/v1/market/theme-library/{id}", s.themeLibraryDetailHandler)
 	s.mux.HandleFunc("GET /api/v1/market/margin-balance", s.marketMarginBalanceHandler)

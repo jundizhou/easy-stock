@@ -640,3 +640,60 @@ func boolInt(value bool) int {
 	}
 	return 0
 }
+
+// RelatedStockThemes returns peer stock codes that share at least one theme
+// with the given stock code, mapped to their shared theme names.
+func (s *Store) RelatedStockThemes(ctx context.Context, rawCode string) (map[string][]string, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(strings.ToUpper(rawCode))
+	if trimmed == "" {
+		return nil, nil
+	}
+	bare, _, _ := strings.Cut(trimmed, ".")
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT s2.code, t.name
+		FROM theme_stocks s1
+		JOIN theme_stocks s2 ON s1.theme_id = s2.theme_id
+		JOIN themes t ON t.id = s1.theme_id
+		WHERE (s1.code = ? OR s1.code = ?) AND s2.code != s1.code
+		ORDER BY t.hot DESC, s2.hot DESC
+		LIMIT 600
+	`, bare, trimmed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string][]string)
+	for rows.Next() {
+		var code, themeName string
+		if err := rows.Scan(&code, &themeName); err != nil {
+			return nil, err
+		}
+		code = strings.TrimSpace(code)
+		themeName = strings.TrimSpace(themeName)
+		if code == "" || themeName == "" {
+			continue
+		}
+		existing := result[code]
+		if len(existing) >= 3 {
+			continue
+		}
+		dup := false
+		for _, item := range existing {
+			if item == themeName {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			result[code] = append(existing, themeName)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}

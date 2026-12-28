@@ -5,6 +5,7 @@ describe('market overview navigation', () => {
 	it('uses the approved product names and grouping', () => {
 		expect(marketOverviewGroups.map((group) => group.name)).toEqual(['市场总览', '资金结构', '研究信号']);
 		expect(marketOverviewGroups.flatMap((group) => group.modules.map((module) => module.name))).toContain('市场核心指数');
+		expect(marketOverviewGroups.flatMap((group) => group.modules.map((module) => module.name))).toContain('盘中共振对比');
 		expect(marketOverviewGroups.flatMap((group) => group.modules.map((module) => module.name))).toContain('融资融券余额');
 		expect(marketOverviewGroups.flatMap((group) => group.modules.map((module) => module.name))).toContain('龙虎榜');
 		expect(marketOverviewGroups.flatMap((group) => group.modules.map((module) => module.name))).not.toContain('全球温度');
@@ -13,6 +14,7 @@ describe('market overview navigation', () => {
 
 	it('resolves supported market hashes and falls back to pulse', () => {
 		expect(resolveMarketOverviewView('#market/core-indexes')).toBe('core-indexes');
+		expect(resolveMarketOverviewView('#market/intraday-resonance')).toBe('intraday-resonance');
 		expect(resolveMarketOverviewView('#market/sector-flow')).toBe('sector-flow');
 		expect(resolveMarketOverviewView('#sector-flow')).toBe('sector-flow');
 		expect(resolveMarketOverviewView('#sector-flow?period=main')).toBe('sector-flow');
