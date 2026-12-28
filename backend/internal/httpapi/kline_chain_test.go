@@ -290,3 +290,58 @@ func TestHongKongFailuresLeaveASharePrimaryAvailable(t *testing.T) {
 		t.Fatal("A-share source unavailable", err)
 	}
 }
+
+type stubRawKLine struct {
+	bars      []foundation.KLine
+	err       error
+	hits      int
+	supported func(symbol, period string) bool
+}
+
+func (s *stubRawKLine) RawKLine(_ context.Context, _ string, _ string, _ int) ([]foundation.KLine, error) {
+	s.hits++
+	return s.bars, s.err
+}
+
+func (s *stubRawKLine) SupportsKLine(symbol, period string) bool {
+	if s.supported == nil {
+		return true
+	}
+	return s.supported(symbol, period)
+}
+
+func TestRawKLineChainPrefersPrimarySkipsUnsupportedAndFallsBack(t *testing.T) {
+	primary := &stubRawKLine{
+		bars: okBars(3),
+		supported: func(symbol, _ string) bool {
+			return strings.HasSuffix(symbol, ".SH") || strings.HasSuffix(symbol, ".SZ")
+		},
+	}
+	fallback := &stubRawKLine{bars: okBars(2)}
+	chain := newRawKLineChain(primary, fallback)
+
+	// SH/SZ ETF hits primary (TDX) without touching fallback (EastMoney).
+	bars, err := chain.RawKLine(context.Background(), "510300.SH", "day", 120)
+	if err != nil || len(bars) != 3 || primary.hits != 1 || fallback.hits != 0 {
+		t.Fatalf("primary SH ETF failed: bars=%d err=%v p=%d f=%d", len(bars), err, primary.hits, fallback.hits)
+	}
+
+	// Unsupported market skips primary cleanly and uses fallback.
+	bars, err = chain.RawKLine(context.Background(), "920001.BJ", "day", 120)
+	if err != nil || len(bars) != 2 || primary.hits != 1 || fallback.hits != 1 {
+		t.Fatalf("unsupported market skip failed: bars=%d err=%v p=%d f=%d", len(bars), err, primary.hits, fallback.hits)
+	}
+
+	// Primary failure falls back seamlessly.
+	primary.err = errors.New("tdx timeout")
+	bars, err = chain.RawKLine(context.Background(), "159915.SZ", "day", 120)
+	if err != nil || len(bars) != 2 || primary.hits != 2 || fallback.hits != 2 {
+		t.Fatalf("fallback on primary error failed: bars=%d err=%v p=%d f=%d", len(bars), err, primary.hits, fallback.hits)
+	}
+
+	// Single non-nil source unwraps cleanly even when leading sources are nil.
+	single := newRawKLineChain(nil, fallback)
+	if _, err := single.RawKLine(context.Background(), "510300.SH", "day", 10); err != nil {
+		t.Fatalf("nil-guarded single raw chain failed: %v", err)
+	}
+}

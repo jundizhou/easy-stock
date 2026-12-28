@@ -40,9 +40,27 @@ func (c *Client) KLine(ctx context.Context, symbol, period string, limit int) ([
 	return c.bars(ctx, market, n.RawCode, n.Canonical, period, limit, types.AdjustQFQ)
 }
 
+// RawKLine fetches unadjusted exchange bars with Volume in raw fund units/shares
+// (not divided by VolUnit), matching EastMoney and Sina RawKLine semantics for ETFs.
+func (c *Client) RawKLine(ctx context.Context, symbol, period string, limit int) ([]foundation.KLine, error) {
+	if !c.SupportsKLine(symbol, period) {
+		return nil, fmt.Errorf("通达信不支持该市场或周期")
+	}
+	n, _ := foundation.NormalizeSymbol(symbol)
+	market := uint16(0)
+	if n.Market == "SH" {
+		market = 1
+	}
+	return c.barsWithOptions(ctx, market, n.RawCode, n.Canonical, period, limit, types.AdjustNone, true)
+}
+
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func (c *Client) bars(ctx context.Context, market uint16, code, symbol, period string, limit int, adjust uint16) ([]foundation.KLine, error) {
+	return c.barsWithOptions(ctx, market, code, symbol, period, limit, adjust, false)
+}
+
+func (c *Client) barsWithOptions(ctx context.Context, market uint16, code, symbol, period string, limit int, adjust uint16, rawUnits bool) ([]foundation.KLine, error) {
 	kind, ok := periods[strings.ToLower(strings.TrimSpace(period))]
 	if !ok {
 		return nil, fmt.Errorf("通达信不支持周期 %q", period)
@@ -75,8 +93,12 @@ func (c *Client) bars(ctx context.Context, market uint16, code, symbol, period s
 			}
 			// The SDK decodes exchange wall time in time.Local, including for users outside China.
 			t := b.DateTime
+			vol := b.Vol / reply.VolUnit
+			if rawUnits {
+				vol = b.Vol
+			}
 			line := foundation.KLine{Symbol: symbol, Time: time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, foundation.AStockLocation),
-				Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, PreviousClose: b.PreClose, Volume: b.Vol / reply.VolUnit, Amount: b.Amount}
+				Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, PreviousClose: b.PreClose, Volume: vol, Amount: b.Amount}
 			if b.PreClose > 0 {
 				line.ChangePercent = (b.Close - b.PreClose) / b.PreClose * 100
 			}
@@ -95,7 +117,11 @@ func (c *Client) bars(ctx context.Context, market uint16, code, symbol, period s
 		return nil, errors.New("通达信未返回 K 线")
 	}
 	slices.SortFunc(lines, func(a, b foundation.KLine) int { return a.Time.Compare(b.Time) })
-	meta := foundation.SourceMeta{Source: "tdx:kline", FetchedAt: time.Now(), LatencyMS: time.Since(started).Milliseconds()}
+	source := "tdx:kline"
+	if rawUnits {
+		source = "tdx:raw-kline"
+	}
+	meta := foundation.SourceMeta{Source: source, FetchedAt: time.Now(), LatencyMS: time.Since(started).Milliseconds()}
 	for i := range lines {
 		lines[i].Meta = meta
 	}

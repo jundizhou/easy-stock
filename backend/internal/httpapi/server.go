@@ -155,8 +155,13 @@ func NewServer(config any) *Server {
 	sinaClient := sina.NewClient()
 	eastMoneyClient := eastmoney.NewClient(eastMoneyDesktopOptions()...)
 	tencentClient := tencent.NewClient()
-	tdxClient := tdx.NewClient()
-	adjustedBars := newKLineChain(tdxClient, eastMoneyClient)
+	// Split TDX into dedicated interactive vs batch pools so bulk background
+	// daily K-line scans (theme index, market emotion) never starve foreground
+	// stock/ETF K-line charts or core domestic index quotes.
+	tdxInteractiveClient := tdx.NewClient()
+	tdxBatchClient := tdx.NewClient()
+	adjustedBars := newKLineChain(tdxInteractiveClient, eastMoneyClient)
+	batchAdjustedBars := newKLineChain(tdxBatchClient, eastMoneyClient)
 	if cfg.ETF == nil {
 		cfg.ETF = fund.NewClient()
 		if cfg.ETFDirectionMarket == nil {
@@ -173,7 +178,7 @@ func NewServer(config any) *Server {
 		}
 	}
 	if cfg.ETFKLinePrimary == nil {
-		cfg.ETFKLinePrimary = eastMoneyClient
+		cfg.ETFKLinePrimary = newRawKLineChain(tdxInteractiveClient, eastMoneyClient)
 	}
 	if cfg.ETFKLineFallback == nil {
 		cfg.ETFKLineFallback = sinaClient
@@ -185,9 +190,10 @@ func NewServer(config any) *Server {
 		}
 		cfg.Realtime = realtimeFallback{primary: sinaClient, fallback: tencentClient}
 	}
+	usingDefaultKLinePrimary := cfg.KLinePrimary == nil
 	stockBarSources := []KLineProvider{cfg.KLinePrimary}
-	if cfg.KLinePrimary == nil {
-		stockBarSources = []KLineProvider{tdxClient, eastMoneyClient}
+	if usingDefaultKLinePrimary {
+		stockBarSources = []KLineProvider{tdxInteractiveClient, eastMoneyClient}
 		cfg.KLinePrimary = adjustedBars
 	}
 	if cfg.KLineFallback == nil {
@@ -253,7 +259,7 @@ func NewServer(config any) *Server {
 	}
 	if cfg.MarketOverview == nil {
 		cfg.MarketOverview = marketoverviewprovider.New(eastMoneyClient, tencentClient, tencentClient, sinaClient,
-			marketoverviewprovider.WithDomesticIndexes(tdxClient),
+			marketoverviewprovider.WithDomesticIndexes(tdxInteractiveClient),
 			marketoverviewprovider.WithSecondaryIndexFallback(sinaClient),
 			marketoverviewprovider.WithAnnouncementFallback(sinaClient))
 	}
@@ -496,11 +502,15 @@ func NewServer(config any) *Server {
 			}
 		}
 	}
+	emotionKLinePrimary := s.kLinePrimary
+	if usingDefaultKLinePrimary {
+		emotionKLinePrimary = batchAdjustedBars
+	}
 	s.marketEmotion = newMarketEmotionEngine(
 		cfg.MarketEmotionStore,
 		s.limitUpProvider,
 		s.marketPools,
-		s.kLinePrimary,
+		emotionKLinePrimary,
 		s.kLineFallback,
 		s.stockConcepts,
 	)
@@ -601,7 +611,11 @@ func NewServer(config any) *Server {
 	s.portfolioExpectation = portfolioinspection.NewExpectationService(cfg.PortfolioStore, cfg.ReviewStore, usageGateway, s.analyzeStock, cfg.Logger, s.analyzeHoldingResearch)
 	s.themeIndex = cfg.ThemeIndex
 	if s.themeIndex == nil {
-		history := &themeIndexHistory{primary: adjustedDailyBars{adjustedBars}, fallback: tencentClient}
+		themeBars := adjustedBars
+		if usingDefaultKLinePrimary {
+			themeBars = batchAdjustedBars
+		}
+		history := &themeIndexHistory{primary: adjustedDailyBars{themeBars}, fallback: tencentClient}
 		s.themeIndex = themeindex.New(themeindex.Config{
 			Boards: eastMoneyClient,
 			Resolve: func(ctx context.Context, theme, snapshot string) (foundation.ThemeIndexTarget, error) {
