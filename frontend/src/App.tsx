@@ -592,6 +592,7 @@ export function App() {
 	const topbarMark = workspaceTopbarMarks[workspaceMode];
 
 	const sidebarOpen = sidebarExpanded || sidebarPeeked;
+	const sidebarShortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? '⌘B' : '^B';
 
 	return (
 		<main className={`workspace-frame ${sidebarExpanded ? 'sidebar-expanded' : 'sidebar-collapsed'}${sidebarPeeked && !sidebarExpanded ? ' sidebar-peeked' : ''} ${workspaceMode === 'ai' ? 'workspace-ai' : ''} ${workspaceMode === 'cockpit' ? 'workspace-cockpit' : ''} ${workspaceMode === 'monitor' ? 'workspace-monitor' : ''}`}>
@@ -604,21 +605,28 @@ export function App() {
 			>
 				<div className="sidebar-brand"><div className="sidebar-logo"><img src={`${import.meta.env.BASE_URL}easy-stock-mark.svg`} alt="easy-stock" /></div>{sidebarOpen && <div className="sidebar-brand-name"><strong>easy-stock</strong><span>AI STOCK LAB</span></div>}<SidebarUpdateNotice onOpenUpdates={() => { if (sidebarPeeked) dismissSidebarPeek(true); setSettingsInitialSection('updates'); setSettingsOpen(true); }} /></div>
 				<nav>
-					<button type="button" className={workspaceMode === 'cockpit' ? 'active' : ''} aria-current={workspaceMode === 'cockpit' ? 'page' : undefined} onClick={() => switchWorkspace('cockpit')} title="AI总控台"><Target size={18} /><span>AI总控台</span></button>
-					<button type="button" className={workspaceMode === 'reviews' ? 'active' : ''} aria-current={workspaceMode === 'reviews' ? 'page' : undefined} onClick={() => switchWorkspace('reviews')} title="大V复盘日记"><BookOpen size={18} /><span>大V复盘日记</span></button>
-					<button type="button" className={workspaceMode === 'stock-ai' ? 'active' : ''} aria-current={workspaceMode === 'stock-ai' ? 'page' : undefined} onClick={() => switchWorkspace('stock-ai')} title="个股分析"><BrainCircuit size={18} /><span>个股分析</span></button>
-					<button type="button" className={workspaceMode === 'portfolio-inspection' ? 'active' : ''} aria-current={workspaceMode === 'portfolio-inspection' ? 'page' : undefined} onClick={() => switchWorkspace('portfolio-inspection')} title="持仓AI巡检"><WalletCards size={18} /><span>持仓AI巡检</span></button>
-					<button type="button" className={workspaceMode === 'monitor' ? 'active' : ''} aria-current={workspaceMode === 'monitor' ? 'page' : undefined} onClick={() => switchWorkspace('monitor')} title="监控中心"><Radar size={18} /><span>监控中心</span></button>
-					<button type="button" className={workspaceMode === 'limit-up' ? 'active' : ''} aria-current={workspaceMode === 'limit-up' ? 'page' : undefined} onClick={() => switchWorkspace('limit-up')} title="短线连板"><Flame size={18} /><span>短线连板</span></button>
-					<button type="button" className={workspaceMode === 'themes' ? 'active' : ''} aria-current={workspaceMode === 'themes' ? 'page' : undefined} onClick={() => switchWorkspace('themes')} title="趋势题材"><LayoutDashboard size={18} /><span>趋势题材</span></button>
-					<button type="button" className={workspaceMode === 'market' ? 'active' : ''} aria-current={workspaceMode === 'market' ? 'page' : undefined} onClick={() => switchWorkspace('market')} title="行情总览"><BarChart3 size={18} /><span>行情总览</span></button>
-					<button type="button" className={workspaceMode === 'ai' ? 'active' : ''} aria-current={workspaceMode === 'ai' ? 'page' : undefined} onClick={() => switchWorkspace('ai')} title="AI 对话"><Bot size={18} /><span>AI 对话</span></button>
+					<div className="sidebar-nav-group">
+						<div className="sidebar-nav-label" aria-hidden="true">AI 投研</div>
+						<button type="button" className={workspaceMode === 'cockpit' ? 'active' : ''} aria-current={workspaceMode === 'cockpit' ? 'page' : undefined} onClick={() => switchWorkspace('cockpit')} title="AI总控台"><Target size={16} strokeWidth={workspaceMode === 'cockpit' ? 2.15 : 1.85} /><span>AI总控台</span></button>
+						<button type="button" className={workspaceMode === 'reviews' ? 'active' : ''} aria-current={workspaceMode === 'reviews' ? 'page' : undefined} onClick={() => switchWorkspace('reviews')} title="大V复盘日记"><BookOpen size={16} strokeWidth={workspaceMode === 'reviews' ? 2.15 : 1.85} /><span>大V复盘日记</span></button>
+						<button type="button" className={workspaceMode === 'stock-ai' ? 'active' : ''} aria-current={workspaceMode === 'stock-ai' ? 'page' : undefined} onClick={() => switchWorkspace('stock-ai')} title="个股分析"><BrainCircuit size={16} strokeWidth={workspaceMode === 'stock-ai' ? 2.15 : 1.85} /><span>个股分析</span></button>
+						<button type="button" className={workspaceMode === 'portfolio-inspection' ? 'active' : ''} aria-current={workspaceMode === 'portfolio-inspection' ? 'page' : undefined} onClick={() => switchWorkspace('portfolio-inspection')} title="持仓AI巡检"><WalletCards size={16} strokeWidth={workspaceMode === 'portfolio-inspection' ? 2.15 : 1.85} /><span>持仓AI巡检</span></button>
+						<button type="button" className={workspaceMode === 'ai' ? 'active' : ''} aria-current={workspaceMode === 'ai' ? 'page' : undefined} onClick={() => switchWorkspace('ai')} title="AI 对话"><Bot size={16} strokeWidth={workspaceMode === 'ai' ? 2.15 : 1.85} /><span>AI 对话</span></button>
+					</div>
+					<div className="sidebar-nav-divider" aria-hidden="true" />
+					<div className="sidebar-nav-group">
+						<div className="sidebar-nav-label" aria-hidden="true">市场与盯盘</div>
+						<button type="button" className={workspaceMode === 'monitor' ? 'active' : ''} aria-current={workspaceMode === 'monitor' ? 'page' : undefined} onClick={() => switchWorkspace('monitor')} title="监控中心"><Radar size={16} strokeWidth={workspaceMode === 'monitor' ? 2.15 : 1.85} /><span>监控中心</span></button>
+						<button type="button" className={workspaceMode === 'limit-up' ? 'active' : ''} aria-current={workspaceMode === 'limit-up' ? 'page' : undefined} onClick={() => switchWorkspace('limit-up')} title="短线连板"><Flame size={16} strokeWidth={workspaceMode === 'limit-up' ? 2.15 : 1.85} /><span>短线连板</span></button>
+						<button type="button" className={workspaceMode === 'themes' ? 'active' : ''} aria-current={workspaceMode === 'themes' ? 'page' : undefined} onClick={() => switchWorkspace('themes')} title="趋势题材"><LayoutDashboard size={16} strokeWidth={workspaceMode === 'themes' ? 2.15 : 1.85} /><span>趋势题材</span></button>
+						<button type="button" className={workspaceMode === 'market' ? 'active' : ''} aria-current={workspaceMode === 'market' ? 'page' : undefined} onClick={() => switchWorkspace('market')} title="行情总览"><BarChart3 size={16} strokeWidth={workspaceMode === 'market' ? 2.15 : 1.85} /><span>行情总览</span></button>
+					</div>
 				</nav>
 				<div className="sidebar-bottom-actions">
-					<button type="button" className={`sidebar-settings ${workspaceMode === 'token-usage' ? 'active' : ''}`} aria-current={workspaceMode === 'token-usage' ? 'page' : undefined} onClick={() => switchWorkspace('token-usage')} aria-label="打开Token统计" title="Token统计"><Gauge size={17} />{sidebarOpen && <span>Token统计</span>}</button>
-					<button type="button" className="sidebar-settings" onClick={toggleTheme} aria-label={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} title={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} aria-pressed={theme === 'dark'}>{theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}{sidebarOpen && <span>{theme === 'light' ? '深色模式' : '浅色模式'}</span>}</button>
-					<button type="button" className="sidebar-settings" onClick={() => { if (sidebarPeeked) dismissSidebarPeek(true); setSettingsOpen(true); }} aria-label="打开系统设置" title="系统设置"><Settings size={17} />{sidebarOpen && <span>系统设置</span>}</button>
-					<button type="button" className="sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarExpanded ? '收起侧边栏' : '展开侧边栏'} title={sidebarExpanded ? '收起侧栏 (⌘B / Ctrl+B)' : '固定展开侧栏 (⌘B / Ctrl+B)'}>{sidebarExpanded ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />} {sidebarOpen && <span>{sidebarExpanded ? '收起侧栏' : '固定侧栏'}</span>}</button>
+					<button type="button" className={`sidebar-settings ${workspaceMode === 'token-usage' ? 'active' : ''}`} aria-current={workspaceMode === 'token-usage' ? 'page' : undefined} onClick={() => switchWorkspace('token-usage')} aria-label="打开Token统计" title="Token统计"><Gauge size={15} strokeWidth={workspaceMode === 'token-usage' ? 2.15 : 1.85} />{sidebarOpen && <span>Token统计</span>}</button>
+					<button type="button" className="sidebar-settings" onClick={toggleTheme} aria-label={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} title={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} aria-pressed={theme === 'dark'}>{theme === 'light' ? <Moon size={15} strokeWidth={1.85} /> : <Sun size={15} strokeWidth={1.85} />}{sidebarOpen && <span>{theme === 'light' ? '深色模式' : '浅色模式'}</span>}</button>
+					<button type="button" className="sidebar-settings" onClick={() => { if (sidebarPeeked) dismissSidebarPeek(true); setSettingsOpen(true); }} aria-label="打开系统设置" title="系统设置"><Settings size={15} strokeWidth={1.85} />{sidebarOpen && <span>系统设置</span>}</button>
+					<button type="button" className="sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarExpanded ? '收起侧边栏' : '展开侧边栏'} title={sidebarExpanded ? '收起侧栏 (⌘B / Ctrl+B)' : '固定展开侧栏 (⌘B / Ctrl+B)'}>{sidebarExpanded ? <PanelLeftClose size={15} strokeWidth={1.85} /> : <PanelLeftOpen size={15} strokeWidth={1.85} />}{sidebarOpen && <><span>{sidebarExpanded ? '收起侧栏' : '固定侧栏'}</span><kbd className="sidebar-kbd">{sidebarShortcutLabel}</kbd></>}</button>
 				</div>
 			</aside>
 			<div className="app-shell">
