@@ -57,11 +57,11 @@ describe('AIChatWorkspace tab persistence', () => {
 		expect(sameSection?.style.display).toBe('none');
 	});
 
-	it('renders Codex permission presets, shows Full Access warning, forwards permissionMode, and resets new chats to default', async () => {
+	it('renders Codex permission presets without warning banner, forwards permissionMode, and resets new chats to default', async () => {
 		vi.stubGlobal('fetch', stubSettingsResponse('codex'));
 		mockStreamAgentPrompt.mockResolvedValue({ content: '已完成', agentSessionID: 'codex:1' });
 
-		render(
+		const { container } = render(
 			<AIChatWorkspace
 				config={{ backendUrl: 'http://127.0.0.1:20001', token: 'tok' }}
 				refreshKey={0}
@@ -74,11 +74,13 @@ describe('AIChatWorkspace tab persistence', () => {
 			expect(Array.from(select.options).map((o) => o.value)).toEqual(['default', 'workspace_auto', 'full_access', 'read_only']);
 		});
 		expect(select.value).toBe('default');
-		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
 
 		fireEvent.change(select, { target: { value: 'full_access' } });
 		expect(select.value).toBe('full_access');
-		expect(screen.getByText(/Codex 将免审批并放开沙箱限制/)).toBeTruthy();
+		expect(container.querySelector('.ai-chat-permission-picker.mode-full_access')).not.toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
+		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
 
 		const textarea = screen.getByPlaceholderText(/向 Agent AI 描述任务/);
 		fireEvent.change(textarea, { target: { value: '检查项目状态' } });
@@ -97,13 +99,13 @@ describe('AIChatWorkspace tab persistence', () => {
 		await waitFor(() => {
 			expect(select.value).toBe('default');
 		});
-		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
 	});
 
-	it('renders only Hermes-supported permission presets without exposing fake sandbox modes', async () => {
+	it('renders only Hermes-supported permission presets without exposing fake sandbox modes or warning banner', async () => {
 		vi.stubGlobal('fetch', stubSettingsResponse('hermes'));
 
-		render(
+		const { container } = render(
 			<AIChatWorkspace
 				config={{ backendUrl: 'http://127.0.0.1:20001', token: 'tok' }}
 				refreshKey={0}
@@ -116,7 +118,10 @@ describe('AIChatWorkspace tab persistence', () => {
 			expect(Array.from(select.options).map((o) => o.value)).toEqual(['default', 'full_access']);
 		});
 		fireEvent.change(select, { target: { value: 'full_access' } });
-		expect(screen.getByText(/Hermes 将免审批执行命令与工具/)).toBeTruthy();
+		expect(select.value).toBe('full_access');
+		expect(container.querySelector('.ai-chat-permission-picker.mode-full_access')).not.toBeNull();
+		expect(container.querySelector('.ai-permission-warning')).toBeNull();
+		expect(screen.queryByText(/当前对话已启用「完全允许」/)).toBeNull();
 	});
 
 	it('queues parallel approvals without overwriting earlier requests and removes cancelled cards', async () => {

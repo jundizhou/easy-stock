@@ -635,7 +635,6 @@ export function AIChatWorkspace({ config, refreshKey, hidden = false, initialPro
 						<button type="button" className={`ai-chat-model-refresh ${modelListState}`} onClick={() => void refreshModels()} disabled={!config || !llmConfig || sending || modelSwitchState === 'switching' || modelListState === 'loading'} title={modelListState === 'error' ? `模型列表获取失败：${modelListMessage}` : '刷新模型列表'}>{modelListState === 'loading' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}</button>
 						<button type="button" className="ai-chat-settings-button" onClick={onOpenSettings}><Settings size={15} />Agent 设置</button>
 					</div>
-					{effectivePermissionMode === 'full_access' && <p className="ai-permission-warning" role="status"><ShieldAlert size={14} />{agentRuntime === 'codex' ? '当前对话已启用「完全允许」：Codex 将免审批并放开沙箱限制（仍屏蔽敏感密钥环境变量），新建对话自动恢复默认审批。' : '当前对话已启用「完全允许」：Hermes 将免审批执行命令与工具（仍保留内置高危底线），新建对话自动恢复默认审批。'}</p>}
 					{modelSwitchMessage && <p className={`ai-model-switch-notice ${modelSwitchState}`} role="status">{modelSwitchMessage}</p>}
 					{modelState !== 'ready' && <button type="button" className="ai-configure-hint" onClick={onOpenSettings}><Settings size={14} />{modelState === 'error' ? 'Agent 运行时不可用，查看系统设置' : '尚未配置 Agent 模型，打开系统设置'}</button>}
 				</form>

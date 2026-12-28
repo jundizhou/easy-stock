@@ -5593,21 +5593,6 @@ a:focus-visible {
 .ai-chat-permission-picker.mode-full_access select {
 	color: var(--theme-red, #c4313b);
 }
-.ai-permission-warning {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	width: min(900px, 100%);
-	margin: 0;
-	padding: 6px 10px;
-	border: 1px solid var(--theme-amber-line, #e6c3a0);
-	border-radius: 8px;
-	background: var(--theme-amber-soft, #fffaf0);
-	color: var(--theme-amber, #b9770e);
-	font-size: var(--fs-meta, 12px);
-	line-height: var(--lh-body);
-}
-.ai-permission-warning > svg { flex: none; color: var(--theme-red, #c4313b); }
 .ai-chat-reasoning-picker {
 	display: grid;
 	grid-template-columns: auto minmax(90px, 110px) auto;
