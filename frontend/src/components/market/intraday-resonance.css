@@ -170,6 +170,57 @@
 	margin-right: 4px;
 }
 
+.resonance-range-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding-top: 8px;
+	border-top: 1px dashed var(--line-soft);
+	font-size: var(--fs-caption);
+	color: var(--theme-subtle, #8794a4);
+}
+
+.resonance-range-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-weight: 600;
+	color: var(--theme-muted, #56657a);
+	white-space: nowrap;
+}
+
+.resonance-range-custom {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding-left: 6px;
+	border-left: 1px solid var(--line-soft);
+}
+
+.resonance-date-input {
+	min-height: 27px;
+	padding: 0 8px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: var(--theme-surface-soft, #f7f9fc);
+	color: var(--theme-text, #172033);
+	font: inherit;
+	font-family: var(--font-num);
+	font-size: var(--fs-caption);
+}
+
+.resonance-date-input:focus {
+	outline: none;
+	border-color: var(--theme-blue, #2476d2);
+}
+
+.resonance-range-error {
+	color: var(--theme-red, #c53a3a);
+	font-size: var(--fs-caption);
+}
+
 .resonance-matrix-badge {
 	margin-left: auto;
 	display: inline-flex;
@@ -937,6 +988,10 @@
 	background: var(--theme-surface-soft, #f7f9fc);
 	font-size: var(--fs-caption);
 	font-family: var(--font-num);
+}
+
+.resonance-impulse-row.daily {
+	grid-template-columns: 78px 86px minmax(0, 1fr) auto;
 }
 
 .resonance-impulse-row > span:nth-child(3) {

@@ -209,3 +209,139 @@ func (s *Server) marketResonanceScanHandler(w http.ResponseWriter, r *http.Reque
 		"meta": meta,
 	})
 }
+
+// GET /api/v1/market/resonance/daily/compare?target=688220.SH&benchmark=000300.SH&range=1m&start_date=&end_date=
+func (s *Server) marketDailyResonanceCompareHandler(w http.ResponseWriter, r *http.Request) {
+	if s.resonance == nil {
+		writeError(w, http.StatusServiceUnavailable, "daily resonance service is unavailable")
+		return
+	}
+	target := strings.TrimSpace(r.URL.Query().Get("target"))
+	benchmark := strings.TrimSpace(r.URL.Query().Get("benchmark"))
+	if target == "" {
+		writeError(w, http.StatusBadRequest, "target is required")
+		return
+	}
+	if benchmark == "" {
+		benchmark = "000300.SH"
+	}
+
+	targetSym, _, err := foundation.ResolveBenchmarkSymbol(target)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid target: %v", err))
+		return
+	}
+	benchSym, _, err := foundation.ResolveBenchmarkSymbol(benchmark)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid benchmark: %v", err))
+		return
+	}
+	if targetSym.Canonical == benchSym.Canonical {
+		writeError(w, http.StatusBadRequest, "target and benchmark must be different securities")
+		return
+	}
+
+	spec, err := resonance.ParseDailyRange(
+		r.URL.Query().Get("range"),
+		r.URL.Query().Get("start_date"),
+		r.URL.Query().Get("end_date"),
+	)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	key := fmt.Sprintf("resonance:daily:compare:%s:%s:%s:%s:%s", targetSym.Canonical, benchSym.Canonical, spec.Key, spec.StartDate, spec.EndDate)
+	result, meta, err := loadMarketOverview(ctx, s.marketSnapshots, key, func(loadCtx context.Context) (resonance.DailyCompareResult, foundation.SourceMeta, error) {
+		res, compareErr := s.resonance.CompareDaily(loadCtx, targetSym.Canonical, benchSym.Canonical, spec)
+		return res, res.Meta, compareErr
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	result.Meta = meta
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": result,
+		"meta": meta,
+	})
+}
+
+// GET /api/v1/market/resonance/daily/scan?symbol=688220.SH&scope=market&limit=12&orthogonal=1&range=1m&start_date=&end_date=
+func (s *Server) marketDailyResonanceScanHandler(w http.ResponseWriter, r *http.Request) {
+	if s.resonance == nil {
+		writeError(w, http.StatusServiceUnavailable, "daily resonance service is unavailable")
+		return
+	}
+	symbol := strings.TrimSpace(r.URL.Query().Get("symbol"))
+	if symbol == "" {
+		writeError(w, http.StatusBadRequest, "symbol is required")
+		return
+	}
+	sym, _, err := foundation.ResolveBenchmarkSymbol(symbol)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid symbol: %v", err))
+		return
+	}
+
+	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
+	if scope == "" {
+		scope = "market"
+	}
+	if scope != "market" && scope != "sector" {
+		writeError(w, http.StatusBadRequest, "scope must be market or sector")
+		return
+	}
+
+	limit := 12
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		parsed, parseErr := strconv.Atoi(rawLimit)
+		if parseErr != nil || parsed <= 0 || parsed > 20 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 20")
+			return
+		}
+		limit = parsed
+	}
+
+	orthogonal := true
+	if rawOrth := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("orthogonal"))); rawOrth == "0" || rawOrth == "false" {
+		orthogonal = false
+	}
+
+	spec, err := resonance.ParseDailyRange(
+		r.URL.Query().Get("range"),
+		r.URL.Query().Get("start_date"),
+		r.URL.Query().Get("end_date"),
+	)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+
+	cacheKey := fmt.Sprintf("resonance:daily:scan:%s:%s:%d:%t:%s:%s:%s", sym.Canonical, scope, limit, orthogonal, spec.Key, spec.StartDate, spec.EndDate)
+	result, meta, err := loadMarketOverview(ctx, s.marketSnapshots, cacheKey, func(loadCtx context.Context) (resonance.DailyScanResult, foundation.SourceMeta, error) {
+		res, scanErr := s.resonance.ScanDailyResonant(loadCtx, resonance.DailyScanRequest{
+			Symbol:           sym.Canonical,
+			Scope:            scope,
+			Limit:            limit,
+			OrthogonalMarket: orthogonal,
+			Range:            spec,
+		})
+		return res, res.Meta, scanErr
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	result.Meta = meta
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": result,
+		"meta": meta,
+	})
+}

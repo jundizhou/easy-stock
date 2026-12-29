@@ -64,9 +64,10 @@ type ThemeMembersProvider interface {
 	RelatedSymbols(ctx context.Context, symbol string) (members map[string][]string, err error)
 }
 
-// ServiceConfig wires data dependencies into the intraday resonance service.
+// ServiceConfig wires data dependencies into the intraday & daily resonance service.
 type ServiceConfig struct {
 	Intraday          IntradayProvider
+	DailyKLine        DailyKLineProvider
 	Quotes            QuoteNameProvider
 	Matrix            *IntradayMatrix
 	Snapshot          SnapshotProvider
@@ -75,10 +76,11 @@ type ServiceConfig struct {
 	RefineConcurrency int
 }
 
-// Service orchestrates 1v1 intraday followership comparison and two-stage
+// Service orchestrates 1v1 intraday/daily followership comparison and
 // automated full-market / sector resonance discovery.
 type Service struct {
 	intraday          IntradayProvider
+	dailyKLine        DailyKLineProvider
 	quotes            QuoteNameProvider
 	matrix            *IntradayMatrix
 	snapshot          SnapshotProvider
@@ -88,6 +90,10 @@ type Service struct {
 
 	nameMu    sync.RWMutex
 	nameCache map[string]string
+
+	dailyCacheMu  sync.Mutex
+	dailyCache    map[string]dailyKLineCacheEntry
+	dailyInflight map[string]*dailyKLineFlight
 
 	catalogMu         sync.Mutex
 	catalogBySym      map[string]foundation.StockCatalogEntry
@@ -108,6 +114,7 @@ func NewService(cfg ServiceConfig) *Service {
 	}
 	return &Service{
 		intraday:          cfg.Intraday,
+		dailyKLine:        cfg.DailyKLine,
 		quotes:            cfg.Quotes,
 		matrix:            matrix,
 		snapshot:          cfg.Snapshot,
@@ -115,6 +122,8 @@ func NewService(cfg ServiceConfig) *Service {
 		themes:            cfg.Themes,
 		refineConcurrency: conc,
 		nameCache:         make(map[string]string, 64),
+		dailyCache:        make(map[string]dailyKLineCacheEntry, 128),
+		dailyInflight:     make(map[string]*dailyKLineFlight, 32),
 	}
 }
 

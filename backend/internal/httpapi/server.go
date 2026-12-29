@@ -588,13 +588,18 @@ func NewServer(config any) *Server {
 		OnSnapshot: s.resonanceMatrix.RecordSnapshot,
 		Logger:     cfg.Logger,
 	})
+	dailyResonanceBars := s.marketKLine
+	if usingDefaultKLinePrimary {
+		dailyResonanceBars = newKLineChain(tdxBatchClient, eastMoneyClient, sinaClient)
+	}
 	s.resonance = resonance.NewService(resonance.ServiceConfig{
-		Intraday: cfg.IntradayTrends,
-		Quotes:   cfg.Realtime,
-		Matrix:   s.resonanceMatrix,
-		Snapshot: s.monitor,
-		Catalog:  cfg.StockDirectory,
-		Themes:   resonanceThemeSource{store: s.themeLibrary},
+		Intraday:   cfg.IntradayTrends,
+		DailyKLine: dailyResonanceBars,
+		Quotes:     cfg.Realtime,
+		Matrix:     s.resonanceMatrix,
+		Snapshot:   s.monitor,
+		Catalog:    cfg.StockDirectory,
+		Themes:     resonanceThemeSource{store: s.themeLibrary},
 	})
 	s.startupError = errors.Join(startupErrors...)
 	s.stockResearch = stockanalysis.NewResearchServiceWithPreparation(cfg.StockResearchStore, s.runStockResearch, s.prepareStockResearch, s.notifyStockResearch)
@@ -834,6 +839,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/market/resonance/compare", s.marketResonanceCompareHandler)
 	s.mux.HandleFunc("GET /api/v1/market/resonance/scan", s.marketResonanceScanHandler)
 	s.mux.HandleFunc("GET /api/v1/market/resonance/status", s.marketResonanceStatusHandler)
+	s.mux.HandleFunc("GET /api/v1/market/resonance/daily/compare", s.marketDailyResonanceCompareHandler)
+	s.mux.HandleFunc("GET /api/v1/market/resonance/daily/scan", s.marketDailyResonanceScanHandler)
 	s.mux.HandleFunc("GET /api/v1/market/theme-library", s.themeLibraryListHandler)
 	s.mux.HandleFunc("GET /api/v1/market/theme-library/{id}", s.themeLibraryDetailHandler)
 	s.mux.HandleFunc("GET /api/v1/market/margin-balance", s.marketMarginBalanceHandler)
