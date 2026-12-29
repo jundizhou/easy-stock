@@ -4,10 +4,11 @@ import { BackendConfig, TokenUsageSummary, requestJSON } from '../lib/backend';
 
 type UsagePeriod = 'day' | 'month';
 
-const moduleLabels: Record<string, string> = {
+export const moduleLabels: Record<string, string> = {
 	'ai-chat': 'AI 对话',
 	'cockpit-patrol': 'AI总控台巡检',
 	'stock-analysis': '个股分析',
+	'stock-analysis-web-supplement': '个股联网补证',
 	'portfolio-inspection': '持仓 AI 巡检',
 	'portfolio-optimization': '持仓优化',
 	'ladder-theme-ai': 'AI上涨题材识别',
