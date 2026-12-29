@@ -5,95 +5,144 @@ import (
 	"strings"
 )
 
-// NotificationMarkdown deliberately enumerates result fields. It never walks
-// research sources, evidence references, raw facts, or provider error strings.
+// NotificationMarkdown deliberately enumerates result fields in a structured,
+// Chinese-only Markdown layout tailored for DingTalk and Feishu bots. It never
+// walks research sources, evidence references, raw facts, or provider error strings.
 func NotificationMarkdown(job Job) string {
 	var b strings.Builder
-	field := func(label, value string) {
-		if strings.TrimSpace(value) != "" {
-			fmt.Fprintf(&b, "**%s**：%s\n\n", label, value)
-		}
-	}
-	heading := func(value string) { fmt.Fprintf(&b, "**%s**\n\n", value) }
-	list := func(label string, items []string) {
-		if len(items) == 0 {
-			return
-		}
-		heading(label)
-		for i, item := range items {
-			fmt.Fprintf(&b, "%d. %s\n", i+1, item)
-		}
-		b.WriteString("\n")
-	}
-	field("方案", firstNonEmpty(job.Request.PortfolioPlanName, "未命名方案"))
-	field("任务", job.ID)
+	planName := firstNonEmpty(job.Request.PortfolioPlanName, "未命名方案")
 	status := "完成"
 	if job.Status != "succeeded" {
 		status = "未完成（以下为已生成结果）"
 	}
-	field("巡检状态", status)
-	field("标的研究", fmt.Sprintf("完成 %d/%d 只 · 复用 %d 份 · 新研究 %d 份 · 共享 %d 份", job.CompletedStocks, job.TotalStocks, job.ReusedStocks, job.NewStocks, job.SharedStocks))
+	coverage := fmt.Sprintf("完成 %d/%d 只（复用 %d · 新研 %d · 共享 %d）", job.CompletedStocks, job.TotalStocks, job.ReusedStocks, job.NewStocks, job.SharedStocks)
+
 	if job.Report == nil {
-		b.WriteString("组合报告尚未生成，已有标的报告已保留，请在应用中继续研究或重试组合评估。\n")
+		fmt.Fprintf(&b, "> **💼 方案**：%s ｜ **状态**：%s  \n", planName, status)
+		fmt.Fprintf(&b, "> **标的研究**：%s\n\n", coverage)
+		b.WriteString("组合报告尚未生成，已有标的报告已保留，请在应用中继续研究或重试组合评估。\n\n")
+		b.WriteString("---\n\n")
+		writePortfolioFooter(&b, job.ID, "仅用于研究与复盘。")
 		return b.String()
 	}
+
 	r := job.Report
 	ai := r.Conclusion
-	if !r.GeneratedAt.IsZero() {
-		field("报告时间", r.GeneratedAt.In(scheduleZone).Format("2006-01-02 15:04")+"（北京时间）")
-	}
-	field("交易风格", r.Profile.Label)
-	horizon := map[string]string{"short": "超短", "swing": "波段", "medium": "中期"}[job.Request.Horizon]
-	field("持有周期", horizon)
 	score := "待完成"
 	if ai.ScoreAvailable && ai.TotalScore != nil {
 		score = fmt.Sprintf("%d / 100", *ai.TotalScore)
 	}
-	field("巡检综合评分", score)
-	field("风险等级", ai.RiskLevel)
-	field("组合结论", ai.ExecutiveSummary)
-	field("风险判断", ai.RiskReason)
-	field("策略匹配", ai.StyleMatch)
-	field("判断置信度", ai.ConfidenceLevel)
-	field("置信度说明", ai.ConfidenceReason)
-	if r.AlgorithmVersion == AlgorithmVersion {
-		if ETFPolicyFor(r.Holdings) != "" {
-			b.WriteString("评分评价股票与ETF组合，总仓位与现金比例不加扣分；内部配比按全部证券持仓衡量。ETF分散增益和有效溢价扣分由程序计算。\n\n")
-		} else {
-			b.WriteString("评分只评价股票组合，总仓位与现金比例不加扣分；集中度按股票内部配比衡量。\n\n")
-		}
+	horizon := portfolioHorizonLabel(job.Request.Horizon)
+	risk := portfolioRiskLabel(ai.RiskLevel)
+	confidence := portfolioConfidenceLabel(ai.ConfidenceLevel)
+
+	// 1. Top summary card
+	var header []string
+	row1 := []string{
+		fmt.Sprintf("**💼 方案**：%s", planName),
+		fmt.Sprintf("**综合评分**：%s", score),
 	}
-	if len(ai.Dimensions) > 0 {
-		heading("四维评分")
+	if risk != "" {
+		row1 = append(row1, fmt.Sprintf("**风险等级**：%s", risk))
 	}
-	labels := map[string]string{"holding_logic": "持仓逻辑质量", "portfolio_structure": "组合结构合理性", "risk_capacity": "风险管理质量", "strategy_fit": "策略匹配度"}
-	for _, d := range ai.Dimensions {
-		score := "待完成"
-		if d.Score != nil {
-			score = fmt.Sprintf("%d", *d.Score)
-		}
-		heading(fmt.Sprintf("%s：%s 分 · 权重 %d%%", firstNonEmpty(d.Label, labels[d.Key], d.Key), score, d.Weight))
-		field("评价", d.Reason)
-		for _, a := range d.Adjustments {
-			field("评分调整", fmt.Sprintf("%+d 分 · %s", a.Points, a.Reason))
-		}
-		list("维度限制", d.Limitations)
+	if job.Status != "succeeded" {
+		row1 = append(row1, fmt.Sprintf("**状态**：%s", status))
 	}
-	if e := ai.ETFScoring; e != nil {
-		heading("ETF风险评分调整")
-		field("风险维度", fmt.Sprintf("基础 %d → 最终 %d；分散增益 +%.2f，溢价扣分 -%.2f（按证券持仓配比）", e.BaseRiskScore, e.FinalRiskScore, e.DiversificationBonus, e.PremiumPenalty))
-		field("评估时点", e.EvaluatedAt.In(scheduleZone).Format("2006-01-02 15:04")+"（北京时间）")
-		for _, a := range e.Adjustments {
-			value := a.PremiumReason
-			if a.PremiumEligible && a.PremiumPercent != nil {
-				value = fmt.Sprintf("参考溢价%.2f%%；观察%s；%s", *a.PremiumPercent, a.ObservedAt.In(scheduleZone).Format("01-02 15:04"), a.PremiumReason)
+	header = append(header, "> "+strings.Join(row1, " ｜ ")+"  ")
+
+	var row2 []string
+	if profile := strings.TrimSpace(r.Profile.Label); profile != "" {
+		row2 = append(row2, fmt.Sprintf("**风格**：%s", profile))
+	}
+	if horizon != "" {
+		row2 = append(row2, fmt.Sprintf("**周期**：%s", horizon))
+	}
+	if confidence != "" {
+		row2 = append(row2, fmt.Sprintf("**置信度**：%s", confidence))
+	}
+	if !r.GeneratedAt.IsZero() {
+		row2 = append(row2, fmt.Sprintf("**时间**：%s", r.GeneratedAt.In(scheduleZone).Format("2006-01-02 15:04")))
+	}
+	if len(row2) > 0 {
+		header = append(header, "> "+strings.Join(row2, " ｜ ")+"  ")
+	}
+	header = append(header, fmt.Sprintf("> **标的研究**：%s", coverage))
+	b.WriteString(strings.Join(header, "\n"))
+	b.WriteString("\n\n")
+
+	// 2. Executive summary & risk judgment
+	if strings.TrimSpace(ai.ExecutiveSummary) != "" || strings.TrimSpace(ai.RiskReason) != "" || strings.TrimSpace(ai.StyleMatch) != "" {
+		b.WriteString("#### 🎯 组合结论\n\n")
+		if s := strings.TrimSpace(ai.ExecutiveSummary); s != "" {
+			b.WriteString(s + "\n\n")
+		}
+		writePortfolioField(&b, "风险判断", ai.RiskReason)
+		writePortfolioField(&b, "策略匹配", ai.StyleMatch)
+		writePortfolioField(&b, "置信度说明", ai.ConfidenceReason)
+		if r.AlgorithmVersion == AlgorithmVersion {
+			if ETFPolicyFor(r.Holdings) != "" {
+				b.WriteString("\n> 口径说明：评分评价股票与ETF组合，总仓位与现金比例不加扣分；内部配比按全部证券持仓衡量，ETF分散增益和有效溢价扣分由程序计算。\n")
+			} else {
+				b.WriteString("\n> 口径说明：评分只评价股票组合，总仓位与现金比例不加扣分；集中度按股票内部配比衡量。\n")
 			}
-			field(a.Symbol, fmt.Sprintf("占证券持仓%.2f%%；分散增益+%.2f，溢价扣分-%.2f；%s", a.WeightPercent, a.BonusContribution, a.PenaltyContribution, value))
 		}
+		b.WriteString("\n")
 	}
-	list("处理顺序", ai.AdjustmentOrder)
-	list("主要风险", ai.PrimaryRisks)
-	heading("逐标的持仓判断")
+
+	// 3. Four-dimensional scores & ETF adjustment
+	if len(ai.Dimensions) > 0 || ai.ETFScoring != nil {
+		b.WriteString("---\n\n#### 📊 四维评分\n\n")
+		labels := map[string]string{
+			"holding_logic":       "持仓逻辑质量",
+			"portfolio_structure": "组合结构合理性",
+			"risk_capacity":       "风险管理质量",
+			"strategy_fit":        "策略匹配度",
+		}
+		for _, d := range ai.Dimensions {
+			dimScore := "待完成"
+			if d.Score != nil {
+				dimScore = fmt.Sprintf("%d 分", *d.Score)
+			}
+			title := firstNonEmpty(d.Label, labels[d.Key], d.Key)
+			fmt.Fprintf(&b, "- **%s**（%s · 权重 %d%%）", title, dimScore, d.Weight)
+			if reason := strings.TrimSpace(d.Reason); reason != "" {
+				fmt.Fprintf(&b, "：%s", reason)
+			}
+			b.WriteString("\n")
+			for _, adj := range d.Adjustments {
+				fmt.Fprintf(&b, "  - 评分调整：%+d 分 · %s\n", adj.Points, strings.TrimSpace(adj.Reason))
+			}
+			for _, lim := range d.Limitations {
+				if s := strings.TrimSpace(lim); s != "" {
+					fmt.Fprintf(&b, "  - 维度限制：%s\n", s)
+				}
+			}
+		}
+		if e := ai.ETFScoring; e != nil {
+			b.WriteString("\n**ETF风险评分调整**\n")
+			fmt.Fprintf(&b, "- 风险维度：基础 %d → 最终 %d（分散增益 +%.2f，溢价扣分 -%.2f，评估时点 %s）\n",
+				e.BaseRiskScore, e.FinalRiskScore, e.DiversificationBonus, e.PremiumPenalty,
+				e.EvaluatedAt.In(scheduleZone).Format("2006-01-02 15:04"))
+			for _, a := range e.Adjustments {
+				value := strings.TrimSpace(a.PremiumReason)
+				if a.PremiumEligible && a.PremiumPercent != nil {
+					value = fmt.Sprintf("参考溢价%.2f%%（观察 %s），%s", *a.PremiumPercent, a.ObservedAt.In(scheduleZone).Format("01-02 15:04"), value)
+				}
+				fmt.Fprintf(&b, "- **%s**：占证券持仓 %.2f%% ｜ 分散增益 +%.2f ｜ 溢价扣分 -%.2f ｜ %s\n",
+					a.Symbol, a.WeightPercent, a.BonusContribution, a.PenaltyContribution, value)
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	// 4. Priority actions & primary risks
+	if len(ai.AdjustmentOrder) > 0 || len(ai.PrimaryRisks) > 0 {
+		b.WriteString("---\n\n#### 📋 处理顺序与主要风险\n\n")
+		writePortfolioNumberedList(&b, "处理顺序", ai.AdjustmentOrder)
+		writePortfolioNumberedList(&b, "主要风险", ai.PrimaryRisks)
+	}
+
+	// 5. Per-holding conclusions (compact single header line per stock)
 	holdings := r.Holdings
 	if len(holdings) == 0 {
 		holdings = job.Results
@@ -103,64 +152,221 @@ func NotificationMarkdown(job Job) string {
 	for _, h := range ai.Holdings {
 		conclusions[h.Symbol] = h
 	}
-	for _, result := range holdings {
-		h := result.Holding
-		name := firstNonEmpty(h.Name, h.Symbol)
-		names[h.Symbol] = name
-		heading(name + "（" + h.Symbol + "）")
-		field("仓位", fmt.Sprintf("%d%%", h.Weight))
-		if h.CostPrice != nil {
-			field("持仓成本", fmt.Sprintf("%g", *h.CostPrice))
-		} else {
-			field("持仓成本", "未填写")
+	if len(holdings) > 0 {
+		b.WriteString("---\n\n#### 🧾 逐标的持仓判断\n\n")
+		for _, result := range holdings {
+			h := result.Holding
+			name := firstNonEmpty(h.Name, h.Symbol)
+			names[h.Symbol] = name
+			meta := []string{fmt.Sprintf("仓位 %d%%", h.Weight)}
+			if h.CostPrice != nil {
+				meta = append(meta, fmt.Sprintf("持仓成本 %g", *h.CostPrice))
+			} else {
+				meta = append(meta, "持仓成本 未填写")
+			}
+			for _, f := range []struct{ key, label, suffix string }{
+				{"price", "报告行情价格", ""},
+				{"pnl_percent", "成本盈亏", "%"},
+			} {
+				if fact, ok := r.Facts[h.Symbol+"."+f.key]; ok && fact.Available {
+					meta = append(meta, fmt.Sprintf("%s %v%s", f.label, fact.Value, f.suffix))
+				}
+			}
+			fmt.Fprintf(&b, "**%s（%s）** · %s\n", name, h.Symbol, strings.Join(meta, " ｜ "))
+			if c, ok := conclusions[h.Symbol]; ok {
+				var tags []string
+				if role := portfolioRoleLabel(c.PortfolioRole); role != "" {
+					tags = append(tags, "角色："+role)
+				}
+				if prio := portfolioPriorityLabel(c.ActionPriority); prio != "" {
+					tags = append(tags, "优先级："+prio)
+				}
+				if len(tags) > 0 {
+					fmt.Fprintf(&b, "- %s\n", strings.Join(tags, " ｜ "))
+				}
+				writePortfolioField(&b, "判断", c.Conclusion)
+				writePortfolioField(&b, "动作", c.Action)
+				writePortfolioField(&b, "确认条件", c.Confirmation)
+				writePortfolioField(&b, "失效条件", c.Invalidation)
+			} else {
+				b.WriteString("- **判断**：组合逐标的判断尚未生成，请在应用中查看已完成的标的研究\n")
+			}
+			b.WriteString("\n")
 		}
-		for _, f := range []struct{ key, label, suffix string }{{"price", "报告行情价格", ""}, {"pnl_percent", "成本盈亏", "%"}} {
-			fact, ok := r.Facts[h.Symbol+"."+f.key]
-			if ok && fact.Available {
-				field(f.label, fmt.Sprintf("%v%s", fact.Value, f.suffix))
+	}
+
+	// 6. Structure, risk groups & scenarios
+	if len(ai.ConcentrationFinding) > 0 || len(ai.RiskGroups) > 0 || len(ai.Scenarios) > 0 || len(ai.NextChecklist) > 0 {
+		b.WriteString("---\n\n#### 🔗 组合结构与组合情景\n\n")
+		writePortfolioBulletList(&b, "组合结构与联动", ai.ConcentrationFinding)
+		if len(ai.RiskGroups) > 0 {
+			b.WriteString("**风险分组**\n")
+			for _, group := range ai.RiskGroups {
+				members := make([]string, 0, len(group.Symbols))
+				for _, symbol := range group.Symbols {
+					members = append(members, firstNonEmpty(names[symbol], symbol))
+				}
+				fmt.Fprintf(&b, "- **%s**（仓位 %d%% · %s）：%s\n", strings.TrimSpace(group.Name), group.Weight, strings.Join(members, "、"), strings.TrimSpace(group.Reason))
+			}
+			if len(ai.RiskGroups) > 1 {
+				b.WriteString("> 注：风险分组可能重叠，占比不可直接相加。\n")
+			}
+			b.WriteString("\n")
+		}
+		if len(ai.Scenarios) > 0 {
+			b.WriteString("**组合情景**\n")
+			for _, scenario := range ai.Scenarios {
+				fmt.Fprintf(&b, "- **%s**", strings.TrimSpace(scenario.Name))
+				if cond := strings.TrimSpace(scenario.Condition); cond != "" {
+					fmt.Fprintf(&b, "（触发：%s）", cond)
+				}
+				if act := strings.TrimSpace(scenario.PortfolioAction); act != "" {
+					fmt.Fprintf(&b, " → %s", act)
+				}
+				b.WriteString("\n")
+			}
+			b.WriteString("\n")
+		}
+		writePortfolioBulletList(&b, "下次检查", ai.NextChecklist)
+	}
+
+	// 7. Portfolio overview & limitations
+	b.WriteString("---\n\n#### ℹ️ 组合概况与研究限制\n\n")
+	fmt.Fprintf(&b, "- **组合配置**：持仓 %d%% ｜ 现金 %d%% ｜ AI 研究覆盖 %g%%\n",
+		r.Metrics.TotalPositionPercent, r.Metrics.CashPercent, r.Metrics.AIResearchCoveragePercent)
+	if r.Metrics.StopLossCoveragePercent > 0 {
+		fmt.Fprintf(&b, "- **静态止损预算**：总资产损失估算 %.2f%%（覆盖 %g%% 持仓，不含跳空与滑点）\n",
+			r.Metrics.StopLossRiskPercent, r.Metrics.StopLossCoveragePercent)
+	} else {
+		b.WriteString("- **静态止损预算**：未设置有效静态止损方案，无法估算（不代表零风险）\n")
+	}
+	if len(ai.DataLimitations) > 0 {
+		b.WriteString("\n**数据限制**\n")
+		for _, item := range ai.DataLimitations {
+			if s := strings.TrimSpace(item); s != "" {
+				fmt.Fprintf(&b, "- %s\n", s)
 			}
 		}
-		if c, ok := conclusions[h.Symbol]; ok {
-			field("组合角色", c.PortfolioRole)
-			field("处理优先级", c.ActionPriority)
-			field("判断", c.Conclusion)
-			field("动作", c.Action)
-			field("确认条件", c.Confirmation)
-			field("失效条件", c.Invalidation)
-		} else {
-			field("判断", "组合逐标的判断尚未生成，请在应用中查看已完成的标的研究")
-		}
 	}
-	list("组合结构与联动", ai.ConcentrationFinding)
-	for _, group := range ai.RiskGroups {
-		members := []string{}
-		for _, symbol := range group.Symbols {
-			members = append(members, firstNonEmpty(names[symbol], symbol))
-		}
-		heading(fmt.Sprintf("风险分组：%s · 仓位 %d%%", group.Name, group.Weight))
-		field("涉及持仓", strings.Join(members, "、"))
-		field("分组判断", group.Reason)
-	}
-	if len(ai.RiskGroups) > 1 {
-		b.WriteString("风险分组可能重叠，占比不可直接相加。\n\n")
-	}
-	if len(ai.Scenarios) > 0 {
-		heading("组合情景")
-	}
-	for _, scenario := range ai.Scenarios {
-		heading(scenario.Name)
-		field("触发条件", scenario.Condition)
-		field("组合动作", scenario.PortfolioAction)
-	}
-	list("下次检查", ai.NextChecklist)
-	heading("组合概况与研究限制")
-	field("组合配置", fmt.Sprintf("持仓 %d%% · 现金 %d%% · AI 研究覆盖 %g%%", r.Metrics.TotalPositionPercent, r.Metrics.CashPercent, r.Metrics.AIResearchCoveragePercent))
-	if r.Metrics.StopLossCoveragePercent > 0 {
-		field("静态止损预算", fmt.Sprintf("总资产损失估算 %.2f%% · 覆盖 %g%% 持仓，仅代表已知部分，不含跳空与滑点", r.Metrics.StopLossRiskPercent, r.Metrics.StopLossCoveragePercent))
-	} else {
-		field("静态止损预算", "未设置有效静态止损方案，无法估算；不代表零风险")
-	}
-	list("数据限制", ai.DataLimitations)
-	b.WriteString("以上为巡检结果，省略具体证据与来源明细。评分不代表胜率或预期收益，仅用于研究与复盘。\n")
+	b.WriteString("\n---\n\n")
+	writePortfolioFooter(&b, job.ID, "以上省略原始证据与来源明细，评分不代表胜率或预期收益，仅用于研究与复盘。")
 	return b.String()
+}
+
+func writePortfolioField(b *strings.Builder, label, value string) {
+	if s := strings.TrimSpace(value); s != "" {
+		fmt.Fprintf(b, "- **%s**：%s\n", label, s)
+	}
+}
+
+func writePortfolioNumberedList(b *strings.Builder, label string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "**%s**\n", label)
+	idx := 0
+	for _, item := range items {
+		if s := strings.TrimSpace(item); s != "" {
+			idx++
+			fmt.Fprintf(b, "%d. %s\n", idx, s)
+		}
+	}
+	b.WriteString("\n")
+}
+
+func writePortfolioBulletList(b *strings.Builder, label string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "**%s**\n", label)
+	for _, item := range items {
+		if s := strings.TrimSpace(item); s != "" {
+			fmt.Fprintf(b, "- %s\n", s)
+		}
+	}
+	b.WriteString("\n")
+}
+
+func writePortfolioFooter(b *strings.Builder, jobID, note string) {
+	var parts []string
+	if id := strings.TrimSpace(jobID); id != "" {
+		parts = append(parts, fmt.Sprintf("任务 `%s`", id))
+	}
+	if strings.TrimSpace(note) != "" {
+		parts = append(parts, strings.TrimSpace(note))
+	}
+	if len(parts) > 0 {
+		fmt.Fprintf(b, "> %s\n", strings.Join(parts, " ｜ "))
+	}
+}
+
+func portfolioHorizonLabel(horizon string) string {
+	switch strings.ToLower(strings.TrimSpace(horizon)) {
+	case "short":
+		return "超短"
+	case "swing":
+		return "波段"
+	case "medium":
+		return "中期"
+	default:
+		return strings.TrimSpace(horizon)
+	}
+}
+
+func portfolioRiskLabel(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "high", "critical":
+		return "高"
+	case "medium":
+		return "中"
+	case "low":
+		return "低"
+	default:
+		return strings.TrimSpace(level)
+	}
+}
+
+func portfolioConfidenceLabel(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "high", "sufficient":
+		return "较高"
+	case "medium", "limited":
+		return "中等"
+	case "low", "insufficient":
+		return "偏低"
+	default:
+		return strings.TrimSpace(level)
+	}
+}
+
+func portfolioRoleLabel(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "core":
+		return "核心仓"
+	case "satellite":
+		return "弹性仓"
+	case "defensive":
+		return "防守仓"
+	case "hedge":
+		return "对冲仓"
+	case "watch":
+		return "观察仓"
+	case "trim", "exit":
+		return "待减仓"
+	default:
+		return strings.TrimSpace(role)
+	}
+}
+
+func portfolioPriorityLabel(priority string) string {
+	switch strings.ToLower(strings.TrimSpace(priority)) {
+	case "high", "urgent", "p0", "p1":
+		return "优先处理"
+	case "medium", "normal", "p2":
+		return "常规跟踪"
+	case "low", "p3":
+		return "暂可观察"
+	default:
+		return strings.TrimSpace(priority)
+	}
 }

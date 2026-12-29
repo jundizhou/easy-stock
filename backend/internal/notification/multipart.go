@@ -12,14 +12,16 @@ import (
 const messageTextBudget = 12000
 const maxPayloadBytes = 18 * 1024
 
-// SplitMessage preserves every character and prefers paragraph/line boundaries.
-// Each part is a separate Markdown message; no tables or code fences are needed
-// by the portfolio formatter, so a continuation remains readable on both bots.
+// SplitMessage preserves every character and prefers section boundaries
+// (`\n---\n` / Markdown headings), then paragraph boundaries (`\n\n`), then
+// line boundaries (`\n`), so multi-part messages on DingTalk and Feishu do not
+// slice cards or scenarios in half.
 func SplitMessage(message Message) []Message {
 	remaining := message.Text
 	parts := []Message{}
 	for len(remaining) > 0 {
-		size, end, lastBreak := 0, 0, 0
+		size, end := 0, 0
+		lastSectionBreak, lastParagraphBreak, lastLineBreak := 0, 0, 0
 		for index, r := range remaining {
 			encoded, _ := json.Marshal(string(r))
 			cost := len(encoded) - 2
@@ -28,13 +30,31 @@ func SplitMessage(message Message) []Message {
 			}
 			size += cost
 			_, width := utf8.DecodeRuneInString(remaining[index:])
-			end = index + width
+			next := index + width
+			end = next
 			if r == '\n' {
-				lastBreak = end
+				lastLineBreak = next
+				rest := remaining[next:]
+				if strings.HasPrefix(rest, "\n") {
+					lastParagraphBreak = next + 1
+				}
+				if strings.HasPrefix(rest, "---\n") ||
+					strings.HasPrefix(rest, "#### ") ||
+					strings.HasPrefix(rest, "### ") ||
+					strings.HasPrefix(rest, "## ") {
+					lastSectionBreak = next
+				}
 			}
 		}
-		if end < len(remaining) && lastBreak > end/2 {
-			end = lastBreak
+		if end < len(remaining) {
+			switch {
+			case lastSectionBreak > end/3 && lastSectionBreak <= end:
+				end = lastSectionBreak
+			case lastParagraphBreak > end/2 && lastParagraphBreak <= end:
+				end = lastParagraphBreak
+			case lastLineBreak > end/2:
+				end = lastLineBreak
+			}
 		}
 		parts = append(parts, Message{Title: message.Title, Text: remaining[:end]})
 		remaining = remaining[end:]

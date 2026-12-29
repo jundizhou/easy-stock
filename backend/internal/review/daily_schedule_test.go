@@ -165,4 +165,25 @@ func TestDailySummaryMarkdownCompleteAndPrivate(t *testing.T) {
 	if !strings.Contains(DailySummaryMarkdown(DailySummaryJob{Status: "failed"}, nil), "尚未生成") {
 		t.Fatal("missing failure state")
 	}
+	// Verify English platform, market status, stance, and confidence enums are localized.
+	localized := DailySummaryMarkdown(DailySummaryJob{Status: "succeeded", ScheduledTargetDate: "2026-12-29"}, &DailySummary{
+		TradeDate: "2026-12-29",
+		USMarket: DailyUSMarket{
+			Indexes: []DailyUSMarketIndex{{Name: "标普500", Price: 6000, ChangePercent: 0.5, Status: "closed"}},
+		},
+		Directions: []DailyDirectionView{{Name: "半导体", Stance: "bullish", Summary: "趋势延续"}},
+		AuthorViews: []DailyAuthorView{
+			{Author: "测试作者", Source: "xueqiu", CoreView: "看好科技", Confidence: "high"},
+		},
+	})
+	for _, want := range []string{"已收盘", "偏多", "雪球", "置信度：较高"} {
+		if !strings.Contains(localized, want) {
+			t.Fatalf("expected localized label %q in review markdown:\n%s", want, localized)
+		}
+	}
+	for _, bad := range []string{"closed", "bullish", "xueqiu"} {
+		if strings.Contains(localized, bad) {
+			t.Fatalf("raw english token %q leaked in review markdown:\n%s", bad, localized)
+		}
+	}
 }
