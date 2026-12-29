@@ -35,8 +35,8 @@
 </p>
 
 <p align="center">
-  <a href="./docs/assets/readme-ai-dashboard-2026-11.webp">
-    <img src="./docs/assets/readme-ai-dashboard-2026-11.webp" width="960" alt="easy-stock 主界面：AI 总控台" />
+  <a href="./docs/assets/readme-ai-dashboard-2026-12.webp">
+    <img src="./docs/assets/readme-ai-dashboard-2026-12.webp" width="960" alt="easy-stock 主界面：AI 总控台" />
   </a>
 </p>
 
@@ -55,12 +55,12 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-auto-review.png"><img src="./docs/assets/easy-stock-auto-review.png" alt="大 V 自动复盘与文章归档" /></a><br />
-      <sub><strong>复盘日记</strong> · 多平台文章自动同步、清洗与本地归档</sub>
+      <a href="./docs/assets/readme-auto-review-2026-12.webp"><img src="./docs/assets/readme-auto-review-2026-12.webp" alt="大 V 自动复盘与文章归档" /></a><br />
+      <sub><strong>复盘日记</strong> · 多平台文章自动同步、清洗与 AI 复盘提炼</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-ai-daily-consensus.png"><img src="./docs/assets/easy-stock-ai-daily-consensus.png" alt="今日大 V 观点共识与明日预期" /></a><br />
-      <sub><strong>每日共识</strong> · 跨作者共同方向、分歧点与明日验证条件</sub>
+      <a href="./docs/assets/readme-daily-consensus-2026-12.webp"><img src="./docs/assets/readme-daily-consensus-2026-12.webp" alt="今日大 V 观点共识与次日剧本" /></a><br />
+      <sub><strong>每日共识</strong> · 跨作者市场四层框架、共识分歧与次日剧本</sub>
     </td>
   </tr>
 </table>
@@ -74,8 +74,8 @@
 - **买方排雷与可核验出处**：分开列出支持依据、反证、确认/失效条件，并整理存货、现金流背离、再融资摊薄等排雷项及核验指标；`deep` 深度模式支持最多 2 次受控联网补证（严控发布日期不晚于截止日）。
 
 <p align="center">
-  <a href="./docs/assets/readme-stock-analysis-2026-11.webp">
-    <img src="./docs/assets/readme-stock-analysis-2026-11.webp" width="880" alt="个股研究界面" />
+  <a href="./docs/assets/readme-stock-analysis-2026-12.webp">
+    <img src="./docs/assets/readme-stock-analysis-2026-12.webp" width="880" alt="个股研究界面" />
   </a>
 </p>
 
@@ -89,11 +89,11 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-portfolio-inspection-2026-11.webp"><img src="./docs/assets/readme-portfolio-inspection-2026-11.webp" alt="持仓 AI 巡检" /></a><br />
+      <a href="./docs/assets/readme-portfolio-inspection-2026-12.webp"><img src="./docs/assets/readme-portfolio-inspection-2026-12.webp" alt="持仓 AI 巡检" /></a><br />
       <sub><strong>持仓巡检</strong> · 四维评分、风险提示与逐股证据</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-portfolio-optimization-2026-11.webp"><img src="./docs/assets/readme-portfolio-optimization-2026-11.webp" alt="AI 持仓优化" /></a><br />
+      <a href="./docs/assets/readme-portfolio-optimization-2026-12.webp"><img src="./docs/assets/readme-portfolio-optimization-2026-12.webp" alt="AI 持仓优化" /></a><br />
       <sub><strong>调仓对比</strong> · 原持仓与建议持仓同次复评对照</sub>
     </td>
   </tr>
@@ -108,22 +108,22 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-short-term-2026-11.webp"><img src="./docs/assets/readme-short-term-2026-11.webp" alt="短线连板分析" /></a><br />
+      <a href="./docs/assets/readme-short-term-2026-12.webp"><img src="./docs/assets/readme-short-term-2026-12.webp" alt="短线连板分析" /></a><br />
       <sub><strong>短线连板</strong> · 情绪曲线、连板梯队与封板晋级率</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-theme-radar-2026-11.webp"><img src="./docs/assets/readme-theme-radar-2026-11.webp" alt="趋势题材雷达" /></a><br />
+      <a href="./docs/assets/readme-theme-radar-2026-12.webp"><img src="./docs/assets/readme-theme-radar-2026-12.webp" alt="趋势题材雷达" /></a><br />
       <sub><strong>趋势题材</strong> · 主线强度排序、个股梯队与指数 K 线</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-market-overview-2026-11.webp"><img src="./docs/assets/readme-market-overview-2026-11.webp" alt="行情总览" /></a><br />
-      <sub><strong>行情总览</strong> · 指数、快讯、行业资金与龙虎榜</sub>
+      <a href="./docs/assets/readme-market-overview-2026-12.webp"><img src="./docs/assets/readme-market-overview-2026-12.webp" alt="行情总览" /></a><br />
+      <sub><strong>行情总览</strong> · 快讯、核心指数、盘中/日 K 共振与资金流向</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-monitor-2026-11.webp"><img src="./docs/assets/readme-monitor-2026-11.webp" alt="监控中心" /></a><br />
-      <sub><strong>监控中心</strong> · 自选盯盘、异动雷达与规则预警</sub>
+      <a href="./docs/assets/readme-monitor-2026-12.webp"><img src="./docs/assets/readme-monitor-2026-12.webp" alt="监控中心" /></a><br />
+      <sub><strong>监控中心</strong> · 自选盯盘、智能雷达与规则预警</sub>
     </td>
   </tr>
 </table>
@@ -136,12 +136,12 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-trading-mastery.png"><img src="./docs/assets/easy-stock-trading-mastery.png" alt="游资心法库" /></a><br />
-      <sub><strong>游资心法库</strong> · 按人物研读原文与笔记整理</sub>
+      <a href="./docs/assets/readme-trading-mastery-2026-12.webp"><img src="./docs/assets/readme-trading-mastery-2026-12.webp" alt="游资心法库" /></a><br />
+      <sub><strong>游资心法库</strong> · 按人物研读原文与深度研读报告</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-ai-copilot.jpg"><img src="./docs/assets/easy-stock-ai-copilot.jpg" alt="AI 对话工作区" /></a><br />
-      <sub><strong>AI 对话</strong> · 支持 Skills 与 MCP 的本地研究助手</sub>
+      <a href="./docs/assets/readme-ai-chat-2026-12.webp"><img src="./docs/assets/readme-ai-chat-2026-12.webp" alt="AI 对话工作区" /></a><br />
+      <sub><strong>AI 对话</strong> · 支持买方估值看板、Skills 与 MCP 的本地研究助手</sub>
     </td>
   </tr>
 </table>

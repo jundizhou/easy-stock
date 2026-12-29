@@ -37,8 +37,8 @@
 </p>
 
 <p align="center">
-  <a href="./docs/assets/readme-ai-dashboard-2026-11.webp">
-    <img src="./docs/assets/readme-ai-dashboard-2026-11.webp" width="960" alt="easy-stock main workspace: AI dashboard" />
+  <a href="./docs/assets/readme-ai-dashboard-2026-12.webp">
+    <img src="./docs/assets/readme-ai-dashboard-2026-12.webp" width="960" alt="easy-stock main workspace: AI dashboard" />
   </a>
 </p>
 
@@ -59,12 +59,12 @@ Market quotes, F10 financials, filings, and commentator reviews are scattered ac
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-auto-review.png"><img src="./docs/assets/easy-stock-auto-review.png" alt="Automated post-market review and article archive" /></a><br />
-      <sub><strong>Review Diary</strong> · Multi-platform syncing, cleaning, and local archiving</sub>
+      <a href="./docs/assets/readme-auto-review-2026-12.webp"><img src="./docs/assets/readme-auto-review-2026-12.webp" alt="Automated post-market review and article archive" /></a><br />
+      <sub><strong>Review Diary</strong> · Multi-platform syncing, cleaning, and AI review distillation</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-ai-daily-consensus.png"><img src="./docs/assets/easy-stock-ai-daily-consensus.png" alt="Daily commentator consensus and next-session scenarios" /></a><br />
-      <sub><strong>Daily Consensus</strong> · Shared themes, disagreements, and next-day checks</sub>
+      <a href="./docs/assets/readme-daily-consensus-2026-12.webp"><img src="./docs/assets/readme-daily-consensus-2026-12.webp" alt="Daily commentator consensus and next-session scenarios" /></a><br />
+      <sub><strong>Daily Consensus</strong> · Four-layer market frame, disagreements, and next-day playbook</sub>
     </td>
   </tr>
 </table>
@@ -78,8 +78,8 @@ Choose your research purpose (**Observe / New Position / Existing Holding**), ho
 - **Buy-side red-flag checklist & auditable evidence**: Separates supporting facts, opposing evidence, confirmation/invalidation conditions, and buy-side red flags (inventory, cash-flow divergence, dilution/refinancing) with concrete verification metrics. `deep` research allows up to 2 sandboxed web-search supplements strictly gated to `date <= cutoff_at` to prevent future-information leakage.
 
 <p align="center">
-  <a href="./docs/assets/readme-stock-analysis-2026-11.webp">
-    <img src="./docs/assets/readme-stock-analysis-2026-11.webp" width="880" alt="Stock research workbench" />
+  <a href="./docs/assets/readme-stock-analysis-2026-12.webp">
+    <img src="./docs/assets/readme-stock-analysis-2026-12.webp" width="880" alt="Stock research workbench" />
   </a>
 </p>
 
@@ -93,11 +93,11 @@ Maintain multiple saved portfolio plans (up to 10 mixed A-share, Hong Kong stock
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-portfolio-inspection-2026-11.webp"><img src="./docs/assets/readme-portfolio-inspection-2026-11.webp" alt="Portfolio AI inspection" /></a><br />
+      <a href="./docs/assets/readme-portfolio-inspection-2026-12.webp"><img src="./docs/assets/readme-portfolio-inspection-2026-12.webp" alt="Portfolio AI inspection" /></a><br />
       <sub><strong>Portfolio Inspection</strong> · Four-dimensional scores, risks, and per-holding evidence</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-portfolio-optimization-2026-11.webp"><img src="./docs/assets/readme-portfolio-optimization-2026-11.webp" alt="AI portfolio optimization comparison" /></a><br />
+      <a href="./docs/assets/readme-portfolio-optimization-2026-12.webp"><img src="./docs/assets/readme-portfolio-optimization-2026-12.webp" alt="AI portfolio optimization comparison" /></a><br />
       <sub><strong>Rebalancing Comparison</strong> · Paired review of current vs. proposed holdings</sub>
     </td>
   </tr>
@@ -112,22 +112,22 @@ Maintain multiple saved portfolio plans (up to 10 mixed A-share, Hong Kong stock
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-short-term-2026-11.webp"><img src="./docs/assets/readme-short-term-2026-11.webp" alt="Short-term limit-up ladder analysis" /></a><br />
+      <a href="./docs/assets/readme-short-term-2026-12.webp"><img src="./docs/assets/readme-short-term-2026-12.webp" alt="Short-term limit-up ladder analysis" /></a><br />
       <sub><strong>Limit-Up Ladder</strong> · Sentiment history, tiers, and promotion rates</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-theme-radar-2026-11.webp"><img src="./docs/assets/readme-theme-radar-2026-11.webp" alt="Trend theme radar" /></a><br />
+      <a href="./docs/assets/readme-theme-radar-2026-12.webp"><img src="./docs/assets/readme-theme-radar-2026-12.webp" alt="Trend theme radar" /></a><br />
       <sub><strong>Theme Radar</strong> · Mainline momentum, stock ladders, and index candles</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-market-overview-2026-11.webp"><img src="./docs/assets/readme-market-overview-2026-11.webp" alt="Market overview" /></a><br />
-      <sub><strong>Market Overview</strong> · Indices, news flashes, capital flows, and Dragon-Tiger list</sub>
+      <a href="./docs/assets/readme-market-overview-2026-12.webp"><img src="./docs/assets/readme-market-overview-2026-12.webp" alt="Market overview" /></a><br />
+      <sub><strong>Market Overview</strong> · News flashes, indices, intraday/daily resonance, and capital flows</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/readme-monitor-2026-11.webp"><img src="./docs/assets/readme-monitor-2026-11.webp" alt="Monitoring center" /></a><br />
-      <sub><strong>Monitoring Center</strong> · Watchlist rules, anomaly radar, and alerts</sub>
+      <a href="./docs/assets/readme-monitor-2026-12.webp"><img src="./docs/assets/readme-monitor-2026-12.webp" alt="Monitoring center" /></a><br />
+      <sub><strong>Monitoring Center</strong> · Watchlist rules, smart radar, and alerts</sub>
     </td>
   </tr>
 </table>
@@ -140,12 +140,12 @@ Maintain multiple saved portfolio plans (up to 10 mixed A-share, Hong Kong stock
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-trading-mastery.png"><img src="./docs/assets/easy-stock-trading-mastery.png" alt="Trading wisdom library" /></a><br />
-      <sub><strong>Trading Wisdom Library</strong> · Primary trader texts and structured study notes</sub>
+      <a href="./docs/assets/readme-trading-mastery-2026-12.webp"><img src="./docs/assets/readme-trading-mastery-2026-12.webp" alt="Trading wisdom library" /></a><br />
+      <sub><strong>Trading Wisdom Library</strong> · Primary trader texts and deep study reports</sub>
     </td>
     <td width="50%" align="center">
-      <a href="./docs/assets/easy-stock-ai-copilot.jpg"><img src="./docs/assets/easy-stock-ai-copilot.jpg" alt="Local AI chat workspace" /></a><br />
-      <sub><strong>Local AI Chat</strong> · Research assistant powered by Skills and MCP</sub>
+      <a href="./docs/assets/readme-ai-chat-2026-12.webp"><img src="./docs/assets/readme-ai-chat-2026-12.webp" alt="Local AI chat workspace" /></a><br />
+      <sub><strong>Local AI Chat</strong> · Buy-side visual valuation canvas powered by Skills and MCP</sub>
     </td>
   </tr>
 </table>
