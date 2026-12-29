@@ -246,3 +246,173 @@ func TestMarketResonanceCompareAndScanEndpoints(t *testing.T) {
 		t.Fatalf("expected 000858.SZ from matrix fast scan, got %+v", fastPayload.Data.Items)
 	}
 }
+
+type stubDailyKLineProvider struct {
+	bars map[string][]foundation.KLine
+}
+
+func (s stubDailyKLineProvider) KLine(_ context.Context, symbol, _ string, _ int) ([]foundation.KLine, error) {
+	resolved, _, err := foundation.ResolveBenchmarkSymbol(symbol)
+	if err != nil {
+		return nil, err
+	}
+	if item, ok := s.bars[resolved.Canonical]; ok {
+		return item, nil
+	}
+	return nil, fmt.Errorf("missing stub daily bars for %s", resolved.Canonical)
+}
+
+func buildStubDailyBars(symbol string, days int, startPrice, scale float64) []foundation.KLine {
+	base := time.Date(2026, 8, 3, 15, 0, 0, 0, foundation.AStockLocation)
+	out := make([]foundation.KLine, 0, days)
+	price := startPrice
+	day := base
+	for i := 0; i < days; i++ {
+		for day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+			day = day.AddDate(0, 0, 1)
+		}
+		wave := 0.015*math.Sin(float64(i)/2.8) + 0.010*math.Cos(float64(i)/4.1)
+		if i == days-8 {
+			wave = 0.042
+		}
+		r := scale * wave
+		prev := price
+		next := prev * math.Exp(r)
+		amt := 1.2e8
+		if i == days-8 {
+			amt = 2.9e8
+		}
+		out = append(out, foundation.KLine{
+			Symbol:        symbol,
+			Time:          day,
+			Open:          prev,
+			High:          math.Max(prev, next) * 1.005,
+			Low:           math.Min(prev, next) * 0.995,
+			Close:         next,
+			PreviousClose: prev,
+			Volume:        amt / next,
+			Amount:        amt,
+			ChangePercent: (next/prev - 1) * 100,
+			Meta:          foundation.SourceMeta{Source: "stub:daily"},
+		})
+		price = next
+		day = day.AddDate(0, 0, 1)
+	}
+	return out
+}
+
+func TestMarketDailyResonanceCompareAndScanEndpoints(t *testing.T) {
+	dailyStub := stubDailyKLineProvider{
+		bars: map[string][]foundation.KLine{
+			"688220.SH": buildStubDailyBars("688220.SH", 80, 70, 1.0),
+			"688081.SH": buildStubDailyBars("688081.SH", 80, 26, 1.12),
+			"000568.SZ": buildStubDailyBars("000568.SZ", 80, 120, -1.05),
+			"000300.SH": buildStubDailyBars("000300.SH", 80, 4000, 0.45),
+			"000688.SH": buildStubDailyBars("000688.SH", 80, 1200, 0.85),
+		},
+	}
+	snapRows := make([]foundation.MarketSnapshotRow, 0, fullMarketMinRows+5)
+	snapRows = append(snapRows,
+		foundation.MarketSnapshotRow{Symbol: "688220.SH", Name: "翱捷科技-U", Price: 72, PreviousClose: 70, ChangePercent: 2.8, Amount: 6e8, VolumeRatio: 1.4, TradeDate: "2026-12-28"},
+		foundation.MarketSnapshotRow{Symbol: "688081.SH", Name: "兴图新科", Price: 27, PreviousClose: 26, ChangePercent: 3.1, Amount: 2e8, VolumeRatio: 1.5, TradeDate: "2026-12-28"},
+		foundation.MarketSnapshotRow{Symbol: "000568.SZ", Name: "泸州老窖", Price: 117, PreviousClose: 120, ChangePercent: -2.5, Amount: 4e8, VolumeRatio: 1.7, TradeDate: "2026-12-28"},
+	)
+	for i := 0; i < fullMarketMinRows; i++ {
+		snapRows = append(snapRows, foundation.MarketSnapshotRow{
+			Symbol: fmt.Sprintf("%06d.SZ", 2000+i), Name: fmt.Sprintf("低流动股%d", i),
+			Price: 10, PreviousClose: 10, Amount: 1e6, TradeDate: "2026-12-28",
+		})
+	}
+	catalog := stubResonanceCatalog{
+		entries: []foundation.StockCatalogEntry{
+			{BoardStock: foundation.BoardStock{Symbol: "688220.SH", Name: "翱捷科技-U"}, Industry: "半导体", Concepts: []string{"国产芯片"}},
+			{BoardStock: foundation.BoardStock{Symbol: "688081.SH", Name: "兴图新科"}, Industry: "半导体", Concepts: []string{"国产芯片"}},
+			{BoardStock: foundation.BoardStock{Symbol: "000568.SZ", Name: "泸州老窖"}, Industry: "半导体", Concepts: []string{"国产芯片"}},
+		},
+	}
+
+	server := NewServer(Config{
+		KLinePrimary:    dailyStub,
+		KLineFallback:   dailyStub,
+		MonitorSnapshot: stubResonanceSnapshot{rows: snapRows},
+		StockDirectory:  catalog,
+	})
+	defer server.Close()
+
+	// 1. Default 1m compare (omitting range defaults to 1m = 22 trading days)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/market/resonance/daily/compare?target=688220.SH&benchmark=000300.SH", nil)
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("daily compare returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var cmpPayload struct {
+		Data resonance.DailyCompareResult `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cmpPayload); err != nil {
+		t.Fatalf("decode daily compare: %v", err)
+	}
+	if cmpPayload.Data.RangeKey != "1m" || cmpPayload.Data.TradingDays != 22 || cmpPayload.Data.PeriodScore < 70 {
+		t.Fatalf("unexpected default 1m daily compare: range=%s days=%d score=%d", cmpPayload.Data.RangeKey, cmpPayload.Data.TradingDays, cmpPayload.Data.PeriodScore)
+	}
+
+	// 2. Custom start_date & end_date compare
+	bars := dailyStub.bars["688220.SH"]
+	startStr := bars[40].Time.Format("2006-01-02")
+	endStr := bars[59].Time.Format("2006-01-02")
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/market/resonance/daily/compare?target=688220.SH&benchmark=688081.SH&start_date=%s&end_date=%s", startStr, endStr), nil)
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("custom daily compare returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var customPayload struct {
+		Data resonance.DailyCompareResult `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &customPayload); err != nil {
+		t.Fatalf("decode custom daily compare: %v", err)
+	}
+	if customPayload.Data.RangeKey != "custom" || customPayload.Data.StartDate != startStr || customPayload.Data.EndDate != endStr {
+		t.Fatalf("unexpected custom range: %+v", customPayload.Data)
+	}
+
+	// 3. Invalid date range returns 400
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/market/resonance/daily/compare?target=688220.SH&benchmark=000300.SH&start_date=2026-12-20&end_date=2026-12-01", nil)
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for reversed dates, got %d", rec.Code)
+	}
+
+	// 4. Daily scan returns resonant stocks + major indices + seesaw items
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/market/resonance/daily/scan?symbol=688220.SH&scope=sector&limit=5&orthogonal=0&range=1m", nil)
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("daily scan returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var scanPayload struct {
+		Data resonance.DailyScanResult `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &scanPayload); err != nil {
+		t.Fatalf("decode daily scan: %v", err)
+	}
+	if scanPayload.Data.RangeKey != "1m" || scanPayload.Data.TradingDays != 22 {
+		t.Fatalf("unexpected daily scan range: %s (%d days)", scanPayload.Data.RangeKey, scanPayload.Data.TradingDays)
+	}
+	foundPeer, foundIndex := false, false
+	for _, item := range scanPayload.Data.Items {
+		if item.Symbol == "688081.SH" {
+			foundPeer = true
+		}
+		if item.Symbol == "000688.SH" && item.InstrumentType == "index" {
+			foundIndex = true
+		}
+	}
+	if !foundPeer || !foundIndex {
+		t.Fatalf("expected both peer 688081.SH and index 000688.SH in daily scan, got %+v", scanPayload.Data.Items)
+	}
+	if len(scanPayload.Data.SeesawItems) == 0 || scanPayload.Data.SeesawItems[0].Symbol != "000568.SZ" {
+		t.Fatalf("expected 000568.SZ in daily seesaw_items, got %+v", scanPayload.Data.SeesawItems)
+	}
+}
