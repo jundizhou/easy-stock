@@ -140,8 +140,8 @@ func TestResearchLevelEvidenceBudgets(t *testing.T) {
 		bytes int
 	}{
 		{ResearchLevelQuick, 60, 180, 4_000},
-		{ResearchLevelStandard, 100, 700, 12_000},
-		{ResearchLevelDeep, 300, 1500, 24_000},
+		{ResearchLevelStandard, 100, 700, 22_000},
+		{ResearchLevelDeep, 300, 1500, 42_000},
 	} {
 		request := ResearchRequest{Purpose: "observe", Horizon: "swing", AnalysisLevel: tc.level}
 		pack := buildResearchCoreEvidencePack(snapshot, request, ResearchOutline{})

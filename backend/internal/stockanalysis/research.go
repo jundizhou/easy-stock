@@ -84,7 +84,12 @@ func ResearchSynthesisPrompt(snapshot ResearchSnapshot, request ResearchRequest,
 	return researchSynthesisPromptWithPack(snapshot, request, outline, pack)
 }
 
-const researchAssessmentRules = `证据充分度只评价输入能否支持本次限定范围的核心判断：sufficient表示关键论据已核实，limited表示仍有可能改变判断的具体事实待核实，insufficient表示核心判断缺少基本依据。不得仅因没有次日数据、资金流或单季数据等通用限制一律标为limited；如果主判断涉及这些事实才将其作为关键缺口。limitations只列最终仍未解决的具体缺口；initial_missing_facts是补证前的待核实事项，补证后必须重新判断，已解决的不要沿用。公告片段的省略号表示原文有省略，不能据此声称原文没有披露。
+const researchAssessmentRules = `证据充分度只评价输入能否支持本次限定范围的核心判断：sufficient表示当期核心公开论据已核实，limited表示存在本应可获取但本次缺失/未核实的当期关键证据，insufficient表示核心判断缺少基本依据。不得仅因没有次日数据、资金流或单季数据等通用限制一律标为limited；如果主判断涉及这些事实才将其作为关键缺口。limitations只列最终仍未解决的具体缺口；initial_missing_facts是补证前的待核实事项，补证后必须重新判断，已解决的不要沿用。公告片段的省略号表示原文有省略，不能据此声称原文没有披露。
+严格区分「本期可补救的数据采集缺口」与「法定披露周期空白 / 未来待验项」：
+- A股一季报、三季报为法定简式季报，本就不强制披露存货细分构成（原材料/在产品/库存商品）、存货跌价准备附注、或完整非经常性损益明细（输入中已同时提供归母净利润与扣非净利润时，即足以量化扣非盈利占比与主业盈利水平）。
+- 尚未到披露期的下季/年度业绩、尚未正式公告最终条款的意向性增资/并购/H股计划、以及非公开高频现货运价或渠道周度数据，均属于正常的「待后续披露/跟踪观察项」，应写入 red_flags、conditions 或 limitations 提醒后续跟踪，**不得**仅因这些法定未披露或未来事项就把 evidence_level 降级为 limited。
+- 当输入已完整覆盖有效行情（m-quote/m-price）、同业对照（m-sector）、近期财报与估值指标（f-financial/f-valuation/f-financial-signals）及与核心判断相关的主要公告/报道，能够支持本次限定范围的买方结论时，应评为 **sufficient**（即使同时列出需在年报或后续公告中核验的风险排雷项）。
+- 仅当存在本应可获取但本次确实缺失或未核实的当期关键证据时（如财报/估值/同业数据缺失、支撑核心判断的已发布关键公告仅含标题无正文、核心催化全靠无出处传闻、或双源财报存在未解冲突），才评为 limited。
 分别评价公司财务/业务依据、盘面归因与交易执行条件。已披露财务及可复算量价可支持其限定结论，不要求同时引用异动当天公告；没有新公告、细分共振或未来季度数据，不自动否定已核实事实。新订单、客户量产等报道按出处、具体内容和兑现阶段判断；仅有标题、传闻或缺关键口径时列明具体待核实事项，不因摘要形式一律否定。证据充分度按核心事实覆盖判断，不以支持条数或是否拿到原始PDF决定；一条完整可靠的披露或报道可以支持一个限定事实，不必拆成两条凑数。行情时效按已完成交易日判断，休市日不计入；真正行情过期只限制当前交易计划，不否定已有财务事实。
 先核对输入是否已包含公司调研纪要、产品进展或经营说明，不能一边引用这些原文一边写“未见纪要”。行情trade_time在15:00之后不能称为盘中值，same_date_daily_close是同日期日线交叉对照；快照时间和收盘是否可确认须分别判断。
 `
@@ -280,7 +285,7 @@ func RunResearch(ctx context.Context, prompter agent.Prompter, snapshot *Researc
 	}
 	result.Decision.Horizon = request.Horizon
 	progress("validating", "正在核对证据引用、条件和价格依据")
-	report := ResearchReport{Runtime: agent.BoundRuntime(ctx), ResearchSynthesis: result, SnapshotID: snapshot.ID, SnapshotVersion: snapshot.Version, PromptVersion: ResearchPromptVersion, Request: request, AnalysisLevel: level, Model: model, GeneratedAt: time.Now().UTC(), CutoffAt: snapshot.CutoffAt, Sources: snapshot.Sources, Anchors: snapshot.Anchors, ValuationSnapshot: snapshot.Valuation, FinancialSignals: snapshot.FinancialSignals, Segments: snapshot.Segments, Questions: outline.Questions, Attempts: attempts, Compression: compressionFromPack(tradePack), Validation: "references_checked", ValidationVersion: ResearchValidationVersion, ValidationNotes: notes}
+	report := ResearchReport{Runtime: agent.BoundRuntime(ctx), ResearchSynthesis: result, SnapshotID: snapshot.ID, SnapshotVersion: snapshot.Version, PromptVersion: ResearchPromptVersion, Request: request, AnalysisLevel: level, Model: model, GeneratedAt: time.Now().UTC(), CutoffAt: snapshot.CutoffAt, Sources: snapshot.Sources, Anchors: snapshot.Anchors, ValuationSnapshot: snapshot.Valuation, FinancialSignals: snapshot.FinancialSignals, Segments: snapshot.Segments, Questions: outline.Questions, Attempts: attempts, Compression: compressionFromPack(corePack), Validation: "references_checked", ValidationVersion: ResearchValidationVersion, ValidationNotes: notes}
 	ApplyResearch(analysis, &report, *snapshot)
 	return nil
 }
@@ -408,7 +413,7 @@ func runStandardResearch(ctx context.Context, prompter agent.Prompter, snapshot 
 	if err != nil {
 		return fmt.Errorf("AI标准研判未通过证据结构校验：%w", err)
 	}
-	report := ResearchReport{Runtime: agent.BoundRuntime(ctx), ResearchSynthesis: result, SnapshotID: snapshot.ID, SnapshotVersion: snapshot.Version, PromptVersion: ResearchPromptVersion, Request: request, AnalysisLevel: request.AnalysisLevel, Model: model, GeneratedAt: time.Now().UTC(), CutoffAt: snapshot.CutoffAt, Sources: snapshot.Sources, Anchors: snapshot.Anchors, ValuationSnapshot: snapshot.Valuation, FinancialSignals: snapshot.FinancialSignals, Segments: snapshot.Segments, Questions: []ResearchQuestion{}, Attempts: attempts, Compression: compressionFromPack(tradePack), Validation: "references_checked", ValidationVersion: ResearchValidationVersion, ValidationNotes: notes}
+	report := ResearchReport{Runtime: agent.BoundRuntime(ctx), ResearchSynthesis: result, SnapshotID: snapshot.ID, SnapshotVersion: snapshot.Version, PromptVersion: ResearchPromptVersion, Request: request, AnalysisLevel: request.AnalysisLevel, Model: model, GeneratedAt: time.Now().UTC(), CutoffAt: snapshot.CutoffAt, Sources: snapshot.Sources, Anchors: snapshot.Anchors, ValuationSnapshot: snapshot.Valuation, FinancialSignals: snapshot.FinancialSignals, Segments: snapshot.Segments, Questions: []ResearchQuestion{}, Attempts: attempts, Compression: compressionFromPack(corePack), Validation: "references_checked", ValidationVersion: ResearchValidationVersion, ValidationNotes: notes}
 	ApplyResearch(analysis, &report, *snapshot)
 	return nil
 }

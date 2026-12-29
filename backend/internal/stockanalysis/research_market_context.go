@@ -570,7 +570,12 @@ func compactResearchMarketSource(source ResearchSource, policy researchLevelPoli
 	}
 	limit := policy.MaxEvidenceBytes / 6
 	if limit == 0 {
-		limit = 6000
+		limit = 5200
+	} else if limit > 5200 {
+		limit = 5200
+	}
+	if len(peers) > 8 && policy.DailyBars != 60 {
+		peers = peers[:8]
 	}
 	if policy.DailyBars == 60 {
 		focus := ""
