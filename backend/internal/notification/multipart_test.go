@@ -34,6 +34,22 @@ func TestSplitMessagePreservesAllTextWithinWireBudget(t *testing.T) {
 	}
 }
 
+func TestSplitMessagePrefersSectionBoundariesWithoutLoss(t *testing.T) {
+	sec1 := "#### 第一部分\n\n" + strings.Repeat("这是第一段完整分析内容，不会被拦腰截断。\n", 130)
+	sec2 := "\n---\n\n#### 第二部分\n\n" + strings.Repeat("这是第二段完整分析内容，应从章节起始处开始。\n", 130)
+	full := sec1 + sec2
+	parts := SplitMessage(Message{Title: "研报", Text: full})
+	if len(parts) != 2 {
+		t.Fatalf("expected 2 clean parts, got %d", len(parts))
+	}
+	if parts[0].Text+parts[1].Text != full {
+		t.Fatal("section-aware split lost or mutated characters")
+	}
+	if !strings.HasPrefix(parts[1].Text, "---\n\n#### 第二部分") && !strings.HasPrefix(parts[1].Text, "#### 第二部分") {
+		t.Fatalf("second part did not start on section boundary: %q", parts[1].Text[:min(40, len(parts[1].Text))])
+	}
+}
+
 func TestMultipartWirePayloadsBothPlatforms(t *testing.T) {
 	original := strings.Repeat("**逐股判断**\n\n中文😀<&>\"\\：确认条件与退出条件。\n\n", 800)
 	for _, channel := range []string{"dingtalk", "feishu"} {

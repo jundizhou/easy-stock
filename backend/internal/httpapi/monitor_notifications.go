@@ -97,16 +97,30 @@ func (s *Server) monitorCanNotify(event monitor.Event) bool {
 
 func monitorNotificationMessage(event monitor.Event) notification.Message {
 	level := map[string]string{monitor.SeverityCritical: "紧急", monitor.SeverityWarning: "提醒", monitor.SeverityInfo: "记录"}[event.Severity]
-	text := []string{}
-	if event.RuleName != "" {
-		text = append(text, "**规则**："+event.RuleName)
+	badge := map[string]string{monitor.SeverityCritical: "🚨", monitor.SeverityWarning: "⚠️", monitor.SeverityInfo: "ℹ️"}[event.Severity]
+	if badge == "" {
+		badge = "🔔"
 	}
-	text = append(text, event.Message)
+	var b strings.Builder
+	var quoteLines []string
+	if strings.TrimSpace(event.RuleName) != "" {
+		quoteLines = append(quoteLines, fmt.Sprintf("> **%s 触发规则**：%s", badge, strings.TrimSpace(event.RuleName)))
+	}
 	if event.Price > 0 {
-		text = append(text, fmt.Sprintf("现价 %.2f · 涨跌幅 %+.2f%%", event.Price, event.ChangePercent))
+		quoteLines = append(quoteLines, fmt.Sprintf("> **行情快照**：现价 `%.2f` ｜ 涨跌幅 `%+.2f%%`", event.Price, event.ChangePercent))
 	}
 	if !event.CreatedAt.IsZero() {
-		text = append(text, "触发时间："+event.CreatedAt.In(foundation.AStockLocation).Format("2006-01-02 15:04:05")+"（北京时间）")
+		quoteLines = append(quoteLines, fmt.Sprintf("> **触发时间**：%s（北京时间）", event.CreatedAt.In(foundation.AStockLocation).Format("2006-01-02 15:04:05")))
 	}
-	return notification.Message{Title: strings.TrimSpace("easy-stock 监控" + level), Text: strings.Join(text, "\n\n")}
+	if len(quoteLines) > 0 {
+		b.WriteString(strings.Join(quoteLines, "\n"))
+		b.WriteString("\n\n")
+	}
+	if strings.TrimSpace(event.Message) != "" {
+		b.WriteString(strings.TrimSpace(event.Message))
+	}
+	return notification.Message{
+		Title: strings.TrimSpace("easy-stock 监控" + level),
+		Text:  strings.TrimSpace(b.String()),
+	}
 }

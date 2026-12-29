@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"easy-stock/backend/internal/sqliteutil"
@@ -61,9 +63,17 @@ func (s *Server) reviewScheduleSave(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"data": value})
 }
 func (s *Server) notifyDailySummary(job review.DailySummaryJob, summary *review.DailySummary) {
-	title := "easy-stock 大V每日复盘完成"
+	status := "完成"
 	if job.Status != "succeeded" {
-		title = "easy-stock 大V每日复盘未完成"
+		status = "未完成"
+	}
+	date := strings.TrimSpace(job.ScheduledTargetDate)
+	if date == "" && summary != nil {
+		date = strings.TrimSpace(summary.TradeDate)
+	}
+	title := "easy-stock 大V每日复盘" + status
+	if date != "" {
+		title = fmt.Sprintf("easy-stock · %s 大V每日复盘%s", date, status)
 	}
 	s.notifications.Publish(notification.Event{Kind: "daily_review", Failed: job.Status != "succeeded", Channels: append([]string{}, job.NotificationChannels...), Message: notification.Message{Title: title, Text: review.DailySummaryMarkdown(job, summary)}})
 }
