@@ -129,6 +129,19 @@ func TestQuarterlyFinancialsTTMValuationAndArchetypeForSemiconductorInflection(t
 	if valSnap.Peers == nil || valSnap.Peers.PBMedian == nil || *valSnap.Peers.PBMedian != 8.0 {
 		t.Fatalf("expected peer PB median 8.0, got %+v", valSnap.Peers)
 	}
+	// Quote.Price wasn't set above, so test explicit share/per-100yi math with price = 74.00:
+	// 309.54e8 / 74 ≈ 4.183e8 shares -> 1e10 / 4.183e8 ≈ 23.91 yuan per 100yi cap.
+	input.Quote.Price = 74.0
+	valWithPrice := BuildValuationSnapshot(input, now, signals, segments)
+	if valWithPrice.CurrentPrice == nil || *valWithPrice.CurrentPrice != 74.0 {
+		t.Fatalf("expected CurrentPrice 74.0, got %v", valWithPrice.CurrentPrice)
+	}
+	if valWithPrice.ImpliedShares == nil || math.Abs(*valWithPrice.ImpliedShares-418297297) > 1000 {
+		t.Fatalf("expected ImpliedShares ~4.183e8, got %v", valWithPrice.ImpliedShares)
+	}
+	if valWithPrice.PricePer100YiCap == nil || math.Abs(*valWithPrice.PricePer100YiCap-23.91) > 0.05 {
+		t.Fatalf("expected PricePer100YiCap ~23.91, got %v", valWithPrice.PricePer100YiCap)
+	}
 }
 
 func TestClassifyValuationArchetypesAcrossIndustries(t *testing.T) {
@@ -215,5 +228,45 @@ func TestSnapshotAndEvidencePackKeepValuationSignalsAndSegments(t *testing.T) {
 		if !present[want] {
 			t.Fatalf("standard evidence pack missing %s (got %v)", want, present)
 		}
+	}
+}
+
+func TestBuildResearchSnapshotIncludes120DayRangeAnchors(t *testing.T) {
+	now := time.Date(2026, 12, 29, 15, 0, 0, 0, foundation.AStockLocation)
+	lines := make([]foundation.KLine, 130)
+	for i := range lines {
+		day := now.AddDate(0, 0, -(130 - i))
+		hi, lo, closePx := 82.0, 68.0, 72.1
+		if i == 20 { // inside 120d window, outside 60d window
+			hi = 133.5
+		}
+		if i == 25 { // inside 120d window, outside 60d window
+			lo = 58.2
+		}
+		if i == 80 { // inside 60d window, outside 20d window
+			hi = 118.43
+			lo = 64.09
+		}
+		lines[i] = foundation.KLine{Symbol: "688220.SH", Time: day, Open: 71, High: hi, Low: lo, Close: closePx, Volume: 100000, Amount: 7.2e7}
+	}
+	input := Input{
+		Symbol: "688220.SH",
+		Quote:  foundation.Quote{Symbol: "688220.SH", Name: "翱捷科技-U", Price: 72.1, TradeTime: now},
+		KLines: lines,
+	}
+	analysis, err := Analyze(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := BuildResearchSnapshot(input, analysis, now)
+	anchors := map[string]PriceAnchor{}
+	for _, a := range snapshot.Anchors {
+		anchors[a.ID] = a
+	}
+	if anchors["range_high_120"].Price != 133.5 {
+		t.Fatalf("expected range_high_120=133.5, got %+v", anchors["range_high_120"])
+	}
+	if anchors["range_low_120"].Price != 58.2 {
+		t.Fatalf("expected range_low_120=58.2, got %+v", anchors["range_low_120"])
 	}
 }

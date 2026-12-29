@@ -84,8 +84,11 @@ type PeerValuationSummary struct {
 type ValuationSnapshot struct {
 	TradeDate           string                    `json:"trade_date,omitempty"`
 	Source              string                    `json:"source,omitempty"`
+	CurrentPrice        *float64                  `json:"current_price,omitempty"`
 	TotalMarketCap      *float64                  `json:"total_market_cap,omitempty"`
 	FloatMarketCap      *float64                  `json:"float_market_cap,omitempty"`
+	ImpliedShares       *float64                  `json:"implied_shares,omitempty"`
+	PricePer100YiCap    *float64                  `json:"price_per_100yi_cap,omitempty"`
 	RevenueTTM          *float64                  `json:"revenue_ttm,omitempty"`
 	PETTM               *float64                  `json:"pe_ttm,omitempty"`
 	PETTMNegative       bool                      `json:"pe_ttm_negative,omitempty"`
@@ -688,7 +691,19 @@ func BuildValuationSnapshot(input Input, cutoff time.Time, signals *FinancialSig
 	}
 	snap := &ValuationSnapshot{
 		Archetype:  archetype,
-		Definition: "估值倍数均为客观截面计算值（PE-TTM为滚动归母净利口径，PS-TTM=总市值/滚动4季营收，EV=总市值-货币资金及理财+有息负债）；不含公允价值承诺",
+		Definition: "估值倍数均为客观截面计算值（PE-TTM为滚动归母净利口径，PS-TTM=总市值/滚动4季营收，EV=总市值-货币资金及理财+有息负债；隐含总股本=总市值/参考价，每100亿市值折合每股参考价用于情景估值算术换算）；不含目标价或收益承诺",
+	}
+	lastClose := 0.0
+	if len(input.KLines) > 0 {
+		bars := normalizeKLines(input.KLines)
+		if len(bars) > 0 {
+			lastClose = bars[len(bars)-1].Close
+		}
+	}
+	refPrice := firstPositive(input.Quote.Price, lastClose)
+	if refPrice > 0 && finite(refPrice) {
+		p := round2(refPrice)
+		snap.CurrentPrice = &p
 	}
 	if val != nil {
 		snap.TradeDate = val.TradeTime.In(foundation.AStockLocation).Format("2006-01-02")
@@ -713,6 +728,16 @@ func BuildValuationSnapshot(input Input, cutoff time.Time, signals *FinancialSig
 		if foundation.PositiveMultiple(val.DividendYield) {
 			v := round2(*val.DividendYield)
 			snap.DividendYield = &v
+		}
+	}
+	if snap.TotalMarketCap != nil && *snap.TotalMarketCap > 0 && refPrice > 0 && finite(refPrice) {
+		shares := math.Round(*snap.TotalMarketCap / refPrice)
+		if shares >= 1e5 && finite(shares) {
+			snap.ImpliedShares = &shares
+			per100Yi := round2(1e10 / shares)
+			if per100Yi > 0 && finite(per100Yi) {
+				snap.PricePer100YiCap = &per100Yi
+			}
 		}
 	}
 	if signals != nil {
@@ -846,10 +871,13 @@ func normalizeValuationAndRedFlags(result *ResearchSynthesis, sources map[string
 			if band.Label == "" {
 				band.Label = map[string]string{"conservative": "保守情景", "base": "中性基准", "optimistic": "乐观弹性"}[band.Key]
 			}
-			band.Valuation = truncateExactText(strings.TrimSpace(band.Valuation), 120)
-			band.Assumptions = truncateExactText(strings.TrimSpace(band.Assumptions), 200)
+			band.Valuation = truncateExactText(strings.TrimSpace(band.Valuation), 140)
+			band.ImpliedCap = truncateExactText(strings.TrimSpace(band.ImpliedCap), 60)
+			band.ImpliedPrice = truncateExactText(strings.TrimSpace(band.ImpliedPrice), 60)
+			band.HorizonBasis = truncateExactText(strings.TrimSpace(band.HorizonBasis), 40)
+			band.Assumptions = truncateExactText(strings.TrimSpace(band.Assumptions), 240)
 			band.SourceIDs = filterValidResearchSourceIDs(band.SourceIDs, sources)
-			if band.Valuation == "" || band.Assumptions == "" || len(band.SourceIDs) == 0 || containsForbiddenGuarantee(band.Valuation, band.Assumptions) {
+			if band.Valuation == "" || band.Assumptions == "" || len(band.SourceIDs) == 0 || containsForbiddenGuarantee(band.Valuation, band.ImpliedCap, band.ImpliedPrice, band.HorizonBasis, band.Assumptions) {
 				continue
 			}
 			seenBand[band.Key] = true

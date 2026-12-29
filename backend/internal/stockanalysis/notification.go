@@ -233,7 +233,13 @@ func NotificationMarkdown(job ResearchJob) string {
 				b.WriteString("\n**估值情景区间**\n")
 				for _, band := range v.ScenarioBands {
 					label := firstNonEmpty(band.Label, notificationScenarioBandLabel(band.Key))
-					fmt.Fprintf(&b, "- **%s**（%s）：%s\n", label, strings.TrimSpace(band.Valuation), clean(band.Assumptions))
+					meta := compactNonEmpty(
+						strings.TrimSpace(band.HorizonBasis),
+						prefixMetricLabel("条件参考价", band.ImpliedPrice),
+						prefixMetricLabel("隐含市值", band.ImpliedCap),
+						strings.TrimSpace(band.Valuation),
+					)
+					fmt.Fprintf(&b, "- **%s**（%s）：%s\n", label, strings.Join(meta, " · "), clean(band.Assumptions))
 				}
 			}
 			b.WriteString("\n")

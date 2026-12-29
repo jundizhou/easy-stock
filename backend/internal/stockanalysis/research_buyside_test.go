@@ -70,8 +70,8 @@ func TestValidateValuationAndRedFlagsRepairsAndFiltersGracefully(t *testing.T) {
 				{Name: "无来源分部", ValuationLens: "应被过滤", SourceIDs: []string{"does-not-exist"}},
 			},
 			ScenarioBands: []ValuationScenarioBand{
-				{Key: "base", Label: "中性基准", Valuation: "参考同业PS中枢区间", Assumptions: "定制业务放量且存货去化", SourceIDs: []string{"f-valuation", "s-abcdef1235"}},
-				{Key: "optimistic", Label: "违规保证", Valuation: "保证收益翻倍", Assumptions: "必涨", SourceIDs: []string{"f-valuation"}},
+				{Key: "base", Label: "中性基准", HorizonBasis: "6-12个月条件情景", Valuation: "参考6.5-7.5x PS中枢", ImpliedCap: "330-390亿元", ImpliedPrice: "79-93元", Assumptions: "定制业务放量且存货去化", SourceIDs: []string{"f-valuation", "s-abcdef1235"}},
+				{Key: "optimistic", Label: "违规保证", ImpliedPrice: "保证收益翻倍", Valuation: "10x PS", Assumptions: "必涨", SourceIDs: []string{"f-valuation"}},
 			},
 			SourceIDs: []string{"f-valuation", "f-segments"},
 		},
@@ -95,6 +95,9 @@ func TestValidateValuationAndRedFlagsRepairsAndFiltersGracefully(t *testing.T) {
 	if len(synth.Valuation.ScenarioBands) != 1 || synth.Valuation.ScenarioBands[0].Key != "base" {
 		t.Fatalf("expected forbidden optimistic band stripped and base preserved: %+v", synth.Valuation.ScenarioBands)
 	}
+	if synth.Valuation.ScenarioBands[0].ImpliedPrice != "79-93元" || synth.Valuation.ScenarioBands[0].ImpliedCap != "330-390亿元" || synth.Valuation.ScenarioBands[0].HorizonBasis != "6-12个月条件情景" {
+		t.Fatalf("expected implied valuation fields preserved: %+v", synth.Valuation.ScenarioBands[0])
+	}
 	if len(synth.RedFlags) != 1 || synth.RedFlags[0].Title != "存货同比+70%的跌价风险" {
 		t.Fatalf("unexpected cleaned red flags: %+v", synth.RedFlags)
 	}
@@ -103,5 +106,60 @@ func TestValidateValuationAndRedFlagsRepairsAndFiltersGracefully(t *testing.T) {
 	}
 	if !researchNewsTraceable(sources["s-abcdef1234"]) {
 		t.Fatal("expected traceable web_search news source to pass researchNewsTraceable")
+	}
+}
+
+func TestApplyResearchLocalizesHorizonAndDeduplicatesHoldCard(t *testing.T) {
+	analysis := Analysis{Symbol: "688220.SH", Name: "翱捷科技"}
+	snapshot := ResearchSnapshot{
+		ID: "snap-1",
+		Anchors: []PriceAnchor{
+			{ID: "last_close", Label: "最近日线收盘", Price: 72.10, SourceID: "m-price", AsOf: "2026-12-29"},
+			{ID: "range_low", Label: "样本最近至多20日最低", Price: 67.99, SourceID: "m-price", AsOf: "2026-12-29"},
+			{ID: "ma120", Label: "120日均价", Price: 92.03, SourceID: "m-price", AsOf: "2026-12-29"},
+		},
+	}
+	report := ResearchReport{
+		ResearchSynthesis: ResearchSynthesis{
+			Headline:      "扭亏拐点成立",
+			Thesis:        ResearchClaim{Text: "研发剪刀差释放", Kind: "inference", SourceIDs: []string{"m-price"}},
+			EvidenceLevel: "sufficient",
+			Conditions:    []ResearchCondition{{ID: "c1", Text: "跌破67.99元失效", Metric: "close", Operator: "lte", AnchorID: "range_low", Window: "next_5_sessions", SourceIDs: []string{"m-price"}, Status: "pending"}},
+			InvalidationIDs: []string{"c1"},
+			Decision: ResearchDecision{
+				Status:           "conditional",
+				Mode:             "non_short",
+				Horizon:          "medium",
+				NewPosition:      "等待右侧确认再介入",
+				ExistingPosition: "继续持有观察，年报核验存货构成",
+				Reason:           "左侧修复定位",
+				PricePlan: &AnchoredPricePlan{
+					EntryAnchor:  "last_close",
+					StopAnchor:   "range_low",
+					TargetAnchor: "ma120",
+					Reason:       "以20日低点为止损、120日均价为中期压力参考",
+					SourceIDs:    []string{"m-price"},
+				},
+			},
+		},
+		Request: ResearchRequest{Symbol: "688220.SH", Purpose: "holding", Horizon: "medium"},
+	}
+
+	ApplyResearch(&analysis, &report, snapshot)
+
+	if analysis.ActionPlan.Horizon != "中期趋势" {
+		t.Fatalf("expected localized horizon 中期趋势, got %q", analysis.ActionPlan.Horizon)
+	}
+	if analysis.ActionPlan.DecisionConfidence != 0 {
+		t.Fatalf("expected zero DecisionConfidence on evidence research, got %v", analysis.ActionPlan.DecisionConfidence)
+	}
+	if analysis.ActionPlan.Hold.Reason == analysis.ActionPlan.Hold.Action {
+		t.Fatalf("expected Hold.Reason and Hold.Action not to duplicate verbatim: %q", analysis.ActionPlan.Hold.Reason)
+	}
+	if !strings.Contains(analysis.ActionPlan.Hold.Reason, "67.99") {
+		t.Fatalf("expected Hold.Reason to cite stop anchor price, got %q", analysis.ActionPlan.Hold.Reason)
+	}
+	if analysis.ActionPlan.TakeProfit.Label != "技术压力参考" || !strings.Contains(analysis.ActionPlan.TakeProfit.Reason, "非基本面估值目标") {
+		t.Fatalf("expected TakeProfit to distinguish technical resistance from fundamental valuation target: %+v", analysis.ActionPlan.TakeProfit)
 	}
 }

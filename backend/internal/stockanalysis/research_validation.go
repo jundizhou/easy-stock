@@ -729,6 +729,22 @@ func validateAnchoredPlan(plan AnchoredPricePlan, snapshot ResearchSnapshot) str
 	return ""
 }
 
+func actionPlanHorizonLabel(horizon string) string {
+	switch strings.ToLower(strings.TrimSpace(horizon)) {
+	case "short":
+		return "超短 / 1—3个交易日"
+	case "swing":
+		return "波段周期"
+	case "medium":
+		return "中期趋势"
+	default:
+		if strings.TrimSpace(horizon) != "" {
+			return strings.TrimSpace(horizon)
+		}
+		return "波段 / 中期趋势"
+	}
+}
+
 func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot ResearchSnapshot) {
 	analysis.ResearchReport = report
 	analysis.SnapshotID = snapshot.ID
@@ -776,7 +792,7 @@ func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot Research
 	} else if decision.Status == "observe" {
 		label = "观察与核实"
 	}
-	analysis.ActionPlan = ActionPlan{DecisionMode: decision.Mode, DecisionLabel: label, Horizon: decision.Horizon, Rationale: decision.Reason, PricingSource: "none", CurrentAction: currentAction,
+	analysis.ActionPlan = ActionPlan{DecisionMode: decision.Mode, DecisionLabel: label, Horizon: actionPlanHorizonLabel(decision.Horizon), Rationale: decision.Reason, PricingSource: "none", CurrentAction: currentAction,
 		EntryConditions: checks, HoldConditions: []string{decision.ExistingPosition}, AvoidConditions: invalidations, Invalidation: strings.Join(invalidations, "；"), PositionHint: "仅为研究条件，未指定账户仓位"}
 	risk := analysis.RiskControl
 	maxPosition, maxTradeRisk := risk.SuggestedPositionMax, risk.SingleTradeRisk
@@ -801,13 +817,13 @@ func ApplyResearch(analysis *Analysis, report *ResearchReport, snapshot Research
 		analysis.ActionPlan.PricingSource = "validated-anchors"
 		analysis.ActionPlan.Entry = ActionPriceZone{Label: "条件介入参考", PriceLow: entry.Price, PriceHigh: entry.Price, PriceText: formatActionPriceRange(entry.Price, entry.Price), Reason: plan.Reason, Action: decision.NewPosition}
 		analysis.ActionPlan.StopLoss = ActionPriceZone{Label: "结构失效参考", PriceHigh: stop.Price, PriceText: fmt.Sprintf("≤ %.2f 元", stop.Price), Reason: stop.Label, Action: strings.Join(invalidations, "；")}
-		analysis.ActionPlan.Hold = ActionPriceZone{Label: "已有仓位观察", PriceLow: stop.Price, PriceHigh: entry.Price, PriceText: fmt.Sprintf("高于 %.2f 元仍需核实其他条件", stop.Price), Reason: decision.ExistingPosition, Action: decision.ExistingPosition}
+		analysis.ActionPlan.Hold = ActionPriceZone{Label: "已有仓位观察", PriceLow: stop.Price, PriceHigh: entry.Price, PriceText: fmt.Sprintf("高于 %.2f 元仍需核实其他条件", stop.Price), Reason: fmt.Sprintf("以%s（%.2f 元）为结构失效参考，跌破前结合基本面与披露条件继续观察", stop.Label, stop.Price), Action: decision.ExistingPosition}
 		risk.EntryReference = entry.Price
 		risk.StopPrice = stop.Price
 		risk.StopPercent = round2((entry.Price - stop.Price) / entry.Price * 100)
 		if plan.TargetAnchor != "" {
 			target := anchors[plan.TargetAnchor]
-			analysis.ActionPlan.TakeProfit = ActionPriceZone{Label: "结构压力参考", PriceLow: target.Price, PriceHigh: target.Price, PriceText: formatActionPriceRange(target.Price, target.Price), Reason: target.Label, Action: "到达后重新评估，不等同于预测必然达到"}
+			analysis.ActionPlan.TakeProfit = ActionPriceZone{Label: "技术压力参考", PriceLow: target.Price, PriceHigh: target.Price, PriceText: formatActionPriceRange(target.Price, target.Price), Reason: target.Label + "（历史K线技术位，非基本面估值目标）", Action: "到达后结合量能与估值情景重新评估，不等同于目标价或必然达到"}
 			risk.TakeProfitFirst = target.Price
 			risk.TakeProfitSecond = target.Price
 			risk.RiskReward = round2((target.Price - entry.Price) / (entry.Price - stop.Price))

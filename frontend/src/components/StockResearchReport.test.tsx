@@ -153,8 +153,11 @@ describe('Evidence-led stock research',()=>{
 			evidence_level: 'sufficient',
 			limitations: [],
 			valuation_snapshot: {
+				current_price: 74,
 				total_market_cap: 309.54e8,
 				float_market_cap: 309.54e8,
+				implied_shares: 418297297,
+				price_per_100yi_cap: 23.91,
 				revenue_ttm: 47.51e8,
 				ps_ttm: 6.52,
 				ev: 286.64e8,
@@ -180,7 +183,7 @@ describe('Evidence-led stock research',()=>{
 				current_summary: '总市值309.54亿，PS-TTM 6.52x，EV/Sales 6.03x',
 				peer_comparison: 'PB 5.16x 低于半导体样本中位数 8.00x',
 				segments: [{ name: '芯片定制业务', revenue_share: '13.1%', gross_margin: '37.0%', valuation_lens: 'AI ASIC高弹性引擎', source_ids: ['m-price'] }],
-				scenario_bands: [{ key: 'base', label: '中性基准', valuation: '参考6-8x PS中枢', assumptions: 'ASIC交付与智能SoC放量', source_ids: ['m-price'] }],
+				scenario_bands: [{ key: 'optimistic', label: '乐观弹性', horizon_basis: '12-24个月远期条件情景', valuation: '远期PS 7.5-8.5x / SOTP加总', implied_cap: '480-540亿元', implied_price: '115-129元', assumptions: '假设若2027营收延续30%增速且ASIC交付放量', source_ids: ['m-price'] }],
 				source_ids: ['m-price'],
 			},
 			segments: {
@@ -216,8 +219,14 @@ describe('Evidence-led stock research',()=>{
 		expect(html).toContain('1.44 亿');
 		expect(html).toContain('存货同比+70%的跌价风险');
 		expect(html).toContain('年报存货跌价计提小于2亿且去化顺畅');
+		expect(html).toContain('每100亿市值约合 23.91 元/股');
+		expect(html).toContain('115-129元');
+		expect(html).toContain('对应市值 480-540亿元');
+		expect(html).toContain('12-24个月远期条件情景');
 		const exported = researchPlanText({ ...analysis, research_report: buysideReport });
 		expect(exported).toContain('估值方法（高研发硬科技 / 成长拐点型）');
+		expect(exported).toContain('条件参考价 115-129元');
+		expect(exported).toContain('隐含市值 480-540亿元');
 		expect(exported).toContain('买方排雷 [high] 存货同比+70%的跌价风险');
 	});
 });
