@@ -520,7 +520,7 @@ type ShortTermPlaybook struct {
 type ActionPlan struct {
 	DecisionMode       string             `json:"decision_mode"`
 	DecisionLabel      string             `json:"decision_label"`
-	DecisionConfidence float64            `json:"decision_confidence"`
+	DecisionConfidence float64            `json:"decision_confidence,omitempty"`
 	Horizon            string             `json:"horizon"`
 	Rationale          string             `json:"rationale"`
 	PricingSource      string             `json:"pricing_source"`

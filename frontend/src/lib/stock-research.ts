@@ -31,7 +31,7 @@ export type PeerValuationSummary = {
 	pb_median?: number; pb_sample_count?: number; market_cap_median?: number; relative_pe_ratio?: number; relative_pb_ratio?: number;
 };
 export type ValuationSnapshot = {
-	trade_date?: string; source?: string; total_market_cap?: number; float_market_cap?: number; revenue_ttm?: number;
+	trade_date?: string; source?: string; current_price?: number; total_market_cap?: number; float_market_cap?: number; implied_shares?: number; price_per_100yi_cap?: number; revenue_ttm?: number;
 	pe_ttm?: number; pe_ttm_negative?: boolean; pb?: number; ps_ttm?: number; ev?: number; ev_sales_ttm?: number; dividend_yield?: number;
 	cash_and_equivalents?: number; interest_bearing_debt?: number; net_cash?: number;
 	peers?: PeerValuationSummary; archetype: ValuationArchetypeProfile; definition: string;
@@ -44,7 +44,7 @@ export type BusinessSegmentsSnapshot = {
 	has_margin_dispersion?: boolean; summary?: string;
 };
 export type ValuationSegmentBreakdown = { name: string; revenue_share?: string; gross_margin?: string; valuation_lens: string; notes?: string; source_ids: string[] };
-export type ValuationScenarioBand = { key: 'conservative' | 'base' | 'optimistic' | string; label: string; valuation: string; assumptions: string; source_ids: string[] };
+export type ValuationScenarioBand = { key: 'conservative' | 'base' | 'optimistic' | string; label: string; valuation: string; implied_cap?: string; implied_price?: string; horizon_basis?: string; assumptions: string; source_ids: string[] };
 export type ResearchValuationAssessment = {
 	archetype?: string; method: string; method_rationale: string; current_summary: string; peer_comparison?: string;
 	segments?: ValuationSegmentBreakdown[]; scenario_bands?: ValuationScenarioBand[]; source_ids: string[];
@@ -88,6 +88,7 @@ export function researchEvidenceReasons(report: ResearchReport) {
 	return [...new Set([...reasons, report.main_conflict].filter(Boolean))].slice(0, 4);
 }
 export const researchLevelLabel = (level?: ResearchAnalysisLevel) => ({ quantitative: '量化速览', quick: 'AI快速研判', standard: 'AI标准研判', deep: 'AI深度研究' }[level || 'deep'] || 'AI深度研究');
+export const researchHorizonLabel = (horizon?: string) => ({ short: '超短 / 1—3个交易日', swing: '波段周期', medium: '中期趋势' }[(horizon || '').trim().toLowerCase()] || horizon || '波段 / 中期趋势');
 export const researchMarketStatusLabel = (status: string) => ({ supported: '盘面对照支持', mixed: '盘面对照有分歧', proxy_supported: '行业样本参考', fundamental_only: '基本面主线', unverified: '盘面待验证' }[status] || '盘面待验证');
 export const conditionStatusLabel = (status: string) => ({ pending: '待观察', met: '已满足', not_met: '窗口结束未满足', not_yet: '尚未满足', unavailable: '数据不足', manual_review: '需人工核实' }[status] || '待观察');
 export function safeResearchURL(value?: string) {
@@ -103,7 +104,7 @@ export function researchPlanText(analysis: InstrumentAnalysis) {
 	if (!report) return '';
 	return [
 		`${analysis.name}（${analysis.symbol}）研究报告`, `报告编号：${analysis.analysis_id || '--'}；快照：${report.snapshot_id} v${report.snapshot_version}`,
-		`分析时点：${report.cutoff_at}；研究周期：${report.request.horizon}`,
+		`分析时点：${report.cutoff_at}；研究周期：${researchHorizonLabel(report.request.horizon)}`,
 		...(report.etf_judgments ? etfJudgmentEntries(report.etf_judgments).map(([key, card]) => `${etfJudgmentTitle(key)}：${card.text} [${card.source_ids.join(', ')}]`) : []),
 		`判断：${report.thesis.text}`, `证据充分度：${evidenceLevelLabel(report.evidence_level)}`, `核心分歧：${report.main_conflict}`,
 		...(report.trading_logic ? [
@@ -119,7 +120,10 @@ export function researchPlanText(analysis: InstrumentAnalysis) {
 			`估值方法（${report.valuation.archetype || report.valuation_snapshot?.archetype.label || '画像适配'}）：${report.valuation.method}；理由：${report.valuation.method_rationale} [${report.valuation.source_ids.join(', ')}]`,
 			`当前估值：${report.valuation.current_summary}${report.valuation.peer_comparison ? `；同业对照：${report.valuation.peer_comparison}` : ''}`,
 			...(report.valuation.segments || []).map((seg) => `分部拆解 ${seg.name}：${[seg.revenue_share, seg.gross_margin, seg.valuation_lens, seg.notes].filter(Boolean).join(' · ')} [${seg.source_ids.join(', ')}]`),
-			...(report.valuation.scenario_bands || []).map((band) => `估值情景 ${band.label}：${band.valuation}；假设：${band.assumptions} [${band.source_ids.join(', ')}]`),
+			...(report.valuation.scenario_bands || []).map((band) => {
+				const extras = [band.horizon_basis, band.implied_price ? `条件参考价 ${band.implied_price}` : '', band.implied_cap ? `隐含市值 ${band.implied_cap}` : '', band.valuation].filter(Boolean).join(' · ');
+				return `估值情景 ${band.label}：${extras}；假设：${band.assumptions} [${band.source_ids.join(', ')}]`;
+			}),
 		] : []),
 		...(report.red_flags || []).map((flag) => `买方排雷 [${flag.severity}] ${flag.title}：${flag.detail}${flag.verification_metric ? `；排雷/证伪指标：${flag.verification_metric}` : ''} [${flag.source_ids.join(', ')}]`),
 		...report.support.map((claim) => `支持：${claim.text} [${claim.source_ids.join(', ')}]`),

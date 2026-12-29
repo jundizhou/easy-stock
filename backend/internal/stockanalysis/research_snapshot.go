@@ -281,6 +281,20 @@ func BuildResearchSnapshot(input Input, analysis Analysis, cutoff time.Time) Res
 		if math.Abs(round2(lo60)-round2(lo20)) >= 0.01 {
 			addAnchor("range_low_60", "样本最近60日最低", lo60)
 		}
+		if len(snapshot.DailyBars) >= 120 {
+			bars120 := snapshot.DailyBars[len(snapshot.DailyBars)-120:]
+			hi120, lo120 := bars120[0].High, bars120[0].Low
+			for _, bar := range bars120 {
+				hi120 = math.Max(hi120, bar.High)
+				lo120 = math.Min(lo120, bar.Low)
+			}
+			if math.Abs(round2(hi120)-round2(hi60)) >= 0.01 && math.Abs(round2(hi120)-round2(hi20)) >= 0.01 {
+				addAnchor("range_high_120", "样本最近120日最高", hi120)
+			}
+			if math.Abs(round2(lo120)-round2(lo60)) >= 0.01 && math.Abs(round2(lo120)-round2(lo20)) >= 0.01 {
+				addAnchor("range_low_120", "样本最近120日最低", lo120)
+			}
+		}
 	}
 	snapshot.Version = 1
 	materialLimitations, extraDisclosures := partitionResearchLimitations(snapshot.Limitations)

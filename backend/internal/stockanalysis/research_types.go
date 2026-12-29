@@ -161,11 +161,14 @@ type ValuationSegmentBreakdown struct {
 }
 
 type ValuationScenarioBand struct {
-	Key         string   `json:"key"`
-	Label       string   `json:"label"`
-	Valuation   string   `json:"valuation"`
-	Assumptions string   `json:"assumptions"`
-	SourceIDs   []string `json:"source_ids"`
+	Key          string   `json:"key"`
+	Label        string   `json:"label"`
+	Valuation    string   `json:"valuation"`
+	ImpliedCap   string   `json:"implied_cap,omitempty"`
+	ImpliedPrice string   `json:"implied_price,omitempty"`
+	HorizonBasis string   `json:"horizon_basis,omitempty"`
+	Assumptions  string   `json:"assumptions"`
+	SourceIDs    []string `json:"source_ids"`
 }
 
 type ResearchValuationAssessment struct {

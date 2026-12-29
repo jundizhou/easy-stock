@@ -227,12 +227,26 @@ function ResearchValuationPanel({ valuation, snapshot, segments, onSource }: { v
 			</article>)}</div>}
 		</div>}
 		{!!valuation?.scenario_bands?.length && <div className="stock-research-bands">
-			<div className="stock-research-subhead"><strong>三情景估值推演</strong><small>条件化研究推演 · 非目标价或收益承诺</small></div>
-			<div className="stock-research-scenarios">{valuation.scenario_bands.map((band) => <article key={band.key} className={`stock-research-band-card ${band.key}`}>
-				<header><strong>{band.label}</strong><span>{band.valuation}</span></header>
-				<p>{band.assumptions}</p>
-				<SourceButtons ids={band.source_ids} onSource={onSource} />
-			</article>)}</div>
+			<div className="stock-research-subhead">
+				<strong>三情景估值推演</strong>
+				<small>{snapshot?.price_per_100yi_cap ? `每100亿市值约合 ${snapshot.price_per_100yi_cap.toFixed(2)} 元/股 · 条件情景测算，非目标价承诺` : '条件化研究推演 · 非目标价或收益承诺'}</small>
+			</div>
+			<div className="stock-research-scenarios">{valuation.scenario_bands.map((band) => {
+				const hasImplied = Boolean(band.implied_price || band.implied_cap);
+				return <article key={band.key} className={`stock-research-band-card ${band.key}`}>
+					<header>
+						<strong>{band.label}</strong>
+						{band.horizon_basis ? <em className="stock-research-band-horizon">{band.horizon_basis}</em> : !hasImplied ? <span>{band.valuation}</span> : null}
+					</header>
+					{hasImplied && <div className="stock-research-band-implied">
+						{band.implied_price && <strong className="stock-research-band-price">{band.implied_price}</strong>}
+						{band.implied_cap && <span className="stock-research-band-cap">对应市值 {band.implied_cap}</span>}
+					</div>}
+					{(hasImplied || band.horizon_basis) && <p className="stock-research-band-multiple">{band.valuation}</p>}
+					<p>{band.assumptions}</p>
+					<SourceButtons ids={band.source_ids} onSource={onSource} />
+				</article>;
+			})}</div>
 		</div>}
 	</ResearchPanel>;
 }

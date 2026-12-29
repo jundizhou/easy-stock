@@ -83,7 +83,7 @@ func TestNotificationMarkdownLocalizesEnumsDeduplicatesAndIncludesBuySideSection
 							{Name: "芯片定制", RevenueShare: "占比20%", GrossMargin: "毛利率37%", ValuationLens: "6x PS"},
 						},
 						ScenarioBands: []ValuationScenarioBand{
-							{Key: "base", Label: "基准", Valuation: "292亿", Assumptions: "扣非逐季为正"},
+							{Key: "base", Label: "基准", HorizonBasis: "6-12个月条件情景", Valuation: "6.5-7.5x PS", ImpliedCap: "330-390亿", ImpliedPrice: "79-93元", Assumptions: "扣非逐季为正"},
 						},
 					},
 					RedFlags: []ResearchRedFlag{
@@ -142,6 +142,9 @@ func TestNotificationMarkdownLocalizesEnumsDeduplicatesAndIncludesBuySideSection
 		"收盘价 ≤ 64.09 元",
 		"5/20日量比 ≥ 1.2",
 		"估值框架",
+		"6-12个月条件情景",
+		"条件参考价 79-93元",
+		"隐含市值 330-390亿",
 		"买方排雷清单",
 		"【高风险】存货高增",
 		"【持续关注】估值溢价",

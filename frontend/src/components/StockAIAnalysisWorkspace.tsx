@@ -74,7 +74,7 @@ import { useStockSuggestions } from '../lib/use-stock-suggestions';
 import { formatArticleParagraphs, isIndentedParagraph } from '../lib/article';
 import { logRuntimeEvent, runtimeErrorDetails } from '../lib/runtime-log';
 import { useStockResearch } from '../lib/use-stock-research';
-import { isResearchRunning, researchPlanText, type ResearchAnalysisLevel, type ResearchRequest } from '../lib/stock-research';
+import { evidenceLevelLabel, isResearchRunning, researchHorizonLabel, researchPlanText, type ResearchAnalysisLevel, type ResearchRequest } from '../lib/stock-research';
 import { StockResearchHistory, StockResearchProgress, StockResearchReportView } from './StockResearchReport';
 import { StockResearchSetupDialog, type ResearchSetupOptions } from './StockResearchSetupDialog';
 import { ETFAnalysisReport, etfSnapshotText } from './ETFAnalysisReport';
@@ -1171,18 +1171,23 @@ function PriceLadderRow({ label, value, tone, detail }: { label: string; value: 
 	return <div className={tone}><span>{label}</span><strong>{formatPrice(value)}</strong><small>{detail}</small></div>;
 }
 
-function ActionPlanPanel({ analysis }: { analysis: StockAIAnalysis }) {
+export function ActionPlanPanel({ analysis }: { analysis: StockAIAnalysis }) {
 	const plan = analysis.action_plan;
 	if (isShortTermDecision(analysis)) return <ShortTermActionPlanPanel analysis={analysis} />;
 	const pricePlan = resolveActionPricePlan(analysis);
+	const confidenceBadge = typeof plan.decision_confidence === 'number' && plan.decision_confidence > 0
+		? `置信度 ${Math.round(plan.decision_confidence * 100)}%`
+		: analysis.research_report
+			? `证据${evidenceLevelLabel(analysis.research_report.evidence_level)}`
+			: '';
 	return (
 		<section className="stock-ai-panel stock-ai-plan-panel">
 			<header><div><span>{plan.pricing_source === 'hermes-ai' ? 'AI全局综合定价' : '价格决策'}</span><h3>{plan.current_action}</h3></div><Target size={19} /></header>
-			{(plan.rationale || plan.horizon) && <div className="stock-ai-decision-route"><div><span>{plan.decision_label || '趋势与价值定价'}</span><em>{plan.horizon || '波段 / 中期趋势'}</em>{typeof plan.decision_confidence === 'number' && <small>置信度 {Math.round(plan.decision_confidence * 100)}%</small>}</div><p>{plan.rationale}</p></div>}
+			{(plan.rationale || plan.horizon) && <div className="stock-ai-decision-route"><div><span>{plan.decision_label || '趋势与价值定价'}</span><em>{researchHorizonLabel(plan.horizon)}</em>{confidenceBadge && <small>{confidenceBadge}</small>}</div><p>{plan.rationale}</p></div>}
 			{pricePlan ? <div className="stock-ai-price-decisions">
 				<ActionPriceCard tone="entry" zone={pricePlan.entry} />
 				<ActionPriceCard tone="hold" zone={pricePlan.hold} />
-				<ActionPriceCard tone="take-profit" zone={pricePlan.takeProfit} />
+				{pricePlan.takeProfit && <ActionPriceCard tone="take-profit" zone={pricePlan.takeProfit} />}
 				<ActionPriceCard tone="stop-loss" zone={pricePlan.stopLoss} />
 			</div> : <div className="stock-ai-plan-legacy">
 				<PlanGroup tone="entry" title="允许介入" items={plan.entry_conditions || []} />
@@ -1198,9 +1203,14 @@ function ActionPlanPanel({ analysis }: { analysis: StockAIAnalysis }) {
 function ShortTermActionPlanPanel({ analysis }: { analysis: StockAIAnalysis }) {
 	const plan = analysis.action_plan;
 	const playbook = plan.short_term_playbook;
+	const confidenceBadge = typeof plan.decision_confidence === 'number' && plan.decision_confidence > 0
+		? `置信度 ${Math.round(plan.decision_confidence * 100)}%`
+		: analysis.research_report
+			? `证据${evidenceLevelLabel(analysis.research_report.evidence_level)}`
+			: '';
 	return <section className="stock-ai-panel stock-ai-short-plan-panel">
 		<header><div><span>短线动态决策</span><h3>{plan.current_action}</h3></div><Zap size={19} /></header>
-		<div className="stock-ai-decision-route short"><div><span>{plan.decision_label || '超短次日作战'}</span><em>{plan.horizon || '隔日 / 1—3个交易日'}</em>{typeof plan.decision_confidence === 'number' && <small>置信度 {Math.round(plan.decision_confidence * 100)}%</small>}</div><p>{plan.rationale || '短线结果依赖次日竞价、题材反馈和开盘承接，不使用盘后静态价格替代执行确认。'}</p></div>
+		<div className="stock-ai-decision-route short"><div><span>{plan.decision_label || '超短次日作战'}</span><em>{researchHorizonLabel(plan.horizon || 'short')}</em>{confidenceBadge && <small>{confidenceBadge}</small>}</div><p>{plan.rationale || '短线结果依赖次日竞价、题材反馈和开盘承接，不使用盘后静态价格替代执行确认。'}</p></div>
 		{playbook ? <>
 			<div className="stock-ai-short-overview">
 				<article><span>个股定位</span><strong>{playbook.positioning}</strong></article>
@@ -1279,18 +1289,21 @@ function ShortTermStageCard({ stage, icon }: { stage: StockAIShortTermDecisionSt
 }
 
 function ActionPriceCard({ tone, zone }: { tone: 'entry' | 'hold' | 'take-profit' | 'stop-loss'; zone: StockAIActionPriceZone }) {
+	const reasonText = (zone.reason || '').trim();
+	const actionText = (zone.action || '').trim();
+	const showAction = Boolean(actionText) && actionText !== reasonText;
 	return <article className={`stock-ai-price-decision ${tone}`}>
 		<div className="stock-ai-price-decision-head"><span>{zone.label}</span><strong>{zone.price_text}</strong></div>
-		<div className="stock-ai-price-decision-reason"><em>{zone.label.replace(/价格$/, '')}原因</em><p>{zone.reason}</p></div>
-		<div className="stock-ai-price-decision-action"><Flag size={13} /><p>{zone.action}</p></div>
+		{reasonText && <div className="stock-ai-price-decision-reason"><em>{zone.label.replace(/价格$/, '')}原因</em><p>{reasonText}</p></div>}
+		{showAction && <div className="stock-ai-price-decision-action"><Flag size={13} /><p>{actionText}</p></div>}
 	</article>;
 }
 
 function resolveActionPricePlan(analysis: StockAIAnalysis) {
 	if (analysis.research_report) {
 		const plan = analysis.action_plan;
-		if (!analysis.research_report.decision.price_plan || !plan.entry?.price_text || !plan.hold?.price_text || !plan.take_profit?.price_text || !plan.stop_loss?.price_text) return null;
-		return { entry: plan.entry, hold: plan.hold, takeProfit: plan.take_profit, stopLoss: plan.stop_loss };
+		if (!analysis.research_report.decision.price_plan || !plan.entry?.price_text || !plan.hold?.price_text || !plan.stop_loss?.price_text) return null;
+		return { entry: plan.entry, hold: plan.hold, takeProfit: plan.take_profit?.price_text ? plan.take_profit : null, stopLoss: plan.stop_loss };
 	}
 	const plan = analysis.action_plan;
 	if (isShortTermDecision(analysis)) return null;
@@ -1460,7 +1473,7 @@ function buildPlanText(analysis: InstrumentAnalysis) {
 		? [
 			`允许介入价格：${resolvedPricePlan.entry.price_text}；允许介入原因：${resolvedPricePlan.entry.reason}`,
 			`持有价格：${resolvedPricePlan.hold.price_text}；持有原因：${resolvedPricePlan.hold.reason}`,
-			`止盈价格：${resolvedPricePlan.takeProfit.price_text}；止盈原因：${resolvedPricePlan.takeProfit.reason}`,
+			...(resolvedPricePlan.takeProfit ? [`${resolvedPricePlan.takeProfit.label || '止盈价格'}：${resolvedPricePlan.takeProfit.price_text}；原因：${resolvedPricePlan.takeProfit.reason}`] : []),
 			`止损价格：${resolvedPricePlan.stopLoss.price_text}；止损原因：${resolvedPricePlan.stopLoss.reason}`,
 		]
 		: [
