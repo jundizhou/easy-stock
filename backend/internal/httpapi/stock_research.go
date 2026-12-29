@@ -496,6 +496,23 @@ func (s *Server) supplementStockResearch(ctx context.Context, snapshot stockanal
 	}
 	if question.Tool == "announcements" {
 		terms := researchAnnouncementQueryTerms(question.Query, snapshot)
+		if len(terms) > 0 && len(result) > 0 {
+			filtered := make([]stockanalysis.ResearchSource, 0, len(result))
+			for _, item := range result {
+				haystack := item.Title + "\n" + item.Content
+				matched := false
+				for _, term := range terms {
+					if strings.Contains(haystack, term) {
+						matched = true
+						break
+					}
+				}
+				if matched || stockAnnouncementPrefetchScore(item.Title) >= 0 {
+					filtered = append(filtered, item)
+				}
+			}
+			result = filtered
+		}
 		seen := make(map[string]bool, len(result))
 		for _, item := range result {
 			if item.ExternalID != "" {
@@ -526,7 +543,22 @@ func (s *Server) supplementStockResearch(ctx context.Context, snapshot stockanal
 				}
 			}
 		}
-		result = s.hydrateAnnouncementSources(ctx, snapshot.Symbol, result, 2)
+		result = s.hydrateAnnouncementSources(ctx, snapshot.Symbol, result, 3)
+		// If announcement search + hydration still returned zero body excerpts,
+		// fall back to targeted stock news search within the same question budget
+		// so capital events (e.g., subsidiary fundraising / buybacks) don't come back empty.
+		hasBody := false
+		for _, item := range result {
+			if stockanalysis.ResearchSourceHasBody(item) {
+				hasBody = true
+				break
+			}
+		}
+		if !hasBody && s.stockNewsSearch != nil && strings.TrimSpace(question.Query) != "" {
+			if news, newsErr := s.collectStockResearchNews(ctx, snapshot.Symbol, snapshot.Name, question.Query, snapshot.CutoffAt); newsErr == nil && len(news) > 0 {
+				result = append(result, stockNewsResearchSources(news, time.Now().UTC())...)
+			}
+		}
 	}
 	if len(result) == 0 && err != nil {
 		return nil, err

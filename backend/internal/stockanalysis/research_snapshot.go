@@ -361,6 +361,39 @@ func NewResearchSource(kind, title, content, provider, rawURL string, published,
 	return ResearchSource{ID: "s-" + hex.EncodeToString(hash[:8]), Kind: kind, Title: truncateExactText(title, 160), Content: content, ContentStatus: contentStatus, Provider: provider, URL: rawURL, PublishedAt: published, CapturedAt: captured, TimeStatus: status}
 }
 
+func normalizeAnnouncementTitleKey(title string) string {
+	trimmed := strings.TrimSpace(strings.ToLower(title))
+	if trimmed == "" {
+		return ""
+	}
+	return strings.Join(strings.Fields(trimmed), "")
+}
+
+func sameAnnouncementSource(a, b ResearchSource) bool {
+	if a.Kind != "announcement" || b.Kind != "announcement" {
+		return false
+	}
+	if a.ExternalID != "" && b.ExternalID != "" && a.ExternalID == b.ExternalID {
+		return true
+	}
+	if a.URL != "" && b.URL != "" && a.URL == b.URL {
+		return true
+	}
+	titleA := normalizeAnnouncementTitleKey(a.Title)
+	titleB := normalizeAnnouncementTitleKey(b.Title)
+	if titleA == "" || titleA != titleB {
+		return false
+	}
+	if a.PublishedAt.IsZero() || b.PublishedAt.IsZero() {
+		return true
+	}
+	diff := a.PublishedAt.Sub(b.PublishedAt)
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= 36*time.Hour
+}
+
 func AppendResearchSources(snapshot *ResearchSnapshot, sources []ResearchSource) int {
 	seen := map[string]bool{}
 	for _, source := range snapshot.Sources {
@@ -369,7 +402,7 @@ func AppendResearchSources(snapshot *ResearchSnapshot, sources []ResearchSource)
 	added := 0
 	mutated := false
 	for _, source := range sources {
-		if seen[source.ID] || source.ID == "" || strings.TrimSpace(source.Content) == "" || len(snapshot.Sources) >= 60 {
+		if seen[source.ID] || source.ID == "" || strings.TrimSpace(source.Content) == "" {
 			continue
 		}
 		if !source.PublishedAt.IsZero() && source.PublishedAt.After(snapshot.CutoffAt) {
@@ -378,6 +411,30 @@ func AppendResearchSources(snapshot *ResearchSnapshot, sources []ResearchSource)
 				snapshot.Limitations = next
 				mutated = true
 			}
+			continue
+		}
+		if source.Kind == "announcement" {
+			dupIndex := -1
+			for i := range snapshot.Sources {
+				if sameAnnouncementSource(snapshot.Sources[i], source) {
+					dupIndex = i
+					break
+				}
+			}
+			if dupIndex >= 0 {
+				// Upgrade an existing title_only stub in place when a full body
+				// excerpt arrives; drop redundant title_only or duplicate body copies.
+				if !ResearchSourceHasBody(snapshot.Sources[dupIndex]) && ResearchSourceHasBody(source) {
+					delete(seen, snapshot.Sources[dupIndex].ID)
+					snapshot.Sources[dupIndex] = source
+					seen[source.ID] = true
+					added++
+					mutated = true
+				}
+				continue
+			}
+		}
+		if len(snapshot.Sources) >= 60 {
 			continue
 		}
 		seen[source.ID] = true

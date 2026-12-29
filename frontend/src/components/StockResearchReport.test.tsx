@@ -130,6 +130,22 @@ describe('Evidence-led stock research',()=>{
 		const deepLimited: ResearchReport = { ...standardLimited, analysis_level: 'deep' };
 		const deepMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: deepLimited }} onDeepen={() => {}} />);
 		expect(deepMarkup).toContain('重新拉取并重评');
+		// Core thesis must appear BEFORE the limited-evidence explanation panel.
+		expect(deepMarkup.indexOf('核心判断')).toBeLessThan(deepMarkup.indexOf('证据有限的原因'));
+		// When a deep report has NO unfetched title-only notices or failed supplement questions,
+		// do not push a misleading refetch CTA for future/annual-report disclosures.
+		const deepFutureOnly: ResearchReport = {
+			...report,
+			analysis_level: 'deep',
+			evidence_level: 'limited',
+			evidence_reasons: ['存货明细与跌价准备需待年报披露核验'],
+			limitations: ['存货明细与跌价准备需待年报披露核验'],
+			sources: [{ id: 's-body', kind: 'announcement', content_status: 'body_excerpt', title: '三季报公告', content: '三季报正文摘要内容', provider: 'eastmoney', captured_at: '2026-09-08T13:00:00Z', time_status: 'dated' }],
+			questions: [],
+		};
+		const futureMarkup = renderToStaticMarkup(<StockResearchReportView analysis={{ ...analysis, research_report: deepFutureOnly }} onDeepen={() => {}} />);
+		expect(futureMarkup).not.toContain('重新拉取并重评');
+		expect(futureMarkup.split('存货明细与跌价准备需待年报披露核验').length - 1).toBe(1);
 	});
 	it('renders valuation archetype, SOTP segments, quarterly inflection table, and buy-side red flags', () => {
 		const buysideReport: ResearchReport = {

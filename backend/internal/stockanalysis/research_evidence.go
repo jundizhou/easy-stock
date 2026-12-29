@@ -324,10 +324,8 @@ func buildResearchCoreEvidencePack(snapshot ResearchSnapshot, request ResearchRe
 		}
 		return true
 	}
-	for _, card := range full.Evidence {
-		if isResearchMustKeep(ResearchSource{ID: card.ID, Kind: card.Kind}) {
-			add(card)
-		}
+	for _, card := range orderedMustKeepCards(full.Evidence) {
+		add(card)
 	}
 	if earnings, ok := LatestResearchEarningsDisclosure(snapshot.Sources, snapshot.CutoffAt); ok {
 		for _, card := range full.Evidence {
@@ -554,10 +552,8 @@ func selectResearchEvidence(candidates []researchEvidenceCandidate, maxCards, ma
 		}
 		return true
 	}
-	for _, candidate := range candidates {
-		if isResearchMustKeep(candidate.source) {
-			add(candidate)
-		}
+	for _, candidate := range orderedMustKeepCandidates(candidates) {
+		add(candidate)
 	}
 	// Read the newest earnings notice before an older IR transcript or a
 	// secondary news summary can consume the disclosure budget.
@@ -621,6 +617,64 @@ func isResearchMustKeep(source ResearchSource) bool {
 	return source.Kind == "disclosure" || source.Kind == "company_profile"
 }
 
+func researchMustKeepRank(id string) int {
+	switch id {
+	case "m-quote":
+		return 1
+	case "m-price":
+		return 2
+	case "m-sector":
+		return 3
+	case "f-valuation":
+		return 4
+	case "f-financial-signals":
+		return 5
+	case "f-financial":
+		return 6
+	case "f-segments":
+		return 7
+	case "f-business":
+		return 8
+	default:
+		return 20
+	}
+}
+
+func orderedMustKeepCards(cards []researchEvidenceCard) []researchEvidenceCard {
+	out := make([]researchEvidenceCard, 0, 10)
+	for _, card := range cards {
+		if isResearchMustKeep(ResearchSource{ID: card.ID, Kind: card.Kind}) {
+			out = append(out, card)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return researchMustKeepRank(out[i].ID) < researchMustKeepRank(out[j].ID)
+	})
+	return out
+}
+
+func orderedMustKeepCandidates(candidates []researchEvidenceCandidate) []researchEvidenceCandidate {
+	out := make([]researchEvidenceCandidate, 0, 10)
+	for _, candidate := range candidates {
+		if isResearchMustKeep(candidate.source) {
+			out = append(out, candidate)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return researchMustKeepRank(out[i].source.ID) < researchMustKeepRank(out[j].source.ID)
+	})
+	return out
+}
+
+func isRoutineGovernanceAnnouncement(title string) bool {
+	return containsAnyFold(title,
+		"法律意见书", "核查意见", "议事规则", "通知债权人",
+		"公司章程", "管理制度", "管理办法", "关于召开",
+		"股东会通知", "股东大会通知", "会议资料", "辞任", "离任",
+		"聘任", "补选", "独立董事", "前十大股东", "前十大无限售",
+	)
+}
+
 func limitResearchAnchors(anchors []PriceAnchor, limit int) []PriceAnchor {
 	if limit <= 0 || len(anchors) <= limit {
 		return anchors
@@ -637,14 +691,20 @@ func scoreResearchEvidence(source ResearchSource, text string, queries []string)
 		score += 6
 	}
 	if source.Kind == "announcement" {
+		if isRoutineGovernanceAnnouncement(source.Title) {
+			score -= 45
+		}
 		if ResearchSourceHasBody(source) {
 			score += 24
-			if containsAnyFold(source.Title, "权益分派", "利润分配", "分红", "回购", "业绩预告", "业绩快报", "季度报告", "年度报告", "重大合同", "委托贷款", "增持", "减持") {
+			if containsAnyFold(source.Title, "权益分派", "利润分配", "分红", "回购", "业绩预告", "业绩快报", "季度报告", "半年度报告", "年度报告", "重大合同", "委托贷款", "增持", "减持", "增资", "引战", "战略投资", "H股", "境外发行", "境外上市", "投资者关系", "调研") {
 				score += 20
 			}
 		} else {
 			score -= 20
 		}
+	}
+	if strings.HasPrefix(strings.ToLower(source.Provider), "web") {
+		score += 42
 	}
 	if isResearchBusinessDisclosure(source) {
 		score += 40

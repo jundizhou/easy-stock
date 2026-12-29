@@ -61,15 +61,28 @@ export function StockResearchReportView({ analysis, view = 'research', verificat
 	const [sourceID, setSourceID] = useState('');
 	if (!report) return null;
 	const evidenceReasons = researchEvidenceReasons(report);
-	const hasTitleOnlyNotice = report.sources.some((source) => source.kind === 'announcement' && source.content_status === 'title_only');
-	const canDeepen = Boolean(onDeepen && (report.analysis_level !== 'deep' || evidenceReasons.length > 0 || report.limitations.length > 0 || hasTitleOnlyNotice));
+	const bodyAnnouncementTitles = new Set(
+		report.sources
+			.filter((source) => source.kind === 'announcement' && source.content_status !== 'title_only' && source.content.trim() !== source.title.trim())
+			.map((source) => source.title.trim().toLowerCase()),
+	);
+	const hasTitleOnlyNotice = report.sources.some(
+		(source) => source.kind === 'announcement' && source.content_status === 'title_only' && !bodyAnnouncementTitles.has(source.title.trim().toLowerCase()),
+	);
+	const hasUnresolvedSupplement = report.questions.some((question) => ['not_found', 'unavailable'].includes(question.status));
+	const hasActionableDeepGap = report.evidence_level === 'insufficient' || hasTitleOnlyNotice || hasUnresolvedSupplement;
+	const canDeepen = Boolean(onDeepen && (report.analysis_level !== 'deep' || hasActionableDeepGap));
 	const deepenLabel = report.analysis_level !== 'deep' ? '升级深度补证' : '重新拉取并重评';
 	const deepenButton = canDeepen ? <button type="button" onClick={onDeepen} disabled={deepening}>{deepening ? <LoaderCircle size={14} className="spin" /> : <SearchCheck size={14} />}{deepening ? '正在提交…' : deepenLabel}</button> : undefined;
+	const normalizedReasonSet = new Set(evidenceReasons.map((item) => item.trim().replace(/[。；;，,]+$/, '')));
+	const uniqueLimitations = report.limitations.filter((item) => !normalizedReasonSet.has(item.trim().replace(/[。；;，,]+$/, '')));
+	const showTopEvidenceAlert = report.evidence_level === 'insufficient' && evidenceReasons.length > 0;
+	const showBottomEvidencePanel = !showTopEvidenceAlert && (evidenceReasons.length > 0 || uniqueLimitations.length > 0);
 	const openSource = (id: string) => { setTab('evidence'); setSourceID(id); };
 	return <div className="stock-research-report">
 		<header className="stock-ai-panel stock-research-report-header"><div><span>{researchLevelLabel(report.analysis_level || report.request.analysis_level)}</span><strong>{view === 'risk' ? '条件与执行边界' : view === 'expectation' ? '情景与后续核验' : 'AI研究判断'}</strong></div><div className="stock-research-report-meta">{analysis.instrument_type === 'etf' && report.etf_judgments ? <><span className={`stock-research-evidence-badge ${report.etf_judgments.underlying.evidence_level}`}>底层依据：{evidenceLevelLabel(report.etf_judgments.underlying.evidence_level)}</span><span className={`stock-research-evidence-badge ${report.etf_judgments.product.evidence_level}`}>产品依据：{evidenceLevelLabel(report.etf_judgments.product.evidence_level)}</span><span className="stock-research-evidence-badge limited">执行：{report.decision.blockers?.length || analysis.etf.execution_blockers.length ? '待核验' : etfJudgmentStatusLabel(report.etf_judgments.entry.status)}</span></> : <span className={`stock-research-evidence-badge ${report.evidence_level}`}>证据{evidenceLevelLabel(report.evidence_level)}</span>}<span>{report.model || '当前模型'}</span></div><div role="tablist" aria-label="研究内容"><button type="button" role="tab" aria-selected={tab === 'research'} onClick={() => setTab('research')}>研判</button><button type="button" role="tab" aria-selected={tab === 'evidence'} onClick={() => setTab('evidence')}>证据 {report.sources.length}</button></div></header>
 		{tab === 'evidence' ? <ResearchEvidence report={report} selectedID={sourceID} /> : <>
-			{evidenceReasons.length > 0 && <ResearchPanel label="证据覆盖" title={analysis.instrument_type === 'etf' ? '仍需补证的研究问题' : `证据${evidenceLevelLabel(report.evidence_level)}的原因`} icon={CircleAlert} ariaLabel="证据评估依据" action={deepenButton}><ul>{evidenceReasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></ResearchPanel>}
+			{showTopEvidenceAlert && <ResearchPanel label="证据覆盖" title={analysis.instrument_type === 'etf' ? '仍需补证的研究问题' : `证据${evidenceLevelLabel(report.evidence_level)}的原因`} icon={CircleAlert} ariaLabel="证据评估依据" action={deepenButton}><ul>{evidenceReasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></ResearchPanel>}
 			{view === 'research' && <>{report.etf_judgments && <div className={`etf-judgments ${report.etf_judgments.technical ? 'etf-judgments-direction' : ''}`}>{etfJudgmentEntries(report.etf_judgments).map(([key, card]) => <ResearchPanel key={key} label={`${etfJudgmentStatusLabel(card.status)} · 证据${evidenceLevelLabel(card.evidence_level)}`} title={etfJudgmentTitle(key)} icon={SearchCheck}><Claim claim={{text: card.text, kind: 'inference', source_ids: card.source_ids}} onSource={openSource} /></ResearchPanel>)}</div>}<ResearchPanel label="研究结论" title="核心判断" icon={SearchCheck} className="stock-research-thesis"><h3>{report.headline}</h3><Claim claim={report.thesis} onSource={openSource} /><div className="stock-research-conflict"><strong>核心分歧</strong><p>{report.main_conflict || '暂未形成明确的分歧判断'}</p></div></ResearchPanel>
 			{analysis.instrument_type !== 'etf' && (report.valuation || report.valuation_snapshot || report.segments) && <ResearchValuationPanel valuation={report.valuation} snapshot={report.valuation_snapshot} segments={report.segments} onSource={openSource} />}
 			{analysis.instrument_type !== 'etf' && (report.financial_signals || (report.red_flags && report.red_flags.length > 0)) && <ResearchQualityRedFlagsPanel signals={report.financial_signals} redFlags={report.red_flags} onSource={openSource} />}
@@ -82,7 +95,8 @@ export function StockResearchReportView({ analysis, view = 'research', verificat
 				{verification && <p className="stock-research-muted">{verification.summary} · {formatDate(verification.checked_at)}</p>}
 			</ResearchPanel>
 			{view !== 'risk' && report.scenarios.length > 0 && <ResearchPanel label="条件推演" title="条件情景" icon={GitBranch}><div className="stock-research-scenarios">{report.scenarios.map((scenario) => <article key={scenario.key}><strong>{scenario.name}</strong><p>{scenario.description}</p><small>{scenario.condition_ids.map((id) => report.conditions.find((item) => item.id === id)?.text).filter(Boolean).join('；')}</small><p>{scenario.response}</p></article>)}</div></ResearchPanel>}
-			{report.limitations.length > 0 && <ResearchPanel label="研究边界" title="信息缺口与限制" icon={CircleAlert} action={evidenceReasons.length === 0 ? deepenButton : undefined}><ul>{report.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul></ResearchPanel>}
+			{showBottomEvidencePanel && <ResearchPanel label={evidenceReasons.length > 0 ? '证据覆盖与边界' : '研究边界'} title={evidenceReasons.length > 0 ? (analysis.instrument_type === 'etf' ? '仍需补证的研究问题' : `证据${evidenceLevelLabel(report.evidence_level)}的原因`) : '信息缺口与限制'} icon={CircleAlert} ariaLabel={evidenceReasons.length > 0 ? '证据评估依据' : undefined} action={deepenButton}><ul>{[...evidenceReasons, ...uniqueLimitations].map((item, i) => <li key={i}>{item}</li>)}</ul></ResearchPanel>}
+			{showTopEvidenceAlert && uniqueLimitations.length > 0 && <ResearchPanel label="研究边界" title="信息缺口与限制" icon={CircleAlert}><ul>{uniqueLimitations.map((item, i) => <li key={i}>{item}</li>)}</ul></ResearchPanel>}
 			{!!report.standard_disclosures?.length && <details className="stock-ai-panel stock-research-disclosures"><summary><ShieldCheck size={15} aria-hidden="true" /><span>数据口径与研究边界（{report.standard_disclosures.length} 条通用说明）</span><ChevronDown size={15} className="stock-research-source-chevron" aria-hidden="true" /></summary><ul>{report.standard_disclosures.map((item, i) => <li key={i}>{item}</li>)}</ul></details>}
 		</>}
 		<footer className="stock-research-footer"><span>分析时点 {formatDate(report.cutoff_at)} · 快照 {report.snapshot_id.slice(0, 8)} · v{report.snapshot_version}</span><span>{report.attempts.length} 次模型调用 · {Math.round(report.attempts.reduce((sum, item) => sum + item.duration_ms, 0) / 1000)} 秒模型耗时 · {report.prompt_version}{report.compression ? ` · 证据${report.compression.original_content_bytes > report.compression.selected_content_bytes ? '已压缩' : '未压缩'}` : ''}</span></footer>

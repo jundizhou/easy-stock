@@ -22,7 +22,7 @@ func researchSourceForLevel(source ResearchSource, snapshot ResearchSnapshot, po
 		if json.Unmarshal([]byte(source.Content), &value) == nil {
 			if data, ok := value["data"].(map[string]any); ok {
 				date, _ := data["report_date"].(string)
-				limit := 8
+				limit := 6
 				if policy.DailyBars == 60 {
 					limit = 1
 				} else if policy.DailyBars == 100 {
@@ -55,23 +55,22 @@ func researchSourceForLevel(source ResearchSource, snapshot ResearchSnapshot, po
 					value["history_note"] = "最新期见data；history为预算内最近可比累计披露，不代表全部历史"
 				}
 			}
-			// In standard/quick views, omit redundant duplicate supplemental rows
-			// when cross_checks already confirms zero conflicts across all matched
-			// periods, freeing budget for prefetched announcement bodies and news.
-			if policy.DailyBars <= 100 {
-				if checks, ok := value["cross_checks"].([]any); ok && len(checks) > 0 && !financialCrossChecksHaveConflict(checks) {
-					delete(value, "supplemental_history")
-					for _, raw := range checks {
-						if row, ok := raw.(map[string]any); ok {
-							delete(row, "tolerance")
-						}
+			// Omit redundant duplicate supplemental rows across all levels
+			// (including deep) whenever cross_checks already confirms zero
+			// conflicts across matched periods. Otherwise a ~28KB f-financial
+			// card starves m-sector, m-price, and prefetched announcement bodies.
+			if checks, ok := value["cross_checks"].([]any); ok && len(checks) > 0 && !financialCrossChecksHaveConflict(checks) {
+				delete(value, "supplemental_history")
+				for _, raw := range checks {
+					if row, ok := raw.(map[string]any); ok {
+						delete(row, "tolerance")
 					}
-					if policy.DailyBars == 100 && !foundation.IsHongKongSymbol(snapshot.Symbol) {
-						value["definitions"] = map[string]string{
-							"period":                        "各期均为年初至期末累计值；同年相邻差值为单季值",
-							"operating_cash_flow_per_share": "每股经营现金流，非总额",
-							"supplement":                    "东财与新浪交叉核对一致，详见cross_checks",
-						}
+				}
+				if policy.DailyBars >= 100 && !foundation.IsHongKongSymbol(snapshot.Symbol) {
+					value["definitions"] = map[string]string{
+						"period":                        "各期均为年初至期末累计值；同年相邻差值为单季值",
+						"operating_cash_flow_per_share": "每股经营现金流，非总额",
+						"supplement":                    "东财与新浪交叉核对一致，详见cross_checks",
 					}
 				}
 			}
@@ -131,7 +130,11 @@ func researchSourceForLevel(source ResearchSource, snapshot ResearchSnapshot, po
 	}
 	for {
 		encoded, _ = json.Marshal(value)
-		if len(encoded) <= policy.MaxEvidenceBytes/6 || len(rows) <= 5 {
+		priceLimit := policy.MaxEvidenceBytes / 6
+		if priceLimit > 4500 {
+			priceLimit = 4500
+		}
+		if len(encoded) <= priceLimit || len(rows) <= 5 {
 			break
 		}
 		rows = rows[1:]
