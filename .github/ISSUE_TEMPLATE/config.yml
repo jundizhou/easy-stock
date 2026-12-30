@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: 产品官网与在线配置指南
+    url: https://easy-stock.org/guide/
+    about: 查看产品介绍视频、完整功能清单、下载校验与模型/复盘配置说明
   - name: 使用交流与案例分享
     url: https://github.com/jundizhou/easy-stock/discussions
     about: 提问、讨论 A股研究方法或分享 easy-stock 使用案例

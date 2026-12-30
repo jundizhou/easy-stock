@@ -1,6 +1,7 @@
 {
   "name": "easy-stock-desktop",
   "description": "easy-stock AI A-share research desktop application",
+  "homepage": "https://easy-stock.org",
   "author": "easy-stock contributors",
   "private": true,
   "version": "2.0.3",

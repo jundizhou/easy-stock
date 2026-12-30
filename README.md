@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://easy-stock.org"><strong>产品官网</strong></a> ·
   <a href="https://github.com/jundizhou/easy-stock/releases/latest"><strong>下载最新版</strong></a> ·
   <a href="./docs/user-guide.md">使用指南</a> ·
   <a href="https://gitee.com/zhoujundi/easy-stock">Gitee 镜像</a> ·
@@ -18,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="https://easy-stock.org"><img alt="Website" src="https://img.shields.io/badge/Website-easy--stock.org-1B5E46" /></a>
   <a href="https://github.com/jundizhou/easy-stock/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/jundizhou/easy-stock?label=Release&color=2563EB" /></a>
   <a href="https://github.com/jundizhou/easy-stock/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/jundizhou/easy-stock?style=flat" /></a>
   <a href="https://gitee.com/zhoujundi/easy-stock"><img alt="Gitee stars" src="https://gitee.com/zhoujundi/easy-stock/badge/star.svg?theme=dark" /></a>
@@ -158,6 +160,7 @@
 
 | 文档 | 内容说明 |
 | --- | --- |
+| [产品官网 easy-stock.org](https://easy-stock.org) | A 股 AI 投研功能演示视频、全量 12 张实机界面预览与[在线配置指南](https://easy-stock.org/guide/) |
 | [下载与安装说明](./docs/downloads.md) | macOS / Windows 安装步骤、芯片区分与 SHA-256 校验（源码镜像见 [Gitee](https://gitee.com/zhoujundi/easy-stock)） |
 | [使用帮助与模型配置](./docs/user-guide.md) | DeepSeek / Kimi 等 API Key 配置，以及雪球、淘股吧、知识星球登录与同步步骤 |
 | [消息通知配置](./docs/notifications.md) | 飞书与钉钉群机器人接入，定时复盘与持仓巡检自动推送 |

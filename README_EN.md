@@ -12,6 +12,7 @@
 <p align="center"><sub>English | <a href="./README.md">简体中文</a></sub></p>
 
 <p align="center">
+  <a href="https://easy-stock.org/en/"><strong>Official Website</strong></a> ·
   <a href="https://github.com/jundizhou/easy-stock/releases/latest"><strong>Download Latest</strong></a> ·
   <a href="./docs/quick-start.en.md">English Quick Start</a> ·
   <a href="./docs/product-hunt/sample-report.md">Sample Report</a> ·
@@ -20,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="https://easy-stock.org/en/"><img alt="Website" src="https://img.shields.io/badge/Website-easy--stock.org-1B5E46" /></a>
   <a href="https://github.com/jundizhou/easy-stock/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/jundizhou/easy-stock?label=Release&color=2563EB" /></a>
   <a href="https://github.com/jundizhou/easy-stock/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/jundizhou/easy-stock?style=flat" /></a>
   <a href="https://gitee.com/zhoujundi/easy-stock"><img alt="Gitee stars" src="https://gitee.com/zhoujundi/easy-stock/badge/star.svg?theme=dark" /></a>
@@ -163,6 +165,7 @@ The desktop installers bundle all required runtimes — **no Go, Node.js, or Pyt
 
 | Guide | Description |
 | --- | --- |
+| [Official Website (easy-stock.org)](https://easy-stock.org/en/) | Narrated product walkthrough with English captions, all 12 desktop views, and [online quick start](https://easy-stock.org/en/guide/) |
 | [English Quick Start](./docs/quick-start.en.md) | Step-by-step installation, model API connection, and first stock research task with Chinese UI translations |
 | [Fictional English Sample Report](./docs/product-hunt/sample-report.md) | No-install reading example showing thesis, counterevidence, source timestamps, and conditions |
 | [Download & Checksum Guide (Chinese)](./docs/downloads.md) | macOS / Windows installer selection, upgrades, and `SHA256SUMS.txt` verification ([Gitee mirror](https://gitee.com/zhoujundi/easy-stock)) |

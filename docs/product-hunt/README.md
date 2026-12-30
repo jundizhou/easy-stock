@@ -26,7 +26,7 @@
 - **v2.0.2 基线升级（2026-12-28）**：同步核验至 **`v2.0.2`**（全站 11 页 UI/UX 与暗黑模式重构、AI 对话买方可视化仪表盘与本地事实锚定、对话卡死修复与单会话权限模式）。
 - **v2.0.1 基线升级（2026-12-25）**：同步核验至 **`v2.0.1`**（修复桌面端 `file://` WebSocket 403、适配短线侠新版涨停池接口并优化驾驶舱长标题换行）。
 - **v2.0.0 基线升级（2026-12-24）**：已将 `release-baseline.json`、`index.html`、`docs/quick-start.en.md`、`launch-copy.md` 同步核验至公开版本 **`v2.0.0`**（覆盖 A 股、港股与 ETF、买方估值/SOTP/单季拐点/排雷清单与 `SHA256SUMS.txt` 校验链接），并新增 [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) 以支持 GitHub Pages 一键发布。
-- **启用 GitHub Pages**：将改动推送至 `upstream/main` 后，在仓库 **Settings → Pages → Build and deployment → Source** 中选择 **GitHub Actions**，即可自动构建并部署 `.runtime/product-hunt-site` 到 `https://jundizhou.github.io/easy-stock/`（或在 Actions 中手动触发 `Deploy Product Site (GitHub Pages)`）。上线后即可将仓库 `Homepage` 字段切换为该公开网址。
+- **独立产品官网已迁移上线**：主官网现由独立仓库 [`jundizhou/easy-stock-website`](https://github.com/jundizhou/easy-stock-website) 托管于 Cloudflare Pages，公网地址为 **[`https://easy-stock.org`](https://easy-stock.org)**（GitHub 仓库 `Homepage` 已指向该域名）。本目录保留 Product Hunt 英文发布素材与历史静态归档；如需同步更新 GitHub Pages 归档，可运行 `.github/workflows/pages.yml`。
 - **历史记录（Product Hunt 首次提交）**：2026-11-18 已通过 Product Hunt 账号 `@jundizhou` 提交（当时基线为 `v1.7.5`，排期 2026-11-19 16:01 北京时间，主链接指向 GitHub 项目页，未附 YouTube/Loom 链接）。提交记录保存在被 Git 忽略的 `.runtime/product-hunt-launch/`。
 
 ## 预览与构建

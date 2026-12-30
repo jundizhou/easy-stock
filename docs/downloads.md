@@ -6,6 +6,7 @@ easy-stock 提供 Windows 和 macOS 桌面安装包，已包含所需运行时�
 
 | 入口 | 用途 |
 | --- | --- |
+| [产品官网 easy-stock.org](https://easy-stock.org) | 查看产品功能介绍、中文演示短片、在线配置指南与对应系统下载入口 |
 | [GitHub 最新稳定版](https://github.com/jundizhou/easy-stock/releases/latest) | 下载桌面安装包、查看更新说明和 SHA256 校验文件 |
 | [Gitee 源码镜像](https://gitee.com/zhoujundi/easy-stock) | 浏览、克隆源码，查看中文文档 |
 | [Gitee 发行版](https://gitee.com/zhoujundi/easy-stock/releases) | 查看镜像发行说明，按其中的链接下载对应版本安装包 |

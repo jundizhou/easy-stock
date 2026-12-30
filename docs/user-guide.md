@@ -1,5 +1,7 @@
 # easy-stock 最短配置指南
 
+> 也可在 [easy-stock.org/guide/](https://easy-stock.org/guide/) 浏览网页版配置指南，或访问 [产品官网](https://easy-stock.org) 查看功能演示。
+
 打开 easy-stock 后，先配置大模型，再按需启用大V复盘的数据源。
 
 ## 一、购买大模型 API

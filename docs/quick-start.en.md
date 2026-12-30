@@ -1,6 +1,6 @@
 # Your first research task in easy-stock
 
-This guide covers installing easy-stock, connecting a model, and running your first stock research task. It was checked against the public **v2.0.3** release on **December 28, 2026**.
+This guide covers installing easy-stock, connecting a model, and running your first stock research task. It was checked against the public **v2.0.3** release on **December 28, 2026**. You can also read the web edition at [easy-stock.org/en/guide/](https://easy-stock.org/en/guide/) or watch the walkthrough on [easy-stock.org/en/](https://easy-stock.org/en/).
 
 > **Language:** the desktop app currently uses a primarily Chinese interface. This English guide includes the Chinese labels you will see. The English sample report is a separate reading illustration; it is not a released English app interface.
 
