@@ -39,6 +39,8 @@ const { acquireSingleInstanceLock } = require('./single-instance.cjs');
 const { startDesktopWindow } = require('./startup.cjs');
 const { assertTrustedMainSender, attachMainWindowGuards } = require('./window-security.cjs');
 
+const OFFICIAL_WEBSITE_URL = 'https://easy-stock.org';
+
 app.setName('easy-stock');
 const defaultUserDataPath = app.getPath('userData');
 const selectedUserDataPath = resolveUserDataPath({
@@ -525,6 +527,10 @@ ipcMain.handle('app-update-install', (event) => {
 ipcMain.handle('app-update-open-release', (event) => {
   verifyMainWindowIPC(event);
   return shell.openExternal(`https://github.com/jundizhou/easy-stock/releases/tag/v${updateManager?.getStatus().latestVersion || app.getVersion()}`);
+});
+ipcMain.handle('app-open-website', (event) => {
+  verifyMainWindowIPC(event, true);
+  return shell.openExternal(OFFICIAL_WEBSITE_URL);
 });
 ipcMain.handle('app-update-open-backups', async (event) => {
   verifyMainWindowIPC(event);

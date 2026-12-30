@@ -9,8 +9,10 @@ import {
 	ChevronRight,
 	Clock3,
 	Database,
+	ExternalLink,
 	Flame,
 	Gauge,
+	Globe,
 	History,
 	LayoutDashboard,
 	LoaderCircle,
@@ -84,6 +86,7 @@ import { useThemeKLines } from './lib/use-theme-klines';
 import { ThemeIndexPanel } from './components/ThemeIndexPanel';
 import { CockpitWorkspace } from './components/CockpitWorkspace';
 import { useLLMSetupRequired } from './lib/llm-setup';
+import { openOfficialWebsite } from './lib/official-website';
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 type WorkspaceMode = 'cockpit' | 'themes' | 'limit-up' | 'reviews' | 'stock-ai' | 'portfolio-inspection' | 'monitor' | 'ai' | 'market' | 'token-usage';
@@ -625,6 +628,7 @@ export function App() {
 				<div className="sidebar-bottom-actions">
 					<button type="button" className={`sidebar-settings ${workspaceMode === 'token-usage' ? 'active' : ''}`} aria-current={workspaceMode === 'token-usage' ? 'page' : undefined} onClick={() => switchWorkspace('token-usage')} aria-label="打开Token统计" title="Token统计"><Gauge size={15} strokeWidth={workspaceMode === 'token-usage' ? 2.15 : 1.85} />{sidebarOpen && <span>Token统计</span>}</button>
 					<button type="button" className="sidebar-settings" onClick={toggleTheme} aria-label={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} title={theme === 'light' ? '切换至深色模式' : '切换至浅色模式'} aria-pressed={theme === 'dark'}>{theme === 'light' ? <Moon size={15} strokeWidth={1.85} /> : <Sun size={15} strokeWidth={1.85} />}{sidebarOpen && <span>{theme === 'light' ? '深色模式' : '浅色模式'}</span>}</button>
+					<button type="button" className="sidebar-settings" onClick={() => { if (sidebarPeeked) dismissSidebarPeek(true); void openOfficialWebsite().catch(() => {}); }} aria-label="访问官网" title="访问官网 (easy-stock.org)"><Globe size={15} strokeWidth={1.85} />{sidebarOpen && <><span>访问官网</span><ExternalLink size={12} className="sidebar-ext-icon" aria-hidden="true" /></>}</button>
 					<button type="button" className="sidebar-settings" onClick={() => { if (sidebarPeeked) dismissSidebarPeek(true); setSettingsOpen(true); }} aria-label="打开系统设置" title="系统设置"><Settings size={15} strokeWidth={1.85} />{sidebarOpen && <span>系统设置</span>}</button>
 					<button type="button" className="sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarExpanded ? '收起侧边栏' : '展开侧边栏'} title={sidebarExpanded ? '收起侧栏 (⌘B / Ctrl+B)' : '固定展开侧栏 (⌘B / Ctrl+B)'}>{sidebarExpanded ? <PanelLeftClose size={15} strokeWidth={1.85} /> : <PanelLeftOpen size={15} strokeWidth={1.85} />}{sidebarOpen && <><span>{sidebarExpanded ? '收起侧栏' : '固定侧栏'}</span><kbd className="sidebar-kbd">{sidebarShortcutLabel}</kbd></>}</button>
 				</div>

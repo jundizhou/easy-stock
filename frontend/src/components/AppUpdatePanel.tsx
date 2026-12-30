@@ -1,6 +1,7 @@
-import { CheckCircle2, Download, ExternalLink, FolderOpen, HardDriveDownload, LoaderCircle, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, FolderOpen, Globe, HardDriveDownload, LoaderCircle, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import type { AppUpdateStatus } from '../lib/backend';
+import { openOfficialWebsite } from '../lib/official-website';
 import { useAppUpdateStatus } from '../lib/use-app-update-status';
 import { SettingsSection } from './SettingsSection';
 
@@ -49,6 +50,7 @@ export function AppUpdatePanel() {
 				<div className="app-update-actions">
 					<button type="button" className="primary" onClick={() => void run(primaryAction.action)} disabled={!status.supported || busy}>{primaryAction.icon}{primaryAction.label}</button>
 					{status.latestVersion && action !== 'release' && <button type="button" onClick={() => void run(bridge?.openUpdateRelease)}><ExternalLink size={14} />发布页</button>}
+					<button type="button" onClick={() => void run(openOfficialWebsite)}><Globe size={14} />访问官网</button>
 					<button type="button" onClick={() => void run(bridge?.openUpdateBackups)} disabled={!status.supported}><FolderOpen size={14} />备份目录</button>
 				</div>
 				{status.installMode === 'manual' && status.latestVersion && status.latestVersion !== status.currentVersion && <p className="settings-field-note app-update-manual-note">当前 macOS 安装包未使用 Apple Developer ID 签名，系统暂不允许应用内替换。退出 easy-stock，前往发布页下载新版 DMG 后覆盖安装，不会删除本地模型配置、文章、登录状态或数据库。</p>}
