@@ -623,8 +623,14 @@ a:focus-visible {
 	padding-inline: 8px;
 }
 
+.sidebar-ext-icon {
+	margin-left: auto;
+	opacity: 0.55;
+}
+
 .sidebar-collapsed:not(.sidebar-peeked) .sidebar-nav-label,
-.sidebar-collapsed:not(.sidebar-peeked) .sidebar-kbd {
+.sidebar-collapsed:not(.sidebar-peeked) .sidebar-kbd,
+.sidebar-collapsed:not(.sidebar-peeked) .sidebar-ext-icon {
 	display: none;
 }
 
@@ -2815,6 +2821,7 @@ a:focus-visible {
 	.workspace-frame:not(.sidebar-peeked) .sidebar-update-notice span,
 	.workspace-frame:not(.sidebar-peeked) .sidebar-nav-label,
 	.workspace-frame:not(.sidebar-peeked) .sidebar-kbd,
+	.workspace-frame:not(.sidebar-peeked) .sidebar-ext-icon,
 	.workspace-frame:not(.sidebar-peeked) .app-sidebar nav button span,
 	.workspace-frame:not(.sidebar-peeked) .sidebar-guidance,
 	.workspace-frame:not(.sidebar-peeked) .sidebar-settings span,

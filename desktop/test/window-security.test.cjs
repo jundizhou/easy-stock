@@ -22,6 +22,22 @@ test('main.cjs enables sandbox on mainWindow and guards privileged IPC handlers'
     /ipcMain\.handle\('backend-config',\s*\(event\)\s*=>\s*\{\s*verifyMainWindowIPC\(event\);/,
     'backend-config IPC should verify trusted mainWindow sender',
   );
+  assert.match(
+    mainSource,
+    /const OFFICIAL_WEBSITE_URL = 'https:\/\/easy-stock\.org';/,
+    'main.cjs should define the official website URL constant',
+  );
+  assert.match(
+    mainSource,
+    /ipcMain\.handle\('app-open-website',\s*\(event\)\s*=>\s*\{\s*verifyMainWindowIPC\(event,\s*true\);\s*return shell\.openExternal\(OFFICIAL_WEBSITE_URL\);/,
+    'app-open-website IPC should verify trusted mainWindow sender and open the fixed official website URL',
+  );
+  const preloadSource = fs.readFileSync(path.resolve(__dirname, '..', 'preload.cjs'), 'utf8');
+  assert.match(
+    preloadSource,
+    /openOfficialWebsite:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('app-open-website'\)/,
+    'preload.cjs should expose openOfficialWebsite via app-open-website IPC',
+  );
 });
 
 test('isTrustedMainRendererURL accepts app dist files, startup splash, and configured dev origin only', () => {

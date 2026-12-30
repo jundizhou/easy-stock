@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('aStock', {
   installUpdate: () => ipcRenderer.invoke('app-update-install'),
   openUpdateRelease: () => ipcRenderer.invoke('app-update-open-release'),
   openUpdateBackups: () => ipcRenderer.invoke('app-update-open-backups'),
+  openOfficialWebsite: () => ipcRenderer.invoke('app-open-website'),
   onUpdateStatus: (listener) => {
     const handler = (_event, status) => listener(status);
     ipcRenderer.on('app-update-status-changed', handler);

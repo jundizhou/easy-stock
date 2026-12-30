@@ -49,6 +49,7 @@ export type BackendBridge = {
   installUpdate?: () => Promise<AppUpdateStatus>;
   openUpdateRelease?: () => Promise<void>;
   openUpdateBackups?: () => Promise<void>;
+  openOfficialWebsite?: () => Promise<void>;
   onUpdateStatus?: (listener: (status: AppUpdateStatus) => void) => () => void;
 };
 

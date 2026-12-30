@@ -188,4 +188,35 @@ describe('App sidebar default expanded, auto-collapse on tab selection, and hove
 		expect(frame.classList.contains('sidebar-expanded')).toBe(true);
 		expect(window.localStorage.getItem('easy-stock.sidebar-mode.v2')).toBe('pinned');
 	});
+
+	it('opens the official website from the sidebar and dismisses hover-peek overlay', () => {
+		const originalBridge = window.aStock;
+		const openWebsiteSpy = vi.fn().mockResolvedValue(undefined);
+		window.aStock = {
+			getBackendConfig: vi.fn(),
+			openOfficialWebsite: openWebsiteSpy,
+		};
+		try {
+			const { container } = render(<App />);
+			const frame = container.querySelector('main.workspace-frame') as HTMLElement;
+			const sidebar = container.querySelector('aside.app-sidebar') as HTMLElement;
+
+			// Expanded sidebar exposes the official website entry.
+			fireEvent.click(screen.getByLabelText('访问官网'));
+			expect(openWebsiteSpy).toHaveBeenCalledTimes(1);
+
+			// Collapse, hover-peek, then click official website -> dismisses peek overlay.
+			fireEvent.click(screen.getByTitle('个股分析'));
+			fireEvent.mouseLeave(sidebar);
+			fireEvent.mouseEnter(sidebar);
+			act(() => { vi.advanceTimersByTime(120); });
+			expect(frame.classList.contains('sidebar-peeked')).toBe(true);
+
+			fireEvent.click(screen.getByLabelText('访问官网'));
+			expect(openWebsiteSpy).toHaveBeenCalledTimes(2);
+			expect(frame.classList.contains('sidebar-peeked')).toBe(false);
+		} finally {
+			window.aStock = originalBridge;
+		}
+	});
 });
