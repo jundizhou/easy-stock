@@ -2034,19 +2034,30 @@
 }
 
 @media (max-width: 1400px) {
-	/* 保留上下排列，摘要按内容高度伸缩，避免卡片在 1366/1280 宽屏被硬裁。 */
+	/* 上下堆叠时容器纵向滚动：上方摘要按内容完整展开，下方主表保底可读高度。 */
 	.monitor-radar-body,
 	.monitor-watch-layout {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto minmax(0, 1fr);
-		align-content: stretch;
+		grid-template-rows: auto minmax(min(560px, 76dvh), 1fr);
+		align-content: start;
+		overflow-y: auto;
+		overflow-x: hidden;
+		overscroll-behavior: contain;
+		padding-bottom: 8px;
 	}
 
-	/* 窄屏左栏改横排：卡片并排，不再拉成一列长条。 */
+	/* 窄屏左栏改横排：卡片并排，不再拉成一列长条，也不被 max-height: 100% 截断。 */
 	.monitor-rail {
 		position: static;
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+		max-height: none;
+		overflow: visible;
+	}
+
+	.monitor-radar-body > .monitor-panel,
+	.monitor-watch-layout > .monitor-panel {
+		min-height: min(560px, 76dvh);
 	}
 }
 
@@ -3878,25 +3889,33 @@
 }
 
 @media (max-width: 1400px) {
-	/* 1) 异动页左栏横排到主表上方，按内容伸缩，避免硬裁。 */
+	/* 1) 异动页左栏横排到主表上方，容器纵向滚动，保证主表始终可读。 */
 	.monitor-radar-body.is-abnormal {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto minmax(0, 1fr);
-		align-content: stretch;
+		grid-template-rows: auto minmax(min(560px, 76dvh), 1fr);
+		align-content: start;
+		overflow-y: auto;
+		overflow-x: hidden;
 	}
 
-	/* 三张摘要卡在窄屏并排，列表内部滚动，为主表保留高度。 */
+	/* 三张摘要卡在窄屏并排，内部列表各自滚动，整块不再挤压主表。 */
 	.monitor-abnormal-rail {
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		max-height: 100%;
+		max-height: none;
+		overflow: visible;
 		align-content: start;
 		align-items: start;
 	}
 
 	.monitor-watch-layout > .monitor-rail {
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		max-height: 100%;
+		max-height: none;
+		overflow: visible;
 		align-items: start;
+	}
+
+	.monitor-abnormal-panel > .monitor-abn-calc {
+		max-height: 46%;
 	}
 
 	.monitor-watch-coverage {

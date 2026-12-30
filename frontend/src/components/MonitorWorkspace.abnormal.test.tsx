@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { requestJSON } from '../lib/backend';
@@ -25,4 +27,14 @@ it.each(['detail', 'list'])('在实际展开行展示港股阈值口径（%s）'
 	fireEvent.click(row);
 	await screen.findByText('基准 恒生指数');
 	expect(screen.getByText(note).closest('tr')?.className).toContain('monitor-abn-detail-row');
+});
+
+it('窄屏上下堆叠时允许容器纵向滚动并为主列表保留可读高度', () => {
+	const css = readFileSync(path.resolve(process.cwd(), 'src/components/monitor.css'), 'utf8');
+	const stackedBody = /\.monitor-radar-body,\s*\.monitor-watch-layout\s*\{([^}]*overflow-y:\s*auto[^}]*)\}/.exec(css)?.[1] ?? '';
+	expect(stackedBody).toContain('grid-template-rows: auto minmax(min(560px, 76dvh), 1fr)');
+	expect(stackedBody).toContain('overflow-y: auto');
+	const stackedAbnormal = /\.monitor-radar-body\.is-abnormal\s*\{([^}]*overflow-y:\s*auto[^}]*)\}/.exec(css)?.[1] ?? '';
+	expect(stackedAbnormal).toContain('grid-template-rows: auto minmax(min(560px, 76dvh), 1fr)');
+	expect(stackedAbnormal).toContain('overflow-y: auto');
 });
