@@ -45,4 +45,4 @@ node desktop/scripts/verify-updater-artifacts.mjs /tmp/easy-stock-publish/github
 
 Previously shipped versions still contain the OSS feed URL. Users must install the first GitHub-enabled release manually from GitHub Releases; subsequent updates use GitHub. Reusing old build artifacts does not change their embedded update source, so the first migrated release must be built from the new source.
 
-Removing OSS publication from this repository does not disable existing public objects or change installed clients. Old clients may continue downloading old packages from OSS until they migrate. Retiring those objects is a separate operation that affects their update path. Daily review content synchronization is separate from desktop updates.
+Removing OSS publication from this repository does not disable existing public objects or change installed clients. Old clients may continue downloading old packages from OSS until they migrate. Retiring those objects is a separate operation that affects their update path.

@@ -250,8 +250,6 @@ type Config struct {
 	SettingsStore            *appsettings.Store
 	ReviewAutomation         *review.Automation
 	ReviewCalendar           review.TradingCalendar
-	RemoteDailyReviewURL     string
-	RemoteDailySync          *review.RemoteDailySync
 	AgentGateway             agent.Gateway
 	MasteryLibrary           *methodology.Library
 	Logger                   *log.Logger

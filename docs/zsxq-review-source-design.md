@@ -198,7 +198,7 @@ page2: 544822224121184, 844411814245422, 244411812112251
 
 | source | 采集方式 | 鉴权 | 实现位置 |
 |---|---|---|---|
-| `official` | 拉 OSS 托管的 `authors.json` + 按作者下载当日 JSON | 无 | `backend/internal/review/remote_daily.go` |
+| `official` | （已下线移除，原 OSS 远程大V每日复盘同步） | 无 | 已移除 |
 | `xueqiu` / `taoguba` | Electron 内置浏览器登录态 → 本地 bridge HTTP 服务 → Hermes 归一化 | 页面 Cookie（按 profile 分 partition） | `desktop/*-browser-bridge.cjs` + `automation.go` |
 | `wechat` | 单篇链接 HTTP 抓取 | 无 | `backend/internal/review/importer.go` |
 

@@ -88,11 +88,11 @@ Hermes 与 Codex 是可选运行时。应用共享模型连接、Skills 与 MCP 
 
 微信公众号仅支持粘贴具体文章链接导入。Go 导入器直接读取公开文章页、提取正文和发布时间；公众号自动订阅已停用。
 
-公共每日复盘由 `RemoteDailySync` 拉取清单与文章，验证结构和正文摘要后写入本地复盘库。游资心法优先使用包内资料，定时刷新远端缓存，并生成 Skills references 与 Hermes `MEMORY.md` 的资料索引。
+游资心法优先使用包内资料，定时刷新远端缓存，并生成 Skills references 与 Hermes `MEMORY.md` 的资料索引。
 
-后端入口启动四类调度：订阅复盘同步、公共每日复盘同步、市场情绪同步与心法缓存刷新。个股研究、持仓巡检、综合复盘及次日验证通过 API 提交后台任务，前端轮询进度；行情和 AI 交互使用 WebSocket。
+后端入口启动三类调度：订阅复盘同步、市场情绪同步与心法缓存刷新。个股研究、持仓巡检、综合复盘及次日验证通过 API 提交后台任务，前端轮询进度；行情和 AI 交互使用 WebSocket。
 
-关键入口：[automation.go](../internal/review/automation.go)、[remote_daily.go](../internal/review/remote_daily.go)、[daily_summary.go](../internal/review/daily_summary.go)、[daily_validation.go](../internal/review/daily_validation.go)、[xueqiu-browser-bridge.cjs](../../desktop/xueqiu-browser-bridge.cjs)、[taoguba-browser-bridge.cjs](../../desktop/taoguba-browser-bridge.cjs)、[eastmoney-session-bridge.cjs](../../desktop/eastmoney-session-bridge.cjs)。
+关键入口：[automation.go](../internal/review/automation.go)、[daily_summary.go](../internal/review/daily_summary.go)、[daily_validation.go](../internal/review/daily_validation.go)、[xueqiu-browser-bridge.cjs](../../desktop/xueqiu-browser-bridge.cjs)、[taoguba-browser-bridge.cjs](../../desktop/taoguba-browser-bridge.cjs)、[eastmoney-session-bridge.cjs](../../desktop/eastmoney-session-bridge.cjs)。
 
 ## 本地持久化与运行保障
 

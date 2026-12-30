@@ -131,14 +131,14 @@ func TestReviewSourcesPutWechatLastAndMarkAutomaticSyncUnavailable(t *testing.T)
 	if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Data) != 6 || payload.Data[0].ID != "official" || payload.Data[1].ID != "xueqiu" || payload.Data[2].ID != "taoguba" || payload.Data[3].ID != review.XSource || payload.Data[4].ID != review.ZsxqSource || payload.Data[5].ID != "wechat" {
+	if len(payload.Data) != 5 || payload.Data[0].ID != "xueqiu" || payload.Data[1].ID != "taoguba" || payload.Data[2].ID != review.XSource || payload.Data[3].ID != review.ZsxqSource || payload.Data[4].ID != "wechat" {
 		t.Fatalf("source order = %+v", payload.Data)
 	}
-	x := payload.Data[3]
+	x := payload.Data[2]
 	if x.Status != "limited" || !x.ImportReady || x.SyncReady {
 		t.Fatalf("X status without desktop session = %+v", x)
 	}
-	wechat := payload.Data[5]
+	wechat := payload.Data[4]
 	if wechat.Status != "limited" || !wechat.ImportReady || wechat.SyncReady || !strings.Contains(wechat.Message, "历史文章列表接口") {
 		t.Fatalf("wechat status = %+v", wechat)
 	}

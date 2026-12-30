@@ -114,7 +114,6 @@ type Server struct {
 	notifications            *notification.Dispatcher
 	reviewAutomation         *review.Automation
 	reviewScheduler          *review.DailyScheduler
-	remoteDailySync          *review.RemoteDailySync
 	agentGateway             agent.Gateway
 	usageGateway             agent.Gateway
 	masteryLibrary           *methodology.Library
@@ -412,12 +411,6 @@ func NewServer(config any) *Server {
 	if dailyMarketProvider := newReviewDailyMarketProvider(cfg.MarketOverview); dailyMarketProvider != nil {
 		cfg.ReviewAutomation.SetDailyMarketProvider(dailyMarketProvider)
 	}
-	if cfg.RemoteDailySync == nil {
-		cfg.RemoteDailySync = review.NewRemoteDailySync(cfg.ReviewStore, review.RemoteDailySyncConfig{
-			BaseURL: cfg.RemoteDailyReviewURL,
-			Client:  cfg.ReviewHTTP,
-		})
-	}
 	aStockBars := newKLineChain(append(stockBarSources, cfg.KLineFallback)...)
 	s := &Server{
 		stockSuggest:            eastMoneyClient,
@@ -467,7 +460,6 @@ func NewServer(config any) *Server {
 		notificationSender:       notification.NewSender(),
 		ladderThemeAI:            newLadderThemeAI(cfg.SettingsPath),
 		reviewAutomation:         cfg.ReviewAutomation,
-		remoteDailySync:          cfg.RemoteDailySync,
 		agentGateway:             cfg.AgentGateway,
 		usageGateway:             usageGateway,
 		masteryLibrary:           cfg.MasteryLibrary,
@@ -745,14 +737,6 @@ func (s *Server) RunReviewScheduler(ctx context.Context) {
 	}
 }
 
-func (s *Server) RunRemoteDailyReviewScheduler(ctx context.Context) {
-	if s.remoteDailySync != nil {
-		s.logSchedulerLifecycle(ctx, "reviews", "remote_daily_sync", func() {
-			s.remoteDailySync.Run(ctx, s.logger)
-		})
-	}
-}
-
 func (s *Server) RunMarketEmotionScheduler(ctx context.Context) {
 	if s.marketEmotion != nil {
 		s.logSchedulerLifecycle(ctx, "short-term", "market_emotion", func() {
@@ -935,8 +919,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/reviews/sync", s.reviewSyncAll)
 	s.mux.HandleFunc("POST /api/v1/reviews/subscriptions/{id}/sync", s.reviewSyncOne)
 	s.mux.HandleFunc("POST /api/v1/reviews/posts/{id}/analyze", s.reviewAnalyzePost)
-	s.mux.HandleFunc("GET /api/v1/reviews/remote-daily/status", s.reviewRemoteDailyStatus)
-	s.mux.HandleFunc("POST /api/v1/reviews/remote-daily/sync", s.reviewRemoteDailySync)
 	s.mux.HandleFunc("GET /api/v1/monitor/overview", s.monitorOverview)
 	s.mux.HandleFunc("GET /api/v1/monitor/stream", s.monitorStreamHandler)
 	s.mux.HandleFunc("GET /api/v1/monitor/targets", s.monitorTargets)

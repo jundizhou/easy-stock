@@ -50,7 +50,6 @@ type SummaryWindowDraft = { start: string; end: string };
 const sourceTabs: Array<{ id: string; name: string }> = [
 	{ id: 'all', name: '全部' },
 	{ id: 'personal', name: '我的复盘日记' },
-	{ id: 'official', name: '每日复盘' },
 	{ id: 'xueqiu', name: '雪球' },
 	{ id: 'taoguba', name: '淘股吧' },
 	{ id: 'x', name: 'X' },
@@ -1090,6 +1089,7 @@ function formatPercent(value: number) {
 }
 
 function sourceLabel(source: string) {
+	if (source === 'official') return '每日复盘';
 	return sourceTabs.find((tab) => tab.id === source)?.name || source;
 }
 

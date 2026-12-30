@@ -39,7 +39,6 @@ func (s *Server) reviewSources(w http.ResponseWriter, r *http.Request) {
 		zsxqMessage = "zsxq-cli 授权有效；只能同步星主已开通 Skill 权限的星球"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": []review.SourceStatus{
-		{ID: "official", Name: "每日复盘", Status: "configured", Message: "收盘后每30分钟刷新远程大V清单；每位作者本地已有当日文章后不再重复下载", ImportReady: false, SyncReady: s.remoteDailySync != nil},
 		{ID: "xueqiu", Name: "雪球", Status: map[bool]string{true: "configured", false: "limited"}[ready["xueqiu"]], Message: map[bool]string{true: "内置浏览器登录态有效，Hermes 可复用会话采集", false: "请在设置中打开雪球登录窗口并完成登录验证"}[ready["xueqiu"]], ImportReady: true, SyncReady: ready["xueqiu"]},
 		{ID: "taoguba", Name: "淘股吧", Status: map[bool]string{true: "configured", false: "limited"}[ready["taoguba"]], Message: map[bool]string{true: "内置浏览器登录态有效，Hermes 可复用会话采集", false: "请在设置中打开淘股吧登录窗口并完成登录验证"}[ready["taoguba"]], ImportReady: true, SyncReady: ready["taoguba"]},
 		{ID: review.XSource, Name: "X", Status: map[bool]string{true: "configured", false: "limited"}[ready[review.XSource]], Message: map[bool]string{true: "可导入单条帖子，也可同步已关注的 X 账号", false: "可导入公开帖子；同步关注清单需在桌面设置中添加 X 配置并登录"}[ready[review.XSource]], ImportReady: true, SyncReady: ready[review.XSource]},
@@ -100,29 +99,6 @@ func (s *Server) reviewZsxqAuthDevice(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "不支持的操作")
 	}
-}
-
-func (s *Server) reviewRemoteDailyStatus(w http.ResponseWriter, _ *http.Request) {
-	if s.remoteDailySync == nil {
-		writeError(w, http.StatusServiceUnavailable, "每日复盘远程同步未启用")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": s.remoteDailySync.Status()})
-}
-
-func (s *Server) reviewRemoteDailySync(w http.ResponseWriter, r *http.Request) {
-	if s.remoteDailySync == nil {
-		writeError(w, http.StatusServiceUnavailable, "每日复盘远程同步未启用")
-		return
-	}
-	ctx, cancel := contextWithTimeout(r, 25*time.Second)
-	defer cancel()
-	status, err := s.remoteDailySync.SyncToday(ctx)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": status})
 }
 
 func (s *Server) reviewAuthors(w http.ResponseWriter, r *http.Request) {

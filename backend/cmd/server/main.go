@@ -120,7 +120,6 @@ func main() {
 		ReviewDBPath:             reviewDBPath,
 		PortfolioDBPath:          portfolioDBPath,
 		StockResearchDBPath:      stockResearchDBPath,
-		RemoteDailyReviewURL:     os.Getenv("A_STOCK_DAILY_REVIEW_BASE_URL"),
 		MarketEmotionDBPath:      marketEmotionDBPath,
 		ThemeRadarDBPath:         themeRadarDBPath,
 		ThemeLibraryDBPath:       themeLibraryDBPath,
@@ -141,7 +140,6 @@ func main() {
 	defer cancel()
 	go server.RunReviewScheduler(ctx)
 	go server.RunDailySummaryScheduler(ctx)
-	go server.RunRemoteDailyReviewScheduler(ctx)
 	go server.RunMarketEmotionScheduler(ctx)
 	go server.RunSectorFlowSampler(ctx)
 	go server.RunMasteryScheduler(ctx)
