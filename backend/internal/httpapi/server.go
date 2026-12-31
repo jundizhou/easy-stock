@@ -126,6 +126,7 @@ type Server struct {
 	logger                   *log.Logger
 	tokenUsage               *tokenUsageStore
 	sourceHealth             *sourceHealthCache
+	xuezongCache             *xuezongCache
 }
 
 // eastMoneyDesktopOptions 接入桌面端提供的东财能力：浏览器会话（nid18）与 push2 转发桥。
@@ -469,6 +470,7 @@ func NewServer(config any) *Server {
 		startupError:             errors.Join(startupErrors...),
 		logger:                   cfg.Logger,
 		tokenUsage:               tokenUsage,
+		xuezongCache:             newXueZongCache(),
 	}
 	if kaipanlaService != nil {
 		s.themeRadarStore = kaipanlaService.Store()
@@ -849,6 +851,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/short-term/mastery", s.masteryIndex)
 	s.mux.HandleFunc("GET /api/v1/short-term/mastery/trader", s.masteryTrader)
 	s.mux.HandleFunc("POST /api/v1/short-term/mastery/refresh", s.masteryRefresh)
+	s.mux.HandleFunc("GET /api/v1/trader-models/xuezong", s.traderModelXueZongHandler)
+	s.mux.HandleFunc("POST /api/v1/trader-models/xuezong/ai", s.traderModelXueZongAIHandler)
 	s.mux.HandleFunc("POST /api/v1/stocks/ai-analysis", s.stockAIAnalysis)
 	s.mux.HandleFunc("POST /api/v1/stocks/research", s.stockResearchCreate)
 	s.mux.HandleFunc("GET /api/v1/stocks/research", s.stockResearchList)

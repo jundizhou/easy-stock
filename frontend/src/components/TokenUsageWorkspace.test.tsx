@@ -23,11 +23,13 @@ describe('Token 统计模块中文映射', () => {
 			'other',
 			'market-overview',
 			'mastery',
+			'trader-model-xuezong',
 		];
 		for (const key of expectedModules) {
 			expect(moduleLabels[key], `missing Chinese label for ${key}`).toBeTruthy();
 			expect(moduleLabels[key]).toMatch(/[\u4e00-\u9fa5]/);
 		}
 		expect(moduleLabels['stock-analysis-web-supplement']).toBe('个股联网补证');
+		expect(moduleLabels['trader-model-xuezong']).toBe('游资模型·学总看市场');
 	});
 });

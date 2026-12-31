@@ -24,6 +24,7 @@ export const moduleLabels: Record<string, string> = {
 	'other': '未归类',
 	'market-overview': '行情总览',
 	'mastery': '游资心法',
+	'trader-model-xuezong': '游资模型·学总看市场',
 };
 
 const defaultModules = Object.keys(moduleLabels);
