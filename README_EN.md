@@ -13,9 +13,10 @@
 
 <p align="center">
   <a href="https://easy-stock.org/en/"><strong>Official Website</strong></a> ·
+  <a href="https://easy-stock.org/en/guide/"><strong>Online Quick Start</strong></a> ·
+  <a href="https://easy-stock.org/en/compare/">Compare vs. Chatbots</a> ·
+  <a href="https://easy-stock.org/en/faq/">FAQ</a> ·
   <a href="https://github.com/jundizhou/easy-stock/releases/latest"><strong>Download Latest</strong></a> ·
-  <a href="./docs/quick-start.en.md">English Quick Start</a> ·
-  <a href="./docs/product-hunt/sample-report.md">Sample Report</a> ·
   <a href="https://gitee.com/zhoujundi/easy-stock">Gitee Mirror</a> ·
   <a href="https://qm.qq.com/q/lizlauc32U">QQ Group 422158208</a>
 </p>
@@ -165,7 +166,8 @@ The desktop installers bundle all required runtimes — **no Go, Node.js, or Pyt
 
 | Guide | Description |
 | --- | --- |
-| [Official Website (easy-stock.org)](https://easy-stock.org/en/) | Narrated product walkthrough with English captions, all 12 desktop views, and [online quick start](https://easy-stock.org/en/guide/) |
+| [Official Website (easy-stock.org)](https://easy-stock.org/en/) | Narrated product walkthrough with English captions, all 12 desktop views, [online quick start](https://easy-stock.org/en/guide/), [chatbot comparison](https://easy-stock.org/en/compare/), and [FAQ](https://easy-stock.org/en/faq/) |
+| [Illustrated Tool Playbook (Chinese, 13 Parts)](https://easy-stock.org/blog/series/tool-playbook/) | Scenario-based walkthroughs for every workspace — setup, AI Cockpit, resonance scan, monitor center, valuation red-flags, portfolio audit, and Token ledger |
 | [English Quick Start](./docs/quick-start.en.md) | Step-by-step installation, model API connection, and first stock research task with Chinese UI translations |
 | [Fictional English Sample Report](./docs/product-hunt/sample-report.md) | No-install reading example showing thesis, counterevidence, source timestamps, and conditions |
 | [Download & Checksum Guide (Chinese)](./docs/downloads.md) | macOS / Windows installer selection, upgrades, and `SHA256SUMS.txt` verification ([Gitee mirror](https://gitee.com/zhoujundi/easy-stock)) |
