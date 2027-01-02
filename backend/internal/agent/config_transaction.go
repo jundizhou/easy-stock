@@ -21,7 +21,7 @@ func (s *Service) PrepareSettings(next appsettings.Values, keys map[string]*stri
 	complete := func(success bool) error {
 		defer s.mu.Unlock()
 		if success {
-			s.active = RuntimeID(next.AgentRuntime)
+			s.active = s.resolveRuntimeID(next.AgentRuntime)
 			return nil
 		}
 		return finish()

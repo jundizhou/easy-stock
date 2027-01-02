@@ -440,7 +440,7 @@ func validateSettingsUpdate(request settingsUpdateRequest) error {
 			return err
 		}
 	}
-	if request.AgentRuntime != nil && *request.AgentRuntime != agent.Hermes && *request.AgentRuntime != agent.Codex {
+	if request.AgentRuntime != nil && !agent.IsValidRuntime(*request.AgentRuntime) {
 		return fmt.Errorf("不支持的运行引擎")
 	}
 	if request.LLMProfiles != nil {
@@ -573,6 +573,9 @@ func (s *Server) buildSettingsView(values appsettings.Values) settingsView {
 		view.Hermes = view.Agent
 		view.Runtimes = map[string]agent.Status{agent.Hermes: view.Hermes}
 		if service, ok := s.agentGateway.(*agent.Service); ok {
+			if strings.TrimSpace(values.AgentRuntime) == "" {
+				view.AgentRuntime = service.ActiveRuntime()
+			}
 			view.Runtimes = service.RuntimeStatuses()
 			view.Hermes = view.Runtimes[agent.Hermes]
 		}

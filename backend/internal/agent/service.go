@@ -39,21 +39,44 @@ func SupportsResponses(cfg appsettings.LLM) bool {
 type Service struct {
 	mu sync.RWMutex
 	*HermesRuntime
-	codex      *CodexRuntime
-	active     string
-	startupErr error
+	codex          *CodexRuntime
+	eino           *EinoRuntime
+	defaultRuntime string
+	active         string
+	startupErr     error
 }
 
 type ServiceConfig struct {
-	Hermes HermesConfig
-	Codex  CodexConfig
+	Hermes         HermesConfig
+	Codex          CodexConfig
+	Eino           EinoConfig
+	DefaultRuntime string
 }
 
 func NewService(cfg ServiceConfig) *Service {
 	h := NewHermesRuntime(cfg.Hermes)
-	s := &Service{HermesRuntime: h, active: Hermes}
+	def := RuntimeID(cfg.DefaultRuntime)
+	if !IsValidRuntime(def) {
+		def = Hermes
+	}
+	s := &Service{HermesRuntime: h, defaultRuntime: def, active: def}
 	s.codex = NewCodexRuntime(cfg.Codex, h)
+	s.eino = NewEinoRuntime(cfg.Eino, h)
 	return s
+}
+
+func IsValidRuntime(id string) bool {
+	return id == Hermes || id == Codex || id == Eino
+}
+
+func (s *Service) resolveRuntimeID(id string) string {
+	if strings.TrimSpace(id) == "" {
+		if s.defaultRuntime != "" {
+			return s.defaultRuntime
+		}
+		return Hermes
+	}
+	return id
 }
 
 func (s *Service) ActiveRuntime() string {
@@ -63,8 +86,8 @@ func (s *Service) ActiveRuntime() string {
 }
 
 func (s *Service) SelectRuntime(id string) error {
-	id = RuntimeID(id)
-	if id != Hermes && id != Codex {
+	id = s.resolveRuntimeID(id)
+	if !IsValidRuntime(id) {
 		return fmt.Errorf("不支持的运行引擎: %s", id)
 	}
 	s.mu.Lock()
@@ -83,7 +106,7 @@ func (s *Service) SelectRuntime(id string) error {
 func (s *Service) RestoreSelection(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.active = RuntimeID(id)
+	s.active = s.resolveRuntimeID(id)
 }
 
 func (s *Service) Status() Status {
@@ -142,6 +165,9 @@ func (s *Service) activeStatus() Status {
 	if s.active == Codex {
 		return s.codex.Status()
 	}
+	if s.active == Eino {
+		return s.eino.Status()
+	}
 	if s.active != Hermes {
 		return Status{Runtime: s.active, Message: "不支持的运行引擎"}
 	}
@@ -151,14 +177,19 @@ func (s *Service) activeStatus() Status {
 func (s *Service) RuntimeStatuses() map[string]Status {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return map[string]Status{Hermes: s.HermesRuntime.Status(), Codex: s.codex.Status()}
+	return map[string]Status{
+		Hermes: s.HermesRuntime.Status(),
+		Codex:  s.codex.Status(),
+		Eino:   s.eino.Status(),
+	}
 }
 
 func (s *Service) ValidateSelection(id string, cfg appsettings.LLM) error {
-	if RuntimeID(id) != Hermes && RuntimeID(id) != Codex {
+	resolved := s.resolveRuntimeID(id)
+	if !IsValidRuntime(resolved) {
 		return errors.New("不支持的运行引擎")
 	}
-	if RuntimeID(id) == Codex {
+	if resolved == Codex {
 		if !SupportsResponses(cfg) {
 			return ErrModelProtocolUnsupported
 		}
@@ -235,6 +266,9 @@ func (s *Service) StartWithRevision(ctx context.Context, expected string) (Proce
 	if s.active == Codex {
 		return s.codex.Start(ctx)
 	}
+	if s.active == Eino {
+		return s.eino.Start(ctx)
+	}
 	if s.active != Hermes {
 		return nil, errors.New("不支持的运行引擎")
 	}
@@ -259,6 +293,7 @@ type taskBinding struct {
 	runtime  string
 	hermes   *HermesRuntime
 	codex    *CodexRuntime
+	eino     *EinoRuntime
 	identity string
 	status   Status
 	effort   string
@@ -318,7 +353,8 @@ func (s *Service) BindTask(ctx context.Context) (context.Context, func(), error)
 		return ctx, func() {}, err
 	}
 	c := NewCodexRuntime(s.codex.config, h)
-	b := &taskBinding{owner: s, runtime: s.active, hermes: h, codex: c, identity: ModelIdentity(s.active, cfg), status: s.activeStatus(), effort: storedReasoningEffort(config)}
+	e := NewEinoRuntime(s.eino.config, h)
+	b := &taskBinding{owner: s, runtime: s.active, hermes: h, codex: c, eino: e, identity: ModelIdentity(s.active, cfg), status: s.activeStatus(), effort: storedReasoningEffort(config)}
 	return context.WithValue(ctx, bindingKey{}, b), cleanup, nil
 }
 
@@ -330,9 +366,12 @@ func (s *Service) PromptWithOptions(ctx context.Context, prompt string, options 
 	defer cleanup()
 	b := bound.Value(bindingKey{}).(*taskBinding)
 	var result PromptResult
-	if b.runtime == Codex {
+	switch b.runtime {
+	case Codex:
 		result, err = b.codex.PromptWithOptions(bound, prompt, options)
-	} else {
+	case Eino:
+		result, err = b.eino.PromptWithOptions(bound, prompt, options)
+	default:
 		result, err = b.hermes.PromptWithOptions(bound, prompt, options)
 	}
 	result.Runtime, result.ModelIdentity = b.runtime, b.identity

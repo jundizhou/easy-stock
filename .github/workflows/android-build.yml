@@ -1,0 +1,82 @@
+name: Android Build (OSS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, oss-main]
+    paths:
+      - 'android/**'
+      - 'backend/mobile/**'
+      - 'backend/internal/agent/eino*'
+      - 'frontend/mobile.html'
+      - 'frontend/src/mobile/**'
+      - 'scripts/build-android-backend.sh'
+      - '.github/workflows/android-build.yml'
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set up Android SDK & NDK r27
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          gomobile init
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Go AAR and Mobile Web Assets
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: bash scripts/build-android-backend.sh
+
+      - name: Run Go Eino & Mobile unit tests
+        working-directory: backend
+        run: go test -race ./internal/agent/... ./mobile/...
+
+      - name: Assemble Android Debug APK
+        working-directory: android
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          arguments: assembleDebug
+
+      - name: Generate SHA-256 checksum
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          sha256sum "$APK" | tee "${APK}.sha256"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: easy-stock-android-arm64-debug
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/app-debug.apk.sha256

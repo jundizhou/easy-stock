@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.idea/
+local.properties
+*/build/
+build/
+app/src/main/assets/web/
+app/libs/*.aar
+app/libs/*.jar
+core-backend/libs/*.aar
+core-backend/libs/*.jar
+*.apk
+*.aab
+*.keystore
+*.jks
