@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <style>
+      html { background: #ffffff; color-scheme: light; }
+      html[data-theme="dark"] { background: #151719; color-scheme: dark; }
+    </style>
+    <script>
+      try {
+        const params = new URLSearchParams(location.search);
+        const forced = params.get('theme');
+        const saved = localStorage.getItem('easy-stock.theme.v1');
+        document.documentElement.dataset.theme = (forced || saved) === 'dark' ? 'dark' : 'light';
+      } catch {
+        document.documentElement.dataset.theme = 'light';
+      }
+    </script>
+    <title>easy-stock Mobile</title>
+  </head>
+  <body class="easy-stock-mobile-host">
+    <div id="root"></div>
+    <script type="module" src="/src/mobile/main.tsx"></script>
+  </body>
+</html>

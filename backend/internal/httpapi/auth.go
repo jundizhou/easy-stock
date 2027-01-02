@@ -24,9 +24,10 @@ func (s *Server) allowedBrowserOrigin(origin string) bool {
 	if origin == "" {
 		return true
 	}
-	if origin == "null" || strings.EqualFold(origin, "file://") {
-		// Packaged Electron file:// pages send Origin: null for fetch/XHR and
-		// Origin: file:// for WebSocket handshakes, authenticating with s.token.
+	if origin == "null" || strings.EqualFold(origin, "file://") || strings.EqualFold(origin, "https://appassets.androidplatform.net") {
+		// Packaged Electron file:// pages send Origin: null / file://, and Android
+		// WebViewAssetLoader pages send https://appassets.androidplatform.net; both
+		// authenticate against the per-launch local s.token.
 		return s.token != ""
 	}
 	parsed, err := url.Parse(origin)

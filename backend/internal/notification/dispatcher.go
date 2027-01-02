@@ -41,17 +41,24 @@ type delivery struct {
 // Dispatcher keeps webhook latency out of task completion and uses a bounded
 // queue. The worker starts only when an enabled channel receives an event.
 type Dispatcher struct {
-	mu           sync.Mutex
-	closed       bool
-	started      bool
-	ctx          context.Context
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup
-	queue        chan delivery
-	send         SendFunc
-	settings     func() appsettings.Notifications
-	logger       *log.Logger
-	partInterval time.Duration
+	mu            sync.Mutex
+	closed        bool
+	started       bool
+	ctx           context.Context
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
+	queue         chan delivery
+	send          SendFunc
+	settings      func() appsettings.Notifications
+	logger        *log.Logger
+	partInterval  time.Duration
+	localObserver func(Event)
+}
+
+func (d *Dispatcher) SetLocalObserver(observer func(Event)) {
+	d.mu.Lock()
+	d.localObserver = observer
+	d.mu.Unlock()
 }
 
 func NewDispatcher(send SendFunc, settings func() appsettings.Notifications, logger *log.Logger) *Dispatcher {
@@ -62,6 +69,7 @@ func NewDispatcher(send SendFunc, settings func() appsettings.Notifications, log
 func (d *Dispatcher) Publish(event Event) {
 	cfg := d.settings()
 	d.mu.Lock()
+	observer := d.localObserver
 	var immediate []DeliveryResult
 	for _, channel := range []struct {
 		name   string
@@ -93,6 +101,9 @@ func (d *Dispatcher) Publish(event Event) {
 		}
 	}
 	d.mu.Unlock()
+	if observer != nil {
+		observer(event)
+	}
 	for _, result := range immediate {
 		reportDelivery(event, result.Channel, result.Status, result.Error)
 	}

@@ -98,7 +98,7 @@ export type SecretSettingStatus = {
 
 export type AppSettings = {
 	notifications?: NotificationSettings;
-	agent_runtime?: 'hermes' | 'codex';
+	agent_runtime?: 'hermes' | 'codex' | 'eino';
 	runtimes?: Record<string, { available: boolean; configured: boolean; version?: string; message?: string; }>;
 	agent: {
         configuration_id?: string;
@@ -216,7 +216,7 @@ export type LLMConnectionTestResult = {
 	provider: string;
 	model: string;
 	api_mode: string;
-	runtime: 'hermes' | 'codex' | string;
+	runtime: 'hermes' | 'codex' | 'eino' | string;
 	latency_ms: number;
 	response: string;
 };

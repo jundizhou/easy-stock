@@ -509,6 +509,9 @@ func NewServer(config any) *Server {
 	s.notifications = notification.NewDispatcher(func(ctx context.Context, channel string, cfg appsettings.NotificationChannel, message notification.Message) error {
 		return s.notificationSender.Send(ctx, channel, cfg, message)
 	}, func() appsettings.Notifications { return s.settingsStore.Snapshot().Notifications }, cfg.Logger)
+	if cfg.OnLocalNotification != nil {
+		s.notifications.SetLocalObserver(cfg.OnLocalNotification)
+	}
 	monitorStore := cfg.MonitorStore
 	var monitorStoreErr error
 	if monitorStore == nil {
@@ -534,6 +537,9 @@ func NewServer(config any) *Server {
 		}
 		return values
 	}, cfg.Logger)
+	if cfg.OnLocalNotification != nil {
+		s.monitorNotifications.SetLocalObserver(cfg.OnLocalNotification)
+	}
 	notifier := func(ctx context.Context, event monitor.Event) (string, error) {
 		return s.NotifyMonitorAlert(ctx, event)
 	}
@@ -803,6 +809,39 @@ func (s *Server) refreshMasterySnapshot(ctx context.Context, force bool) {
 		return
 	}
 	s.logger.Printf("level=info event=scheduler_run feature=trading-mastery task=mastery_snapshot force=%t duration_ms=%d", force, time.Since(startedAt).Milliseconds())
+}
+
+// RunSingleJob executes a single bounded background task on demand (for mobile
+// WorkManager / AlarmManager triggers without keeping 24/7 goroutine loops).
+func (s *Server) RunSingleJob(ctx context.Context, jobName string) error {
+	switch strings.ToLower(strings.TrimSpace(jobName)) {
+	case "mastery-refresh":
+		if s.masteryLibrary == nil {
+			return nil
+		}
+		_, err := s.masteryLibrary.Snapshot(ctx, true)
+		return err
+	case "review-sync":
+		if s.reviewAutomation == nil {
+			return nil
+		}
+		_ = s.reviewAutomation.SyncAll(ctx)
+		return nil
+	case "market-emotion":
+		if s.marketEmotion == nil {
+			return nil
+		}
+		_, err := s.marketEmotion.load(ctx)
+		return err
+	case "theme-library":
+		if s.themeLibrary == nil {
+			return nil
+		}
+		s.refreshThemeLibrary(ctx)
+		return nil
+	default:
+		return fmt.Errorf("未知的定时任务: %s", jobName)
+	}
 }
 
 func (s *Server) routes() {

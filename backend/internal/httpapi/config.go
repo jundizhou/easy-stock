@@ -12,6 +12,7 @@ import (
 	"easy-stock/backend/internal/marketemotion"
 	"easy-stock/backend/internal/methodology"
 	"easy-stock/backend/internal/monitor"
+	"easy-stock/backend/internal/notification"
 	"easy-stock/backend/internal/portfolioinspection"
 	"easy-stock/backend/internal/resonance"
 	"easy-stock/backend/internal/review"
@@ -251,9 +252,10 @@ type Config struct {
 	ReviewAutomation         *review.Automation
 	ReviewCalendar           review.TradingCalendar
 	AgentGateway             agent.Gateway
-	MasteryLibrary           *methodology.Library
-	Logger                   *log.Logger
-	StrictPersistence        bool
+	MasteryLibrary      *methodology.Library
+	Logger              *log.Logger
+	StrictPersistence   bool
+	OnLocalNotification func(notification.Event)
 }
 
 func normalizeConfig(value any) Config {
